@@ -172,6 +172,60 @@ class LiveMonitorsMixin:
                         print(f"[Monitor] ⚠️ Background check error: {e}")
             await asyncio.sleep(1800)
 
+    async def _run_reminder_monitor(self) -> None:
+        """Check for due reminders every 5 seconds: show laptop toast notification and speak if JARVIS is running."""
+        await asyncio.sleep(3)
+        while True:
+            try:
+                from actions.reminder import check_due_reminders, show_windows_toast
+
+                due = await asyncio.to_thread(check_due_reminders)
+                for rem in due:
+                    rem_msg = (rem.get("message") or "").strip()
+                    if not rem_msg:
+                        continue
+
+                    # 1. Always show normal laptop notification & play beep-beep sound
+                    asyncio.create_task(asyncio.to_thread(show_windows_toast, "JARVIS Reminder", rem_msg))
+                    try:
+                        from actions.timers_stopwatch import play_beep_beep
+                        asyncio.create_task(asyncio.to_thread(play_beep_beep, 3.0))
+                    except Exception:
+                        pass
+
+                    # 2. Log to HUD
+                    if hasattr(self, "ui") and self.ui:
+                        try:
+                            self.ui.write_log(f"⏰ Reminder: {rem_msg}")
+                            if hasattr(self.ui, "show_slide_alert"):
+                                self.ui.show_slide_alert("REMINDER", rem_msg)
+                        except Exception:
+                            pass
+
+                    # 3. Speak the reminder since JARVIS is turned on
+                    try:
+                        if getattr(self, "session", None) and getattr(self, "_awake", True):
+                            prompt = (
+                                f"[REMINDER DUE] {rem_msg}\n"
+                                "Remind the user verbally right now in one brief, clear sentence."
+                            )
+                            await self.session.send_client_content(
+                                turns={"role": "user", "parts": [{"text": prompt}]},
+                                turn_complete=True,
+                            )
+                        elif hasattr(self, "speak"):
+                            self.speak(f"Reminder: {rem_msg}")
+                    except Exception as spk_err:
+                        print(f"[ReminderMonitor] Could not speak reminder: {spk_err}")
+                        if hasattr(self, "speak"):
+                            try:
+                                self.speak(f"Reminder: {rem_msg}")
+                            except Exception:
+                                pass
+            except Exception as e:
+                print(f"[ReminderMonitor] Check error: {e}")
+            await asyncio.sleep(5)
+
     async def _run_proactive_mode(self) -> None:
         while True:
             await asyncio.sleep(60)

@@ -404,12 +404,14 @@ def notify_user(message: str, title: str = "JARVIS Reminder") -> bool:
         except Exception:
             pass
 
-    # Audio cue (Windows only)
+    # Audio cue: "beep beep" pattern (Windows only)
     try:
         import winsound
-        for freq in [800, 1000, 1200]:
-            winsound.Beep(freq, 160)
-            time.sleep(0.06)
+        for _ in range(4):
+            winsound.Beep(1000, 140)
+            time.sleep(0.08)
+            winsound.Beep(1000, 140)
+            time.sleep(0.42)
     except Exception:
         pass
 
@@ -420,13 +422,20 @@ def _ensure_notifier_script() -> Path:
     """Ensure the single authoritative reminder notifier script exists."""
     script_path = _reminders_dir() / "reminder_notifier.py"
     if script_path.exists():
-        return script_path
+        try:
+            existing = script_path.read_text(encoding="utf-8", errors="ignore")
+            if "import platform" in existing and "WindowsPowerShell" in existing and "Beep(1000, 140)" in existing:
+                return script_path
+        except Exception:
+            pass
 
     notifier_code = """# Auto-generated authoritative reminder notifier for JARVIS
 import sys
 import os
 import argparse
+import platform
 import sqlite3
+import subprocess
 import time
 from datetime import datetime
 
@@ -454,7 +463,28 @@ def notify_user(message: str, title: str = "JARVIS Reminder") -> bool:
         except Exception:
             pass
 
-    # 3. Windows Notification via plyer
+    # 3. Windows PowerShell WinRT Toast notification (uses registered PowerShell AppID)
+    if not notified and sys_plat == "Windows":
+        try:
+            clean_title = title.replace('"', '`"').replace("'", "''")
+            clean_msg = message.replace('"', '`"').replace("'", "''")
+            app_id = r'{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'
+            ps_script = (
+                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null`n"
+                "$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)`n"
+                "$textNodes = $template.GetElementsByTagName('text')`n"
+                f"$textNodes.Item(0).AppendChild($template.CreateTextNode('{clean_title}')) | Out-Null`n"
+                f"$textNodes.Item(1).AppendChild($template.CreateTextNode('{clean_msg}')) | Out-Null`n"
+                "$toast = [Windows.UI.Notifications.ToastNotification]::new($template)`n"
+                f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app_id}').Show($toast)"
+            )
+            res = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script], check=False, capture_output=True)
+            if res.returncode == 0:
+                notified = True
+        except Exception:
+            pass
+
+    # 4. Windows Notification via plyer
     if not notified:
         try:
             from plyer import notification
@@ -463,32 +493,12 @@ def notify_user(message: str, title: str = "JARVIS Reminder") -> bool:
         except Exception:
             pass
 
-    # 4. Windows Notification via win10toast
+    # 5. Windows Notification via win10toast
     if not notified:
         try:
             from win10toast import ToastNotifier
             ToastNotifier().show_toast(title, message, duration=15, threaded=False)
             notified = True
-        except Exception:
-            pass
-
-    # 5. PowerShell toast notification
-    if not notified:
-        try:
-            clean_title = title.replace('"', '`"').replace("'", "''")
-            clean_msg = message.replace('"', '`"').replace("'", "''")
-            ps_script = (
-                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null`n"
-                "$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)`n"
-                "$textNodes = $template.GetElementsByTagName('text')`n"
-                f"$textNodes.Item(0).AppendChild($template.CreateTextNode('{clean_title}')) | Out-Null`n"
-                f"$textNodes.Item(1).AppendChild($template.CreateTextNode('{clean_msg}')) | Out-Null`n"
-                "$toast = [Windows.UI.Notifications.ToastNotification]::new($template)`n"
-                "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('JARVIS').Show($toast)"
-            )
-            res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], check=False, capture_output=True)
-            if res.returncode == 0:
-                notified = True
         except Exception:
             pass
 
@@ -501,12 +511,14 @@ def notify_user(message: str, title: str = "JARVIS Reminder") -> bool:
         except Exception:
             pass
 
-    # Audio cue (Windows only)
+    # Audio cue: "beep beep" pattern (Windows only)
     try:
         import winsound
-        for freq in [800, 1000, 1200]:
-            winsound.Beep(freq, 160)
-            time.sleep(0.06)
+        for _ in range(4):
+            winsound.Beep(1000, 140)
+            time.sleep(0.08)
+            winsound.Beep(1000, 140)
+            time.sleep(0.42)
     except Exception:
         pass
 
@@ -534,7 +546,7 @@ def main():
             cur = conn.cursor()
             cur.execute("SELECT message, recurrence, status FROM reminders WHERE id = ?", (reminder_id,))
             row = cur.fetchone()
-            if not row:
+            if not row or row["status"] != "pending":
                 return
             message = row["message"]
             recurrence = row["recurrence"] or "none"
@@ -545,7 +557,7 @@ def main():
                     (datetime.now().isoformat(), reminder_id)
                 )
     except Exception as e:
-        logger.error(f"DB error in notifier: {e}")
+        print(f"DB error in notifier: {e}", file=sys.stderr)
         return
     finally:
         try:
@@ -727,6 +739,84 @@ def create_reminder(
         data={"reminder": entry, "scheduled_task": scheduled},
         evidence=evidence_desc,
     )
+
+
+def show_windows_toast(title: str, message: str) -> bool:
+    """Display a native Windows desktop toast notification for a reminder."""
+    if sys.platform != "win32":
+        return False
+    try:
+        clean_title = (title or "JARVIS Reminder").replace('"', '`"').replace("'", "''")
+        clean_msg = (message or "").replace('"', '`"').replace("'", "''")
+        app_id = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
+        ps_script = (
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null\n"
+            "$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)\n"
+            "$textNodes = $template.GetElementsByTagName('text')\n"
+            f"$textNodes.Item(0).AppendChild($template.CreateTextNode('{clean_title}')) | Out-Null\n"
+            f"$textNodes.Item(1).AppendChild($template.CreateTextNode('{clean_msg}')) | Out-Null\n"
+            "$toast = [Windows.UI.Notifications.ToastNotification]::new($template)\n"
+            f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app_id}').Show($toast)"
+        )
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            check=False,
+            capture_output=True,
+            timeout=6,
+        )
+        if res.returncode == 0:
+            return True
+    except Exception as e:
+        logger.debug(f"[Reminder] PowerShell toast failed: {e}")
+
+    try:
+        from plyer import notification
+        notification.notify(title=title, message=message, timeout=15)
+        return True
+    except Exception:
+        pass
+    return False
+
+
+def check_due_reminders(now: Optional[datetime] = None) -> List[dict]:
+    """Check for pending reminders whose due_time <= now, mark/advance them, and return them."""
+    cur_dt = now or datetime.now()
+    due_list: List[dict] = []
+    with _rem_lock:
+        reminders = _load_db()
+        changed = False
+        for r in reminders:
+            if r.get("status") != "pending":
+                continue
+            try:
+                due_dt = datetime.strptime(r.get("due_time", ""), "%Y-%m-%dT%H:%M:%S")
+            except Exception:
+                continue
+            if due_dt <= cur_dt:
+                due_list.append(dict(r))
+                rec = (r.get("recurrence") or "none").lower()
+                if rec == "none":
+                    r["status"] = "completed"
+                    r["completed_at"] = cur_dt.strftime("%Y-%m-%dT%H:%M:%S")
+                elif rec == "daily":
+                    nxt = due_dt + timedelta(days=1)
+                    while nxt <= cur_dt:
+                        nxt += timedelta(days=1)
+                    r["due_time"] = nxt.strftime("%Y-%m-%dT%H:%M:%S")
+                elif rec == "weekly":
+                    nxt = due_dt + timedelta(days=7)
+                    while nxt <= cur_dt:
+                        nxt += timedelta(days=7)
+                    r["due_time"] = nxt.strftime("%Y-%m-%dT%H:%M:%S")
+                elif rec == "weekdays":
+                    nxt = due_dt + timedelta(days=1)
+                    while nxt <= cur_dt or nxt.weekday() >= 5:
+                        nxt += timedelta(days=1)
+                    r["due_time"] = nxt.strftime("%Y-%m-%dT%H:%M:%S")
+                changed = True
+        if changed:
+            _save_db(reminders)
+    return due_list
 
 
 def list_reminders(scope: str = "upcoming") -> outcome.ActionResult:

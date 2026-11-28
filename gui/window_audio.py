@@ -109,7 +109,7 @@ class WindowAudioMixin:
         lay.addWidget(self._hud_chat_btn)
 
         self._hud_mini_btn = _btn("MINI", "Minimize Arc Reactor to bottom-left (Favicon size)", "mini")
-        self._hud_mini_btn.clicked.connect(self.toggle_minimize_top)
+        self._hud_mini_btn.clicked.connect(lambda _checked=False: self.toggle_minimize_top())
         lay.addWidget(self._hud_mini_btn)
 
         self._hud_close_btn = _btn("CLOSE", "Close JARVIS Display", "cross")

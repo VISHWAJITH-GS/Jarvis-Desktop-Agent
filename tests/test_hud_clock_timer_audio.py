@@ -52,7 +52,7 @@ class TestHudClockTimerAndAudio(unittest.TestCase):
         pix = QPixmap(hud.size())
         hud.render(pix)
 
-        # Simulate clicking the center timer: must NOT dismiss the timer
+        # Simulate clicking the center timer: must minimize JARVIS AND keep timer active
         hud._is_drag = False
         hud._press_pos = QPointF(hud.width() / 2.0, hud.height() * 0.34)
         rel = QMouseEvent(
@@ -64,6 +64,14 @@ class TestHudClockTimerAndAudio(unittest.TestCase):
             Qt.KeyboardModifier.NoModifier,
         )
         hud.mouseReleaseEvent(rel)
+        self.assertEqual(hud._center_mode, "timer")
+        self.assertTrue(getattr(self.win, "_is_minimized_top", False))
+
+        # Restore back to normal, then test MINI button click directly
+        self.win.toggle_minimize_top(False)
+        self.assertFalse(getattr(self.win, "_is_minimized_top", False))
+        self.win._hud_mini_btn.click()
+        self.assertTrue(getattr(self.win, "_is_minimized_top", False))
         self.assertEqual(hud._center_mode, "timer")
 
         # Mini mode rendering for timer and clock

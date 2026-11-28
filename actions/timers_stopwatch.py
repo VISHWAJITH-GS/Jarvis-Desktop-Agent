@@ -33,6 +33,41 @@ logger = logging.getLogger(__name__)
 _DB_PATH = Path("memory") / "timers.db"
 _LOCK = threading.RLock()
 _ACTIVE_TIMERS: Dict[str, threading.Timer] = {}
+_ALARM_STOP_EVENT = threading.Event()
+
+
+def play_beep_beep(duration_sec: float = 10.0, stop_event: threading.Event | None = None) -> None:
+    """Play a repeating 'beep beep' alert sound for `duration_sec` seconds."""
+    end_t = time.monotonic() + max(0.5, float(duration_sec))
+    try:
+        import winsound
+        has_winsound = True
+    except Exception:
+        winsound = None  # type: ignore
+        has_winsound = False
+
+    while time.monotonic() < end_t:
+        if stop_event is not None and stop_event.is_set():
+            break
+        try:
+            if has_winsound and winsound is not None:
+                winsound.Beep(1000, 140)
+                time.sleep(0.08)
+                if stop_event is not None and stop_event.is_set():
+                    break
+                winsound.Beep(1000, 140)
+            else:
+                print("\a", end="", flush=True)
+                time.sleep(0.15)
+                print("\a", end="", flush=True)
+        except Exception:
+            pass
+        # Pause between beep-beep pairs
+        if stop_event is not None:
+            if stop_event.wait(0.45):
+                break
+        else:
+            time.sleep(0.45)
 
 
 def _get_db() -> sqlite3.Connection:
@@ -86,6 +121,14 @@ def _on_timer_finished(timer_id: str, label: str, player: Any = None) -> None:
         except Exception:
             pass
     logger.info(msg)
+
+    _ALARM_STOP_EVENT.clear()
+    threading.Thread(
+        target=play_beep_beep,
+        args=(10.0, _ALARM_STOP_EVENT),
+        daemon=True,
+        name=f"timer-alarm-{timer_id}",
+    ).start()
 
 
 def timer_set(
@@ -178,6 +221,7 @@ def timer_list() -> str:
 
 
 def timer_cancel(timer_id: str, player: Any = None) -> str:
+    _ALARM_STOP_EVENT.set()
     with _LOCK:
         t = _ACTIVE_TIMERS.pop(timer_id, None)
         if t:

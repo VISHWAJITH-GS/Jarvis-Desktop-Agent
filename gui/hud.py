@@ -571,10 +571,8 @@ class HudCanvas(QWidget):
                         cmode = getattr(self, "_center_mode", "reactor")
                         if cmode == "clock":
                             self.hide_center_overlay()
-                        elif cmode == "timer":
-                            # Timer stays visible until it ends or is cancelled
-                            pass
                         else:
+                            # Reactor or Timer: clicking minimizes/restores JARVIS without dismissing timer
                             self.reactor_clicked.emit()
                 elif hasattr(self, "_press_pos"):
                     BASE_W, BASE_H = 420.0, 540.0
@@ -600,10 +598,8 @@ class HudCanvas(QWidget):
                         cmode = getattr(self, "_center_mode", "reactor")
                         if cmode == "clock":
                             self.hide_center_overlay()
-                        elif cmode == "timer":
-                            # Timer must not disappear when touched; stays until ended or cancelled
-                            pass
                         else:
+                            # Reactor or Timer: clicking minimizes/restores JARVIS without dismissing timer
                             self.reactor_clicked.emit()
             self._drag_start = None
             self._is_drag = False
@@ -624,7 +620,7 @@ class HudCanvas(QWidget):
                     self._clock_expiry = 0.0
                     self.update()
             elif getattr(self, "_center_mode", "reactor") == "timer":
-                if self._timer_data and now >= self._timer_data.get("ends_at", 0.0) + 7.0:
+                if self._timer_data and now >= self._timer_data.get("ends_at", 0.0) + 10.0:
                     self._center_mode = "reactor"
                     self._timer_data = None
                     self.update()
