@@ -751,22 +751,40 @@ class WindowAudioMixin:
         self._combo_routing.currentIndexChanged.connect(self._on_routing_tab_changed)
         lay.addWidget(self._combo_routing)
 
-        lay.addWidget(_hdr("AUDIO INPUT (MICROPHONE)"))
-        self._combo_mic = QComboBox()
-        self._combo_mic.setStyleSheet(combo_style)
+        lay.addWidget(_hdr("MICROPHONE FOR WAKEUP WORD"))
+        self._combo_wake_mic = QComboBox()
+        self._combo_wake_mic.setStyleSheet(combo_style)
         try:
             from core.audio_devices import DEFAULT_LABEL
-            from memory.config_manager import get_input_device
+            from memory.config_manager import get_wake_microphone
 
-            cur_in = get_input_device() or DEFAULT_LABEL
-            self._combo_mic.addItem(DEFAULT_LABEL)
-            if cur_in != DEFAULT_LABEL:
-                self._combo_mic.addItem(cur_in)
-                self._combo_mic.setCurrentText(cur_in)
+            cur_wake = get_wake_microphone() or DEFAULT_LABEL
+            self._combo_wake_mic.addItem(DEFAULT_LABEL)
+            if cur_wake != DEFAULT_LABEL:
+                self._combo_wake_mic.addItem(cur_wake)
+                self._combo_wake_mic.setCurrentText(cur_wake)
         except Exception:
-            self._combo_mic.addItem("System default")
-        self._combo_mic.currentTextChanged.connect(self._on_mic_combo_changed)
-        lay.addWidget(self._combo_mic)
+            self._combo_wake_mic.addItem("System default")
+        self._combo_wake_mic.currentTextChanged.connect(self._on_wake_mic_combo_changed)
+        lay.addWidget(self._combo_wake_mic)
+
+        lay.addWidget(_hdr("MICROPHONE FOR CONVERSATION"))
+        self._combo_conv_mic = QComboBox()
+        self._combo_mic = self._combo_conv_mic
+        self._combo_conv_mic.setStyleSheet(combo_style)
+        try:
+            from core.audio_devices import DEFAULT_LABEL
+            from memory.config_manager import get_conversation_microphone
+
+            cur_in = get_conversation_microphone() or DEFAULT_LABEL
+            self._combo_conv_mic.addItem(DEFAULT_LABEL)
+            if cur_in != DEFAULT_LABEL:
+                self._combo_conv_mic.addItem(cur_in)
+                self._combo_conv_mic.setCurrentText(cur_in)
+        except Exception:
+            self._combo_conv_mic.addItem("System default")
+        self._combo_conv_mic.currentTextChanged.connect(self._on_mic_combo_changed)
+        lay.addWidget(self._combo_conv_mic)
 
         lay.addWidget(_hdr("AUDIO OUTPUT (SPEAKERS)"))
         self._combo_spk = QComboBox()
@@ -855,6 +873,26 @@ class WindowAudioMixin:
         if self.on_voice_change:
             self.on_voice_change()
 
+    def _on_wake_mic_combo_changed(self, mic_name: str):
+        from core.audio_devices import DEFAULT_LABEL
+
+        val = "" if mic_name == DEFAULT_LABEL else mic_name
+
+        def _apply():
+            try:
+                from memory import config_manager
+                from core.audio_manager import get_audio_manager
+
+                config_manager.save_wake_microphone(val)
+                mgr = get_audio_manager()
+                if mgr is not None:
+                    with mgr._state_lock:
+                        mgr._builtin_mic_name = val
+            except Exception as exc:
+                print(f"[UI] Wake mic save failed: {exc}")
+
+        threading.Thread(target=_apply, daemon=True, name="ui-wake-mic-switch").start()
+
     def _on_mic_combo_changed(self, mic_name: str):
         from core.audio_devices import DEFAULT_LABEL
 
@@ -865,11 +903,11 @@ class WindowAudioMixin:
                 from core.audio_manager import get_audio_manager
                 from memory import config_manager
 
+                config_manager.save_conversation_microphone(val)
                 mgr = get_audio_manager()
                 if mgr is not None:
                     mgr.switch_input(val, persist=True, set_os_default=False)
                 else:
-                    config_manager.save_input_device(val)
                     if self.on_audio_device_change:
                         self.on_audio_device_change()
             except Exception as exc:
@@ -985,14 +1023,28 @@ class WindowAudioMixin:
     def _refresh_audio_tab(self):
         try:
             from core.audio_devices import get_input_devices, get_output_devices, DEFAULT_LABEL
-            from memory.config_manager import get_input_device, get_output_device
+            from memory.config_manager import (
+                get_wake_microphone,
+                get_conversation_microphone,
+                get_output_device,
+            )
 
-            cur_in = get_input_device() or DEFAULT_LABEL
+            cur_wake = get_wake_microphone() or DEFAULT_LABEL
+            cur_in = get_conversation_microphone() or DEFAULT_LABEL
             cur_out = get_output_device() or DEFAULT_LABEL
 
             # Never trigger a PortAudio reset from the Qt UI thread!
             in_devs = get_input_devices(refresh=False)
             out_devs = get_output_devices(refresh=False)
+
+            if hasattr(self, "_combo_wake_mic") and self._combo_wake_mic:
+                self._combo_wake_mic.blockSignals(True)
+                self._combo_wake_mic.clear()
+                for dev in in_devs:
+                    self._combo_wake_mic.addItem(dev)
+                idx_w = self._combo_wake_mic.findText(cur_wake)
+                self._combo_wake_mic.setCurrentIndex(idx_w if idx_w >= 0 else 0)
+                self._combo_wake_mic.blockSignals(False)
 
             if hasattr(self, "_combo_mic") and self._combo_mic:
                 self._combo_mic.blockSignals(True)
@@ -1121,6 +1173,54 @@ class WindowAudioMixin:
 
         # Section 3: Modules & Interface
         c_lay.addWidget(_sec_header("MODULES & INTERFACE"))
+
+        # Clock style selector (Digital / Analog)
+        clock_row = QFrame()
+        clock_row.setStyleSheet(f"QFrame {{ background: #14070B; border: 1px solid #4A1522; border-radius: 4px; }}")
+        cl_lay = QHBoxLayout(clock_row)
+        cl_lay.setContentsMargins(10, 6, 10, 6)
+        cl_lay.setSpacing(8)
+        cl_lbl = QLabel("HUD CENTER CLOCK STYLE")
+        cl_lbl.setFont(keena_font(8, True))
+        cl_lbl.setStyleSheet("color: #F2E9EC; background: transparent; border: none;")
+        cl_lay.addWidget(cl_lbl, stretch=1)
+        self._combo_clock_style = QComboBox()
+        self._combo_clock_style.setStyleSheet(f"""
+            QComboBox {{
+                background: #0A0406; color: #F2E9EC;
+                border: 1px solid #4A1522; border-radius: 3px;
+                padding: 3px 18px 3px 8px;
+                font-family: 'Montserrat', sans-serif; font-size: 8pt;
+            }}
+            QComboBox QAbstractItemView {{
+                background: #0d0205; color: #ffffff;
+                selection-background-color: {C.PRI};
+            }}
+        """)
+        self._combo_clock_style.addItem("Digital", "digital")
+        self._combo_clock_style.addItem("Analog", "analog")
+        try:
+            from memory.config_manager import get_clock_style
+            cur_cs = get_clock_style()
+            idx_cs = self._combo_clock_style.findData(cur_cs)
+            self._combo_clock_style.setCurrentIndex(idx_cs if idx_cs >= 0 else 0)
+        except Exception:
+            pass
+
+        def _on_clock_style_changed(idx: int):
+            sty = self._combo_clock_style.currentData() or "digital"
+            try:
+                from memory.config_manager import save_clock_style
+                save_clock_style(sty)
+            except Exception:
+                pass
+            if hasattr(self, "hud") and self.hud:
+                self.hud.set_clock_style(sty)
+
+        self._combo_clock_style.currentIndexChanged.connect(_on_clock_style_changed)
+        cl_lay.addWidget(self._combo_clock_style)
+        c_lay.addWidget(clock_row)
+
         c_lay.addWidget(_action_btn("REMINDERS MATRIX", lambda: self._show_reminders("upcoming"), "calendar"))
         c_lay.addWidget(
             _action_btn("MEMORY & ACTIONS PLATFORM", lambda: self._show_memory_actions("memory"), "database")

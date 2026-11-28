@@ -127,6 +127,12 @@ def timer_set(
         except Exception:
             pass
 
+    if player and hasattr(player, "show_timer"):
+        try:
+            player.show_timer(duration_seconds, label)
+        except Exception:
+            pass
+
     return outcome.done(
         "timer_set",
         timer_id=timer_id,
@@ -171,7 +177,7 @@ def timer_list() -> str:
     )
 
 
-def timer_cancel(timer_id: str) -> str:
+def timer_cancel(timer_id: str, player: Any = None) -> str:
     with _LOCK:
         t = _ACTIVE_TIMERS.pop(timer_id, None)
         if t:
@@ -186,8 +192,25 @@ def timer_cancel(timer_id: str) -> str:
             affected = cur.rowcount
 
     if affected > 0 or t is not None:
+        if player and hasattr(player, "hide_center_overlay"):
+            try:
+                player.hide_center_overlay()
+            except Exception:
+                pass
         return outcome.done("timer_cancel", timer_id=timer_id, status="cancelled")
     return outcome.failed("timer_cancel", f"Active timer with id '{timer_id}' not found.")
+
+
+def show_clock(duration_seconds: int = 15, style: str = "", player: Any = None) -> str:
+    """Display the HUD center clock (digital or analog) and return current local time."""
+    if player and hasattr(player, "show_clock"):
+        try:
+            player.show_clock(duration_seconds, style)
+        except Exception:
+            pass
+    local_time = time.strftime("%I:%M %p").lstrip("0")
+    local_date = time.strftime("%A, %d %B")
+    return outcome.done("show_clock", time=local_time, date=local_date, style=style or "configured")
 
 
 def stopwatch_start(label: str = "default") -> str:
@@ -370,7 +393,12 @@ def timers_stopwatch(parameters: dict, player: Any = None, **kwargs) -> str:
         timer_id = params.get("timer_id") or params.get("id")
         if not timer_id:
             return outcome.failed("timer_cancel", "Missing required parameter 'timer_id'.")
-        return timer_cancel(str(timer_id))
+        return timer_cancel(str(timer_id), player=player)
+
+    elif action in ("show_clock", "clock", "get_time", "time"):
+        duration = int(params.get("duration_seconds", 15) or 15)
+        style = str(params.get("style", "") or "").strip().lower()
+        return show_clock(duration_seconds=duration, style=style, player=player)
 
     elif action in ("stopwatch_start", "start_stopwatch"):
         label = params.get("label", "default")
@@ -393,6 +421,7 @@ def timers_stopwatch(parameters: dict, player: Any = None, **kwargs) -> str:
         return stopwatch_status(str(label))
 
     supported_actions = [
+        "show_clock",
         "timer_set",
         "timer_list",
         "timer_cancel",
@@ -413,19 +442,20 @@ TOOL = {
     "name": "timers_stopwatch",
     "permission": "normal",
     "description": (
-        "Timers and stopwatch manager: countdown timers and multi-lap stopwatches. "
-        "Supports action: 'timer_set' (with 'duration_seconds' and 'label'), 'timer_list', "
+        "Clock, timers, and stopwatch manager: display HUD clock, countdown timers, and multi-lap stopwatches. "
+        "Supports action: 'show_clock' (displays digital/analog clock in HUD and returns current time), "
+        "'timer_set' (with 'duration_seconds' and 'label'), 'timer_list', "
         "'timer_cancel' (with 'timer_id'), 'stopwatch_start', 'stopwatch_stop', 'stopwatch_lap', "
         "'stopwatch_reset', 'stopwatch_status' (with 'label')."
     ),
-    "brief": "Manage countdown timers and stopwatches.",
+    "brief": "Display HUD clock and manage countdown timers and stopwatches.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
                 "description": (
-                    "Exact action: timer_set | timer_list | timer_cancel | "
+                    "Exact action: show_clock | timer_set | timer_list | timer_cancel | "
                     "stopwatch_start | stopwatch_stop | stopwatch_lap | stopwatch_reset | stopwatch_status"
                 ),
             },

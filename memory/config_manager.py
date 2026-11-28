@@ -847,16 +847,50 @@ def _patch_config(**fields) -> None:
 
 def get_input_device() -> str:
     """Microphone device name, or '' for the system default."""
-    return (load_api_keys().get("input_device", "") or "").strip()
+    return (load_api_keys().get("conversation_microphone", "") or load_api_keys().get("input_device", "") or "").strip()
 
 
 def save_input_device(name: str) -> None:
-    _patch_config(input_device=(name or "").strip())
+    _patch_config(input_device=(name or "").strip(), conversation_microphone=(name or "").strip())
 
 
 def set_input_device(name: str) -> None:
     """Alias for save_input_device."""
     save_input_device(name)
+
+
+def get_conversation_microphone() -> str:
+    """Microphone used for speech conversation with JARVIS."""
+    return get_input_device()
+
+
+def save_conversation_microphone(name: str) -> None:
+    """Save microphone used for speech conversation."""
+    save_input_device(name)
+
+
+def get_wake_microphone() -> str:
+    """Microphone device name used for wake word detection, or '' for auto/default."""
+    keys = load_api_keys()
+    return (keys.get("wake_microphone", "") or keys.get("builtin_microphone", "") or "").strip()
+
+
+def save_wake_microphone(name: str) -> None:
+    """Save microphone device name used for wake word detection."""
+    clean = (name or "").strip()
+    _patch_config(wake_microphone=clean, builtin_microphone=clean)
+
+
+def get_clock_style() -> str:
+    """HUD center clock style: 'digital' or 'analog' (default: 'digital')."""
+    val = str(load_api_keys().get("clock_style", "digital") or "digital").strip().lower()
+    return "analog" if val == "analog" else "digital"
+
+
+def save_clock_style(style: str) -> None:
+    """Save HUD center clock style ('digital' or 'analog')."""
+    norm = "analog" if str(style or "").strip().lower() == "analog" else "digital"
+    _patch_config(clock_style=norm)
 
 
 def get_output_device() -> str:

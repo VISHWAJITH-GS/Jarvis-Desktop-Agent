@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import datetime
 from pathlib import Path
 from gui.base import *
 from gui.base import (
@@ -298,6 +299,17 @@ class HudCanvas(QWidget):
         self._big_mode = False
         self._mini_mode = False
 
+        # Center HUD overlay modes: "reactor" | "clock" | "timer"
+        self._center_mode = "reactor"
+        self._clock_expiry = 0.0
+        self._clock_style = "digital"
+        self._timer_data = None
+        try:
+            from memory.config_manager import get_clock_style
+            self._clock_style = get_clock_style()
+        except Exception:
+            pass
+
         self._active_state = "STANDBY"
         self._prev_state = "STANDBY"
         self._state_start_t = time.time()
@@ -485,6 +497,48 @@ class HudCanvas(QWidget):
         self._update_conversation_geometry()
         self.update()
 
+    def show_clock(self, duration_sec: int = 15, style: str = "") -> None:
+        """Display digital or analog clock replacing the center arc reactor."""
+        self._center_mode = "clock"
+        self._clock_expiry = time.time() + max(3.0, float(duration_sec))
+        if style in ("digital", "analog"):
+            self._clock_style = style
+        else:
+            try:
+                from memory.config_manager import get_clock_style
+                self._clock_style = get_clock_style()
+            except Exception:
+                pass
+        self.update()
+
+    def show_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Display circular countdown timer replacing the center arc reactor."""
+        self._center_mode = "timer"
+        dur = max(1.0, float(duration_sec))
+        now = time.time()
+        self._timer_data = {
+            "duration_sec": dur,
+            "started_at": now,
+            "ends_at": now + dur,
+            "label": (label or "Timer").strip(),
+        }
+        self.update()
+
+    def hide_center_overlay(self) -> None:
+        """Restore center display back to the Arc Reactor animation."""
+        self._center_mode = "reactor"
+        self._clock_expiry = 0.0
+        self._timer_data = None
+        self.update()
+
+    def get_clock_style(self) -> str:
+        return getattr(self, "_clock_style", "digital")
+
+    def set_clock_style(self, style: str) -> None:
+        norm = "analog" if str(style or "").strip().lower() == "analog" else "digital"
+        self._clock_style = norm
+        self.update()
+
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             self._drag_start = e.globalPosition().toPoint()
@@ -514,7 +568,10 @@ class HudCanvas(QWidget):
                     cy = self.height() * 0.43
                     max_r = self.height() * 0.30
                     if math.hypot(self._press_pos.x() - cx, self._press_pos.y() - cy) <= max_r:
-                        self.reactor_clicked.emit()
+                        if getattr(self, "_center_mode", "reactor") in ("clock", "timer"):
+                            self.hide_center_overlay()
+                        else:
+                            self.reactor_clicked.emit()
                 elif hasattr(self, "_press_pos"):
                     BASE_W, BASE_H = 420.0, 540.0
                     scale = min(self.width() / BASE_W, self.height() / BASE_H)
@@ -522,9 +579,24 @@ class HudCanvas(QWidget):
                     off_y = (self.height() - BASE_H * scale) / 2.0
                     local_x = (self._press_pos.x() - off_x) / scale
                     local_y = (self._press_pos.y() - off_y) / scale
+
+                    # Top-left HUD clock click toggles center clock
+                    if 15 <= local_x <= 165 and 35 <= local_y <= 95:
+                        if getattr(self, "_center_mode", "reactor") == "clock":
+                            self.hide_center_overlay()
+                        else:
+                            self.show_clock(15)
+                        self._drag_start = None
+                        self._is_drag = False
+                        super().mouseReleaseEvent(e)
+                        return
+
                     cx, cy = BASE_W / 2, 185.0
                     if math.hypot(local_x - cx, local_y - cy) <= 135:
-                        self.reactor_clicked.emit()
+                        if getattr(self, "_center_mode", "reactor") in ("clock", "timer"):
+                            self.hide_center_overlay()
+                        else:
+                            self.reactor_clicked.emit()
             self._drag_start = None
             self._is_drag = False
         super().mouseReleaseEvent(e)
@@ -537,6 +609,17 @@ class HudCanvas(QWidget):
                 return
 
             now = time.time()
+            # Overlay expiration tracking
+            if getattr(self, "_center_mode", "reactor") == "clock":
+                if self._clock_expiry and now >= self._clock_expiry:
+                    self._center_mode = "reactor"
+                    self._clock_expiry = 0.0
+                    self.update()
+            elif getattr(self, "_center_mode", "reactor") == "timer":
+                if self._timer_data and now >= self._timer_data.get("ends_at", 0.0) + 7.0:
+                    self._center_mode = "reactor"
+                    self._timer_data = None
+                    self.update()
             prev_t = getattr(self, "_step_t", now)
             dt = min(max(0.0, now - prev_t), 0.1)
             self._step_t = now
@@ -610,6 +693,266 @@ class HudCanvas(QWidget):
                 self.update()
         except Exception:
             pass
+
+    def _paint_center_clock(self, p: QPainter, center: QPointF, accent: QColor, core_mid: QColor, glow_col: QColor, t: float):
+        cx, cy = center.x(), center.y()
+        R = 125
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        # Outer cyber dial ring
+        p.setPen(QPen(rgba(accent, 120), 1.2))
+        p.drawEllipse(center, R, R)
+        p.setBrush(rgba(accent, 210))
+        p.setPen(Qt.PenStyle.NoPen)
+        for k in range(4):
+            a = math.radians(k * 90 + 45)
+            tip = QPointF(cx + math.cos(a) * (R - 7), cy + math.sin(a) * (R - 7))
+            side = math.radians(k * 90 + 45 + 90)
+            base = QPointF(cx + math.cos(a) * (R + 2), cy + math.sin(a) * (R + 2))
+            p.drawPolygon(
+                QPolygonF(
+                    [
+                        tip,
+                        base + QPointF(math.cos(side) * 5, math.sin(side) * 5),
+                        base - QPointF(math.cos(side) * 5, math.sin(side) * 5),
+                    ]
+                )
+            )
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        # Soft radial glow behind clock
+        pulse = 0.5 + 0.5 * math.sin(t * 2.0)
+        glow_r = 140 + 12 * pulse
+        g = QRadialGradient(center, max(glow_r, 1))
+        g.setColorAt(0.0, rgba(accent, int(50 + 20 * pulse)))
+        g.setColorAt(0.5, rgba(accent, int(15 + 10 * pulse)))
+        g.setColorAt(1.0, rgba(accent, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(g)
+        p.drawEllipse(center, glow_r, glow_r)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        # Clock dial ticks (60 ticks for 60 seconds/minutes)
+        for k in range(60):
+            is_hour = k % 5 == 0
+            p.setPen(QPen(rgba(accent, 220 if is_hour else 85), 2.0 if is_hour else 1.0))
+            r0 = 104 if is_hour else 109
+            a = math.radians(k * 6 - 90)
+            p.drawLine(QPointF(cx + math.cos(a) * r0, cy + math.sin(a) * r0), QPointF(cx + math.cos(a) * 115, cy + math.sin(a) * 115))
+
+        clock_style = getattr(self, "_clock_style", "digital")
+        now_dt = datetime.datetime.now()
+
+        if clock_style == "analog":
+            # ── Analog Clock Mode ──
+            # Numeric hour labels at 12, 3, 6, 9
+            p.setFont(keena_font(8, True))
+            p.setPen(rgba(accent, 230))
+            for hr, (hx, hy) in [(12, (0, -88)), (3, (88, 0)), (6, (0, 88)), (9, (-88, 0))]:
+                rect = QRectF(cx + hx - 14, cy + hy - 8, 28, 16)
+                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(hr))
+
+            # Inner secondary decorative circle
+            p.setPen(QPen(rgba(accent, 60), 1.0, Qt.PenStyle.DashLine))
+            p.drawEllipse(center, 78, 78)
+
+            # Precise angles
+            sec_val = now_dt.second + now_dt.microsecond / 1_000_000.0
+            min_val = now_dt.minute + sec_val / 60.0
+            hr_val = (now_dt.hour % 12) + min_val / 60.0
+
+            hr_rad = math.radians(hr_val * 30 - 90)
+            min_rad = math.radians(min_val * 6 - 90)
+            sec_rad = math.radians(sec_val * 6 - 90)
+
+            # Hour hand (tapered cyber needle)
+            p.setPen(QPen(rgba(accent, 240), 3.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(center, QPointF(cx + math.cos(hr_rad) * 48, cy + math.sin(hr_rad) * 48))
+
+            # Minute hand
+            p.setPen(QPen(QColor(255, 255, 255, 245), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(center, QPointF(cx + math.cos(min_rad) * 72, cy + math.sin(min_rad) * 72))
+
+            # Second hand (neon accent needle with counterweight)
+            sec_col = QColor(255, 60, 90) if accent.red() > 200 else accent
+            p.setPen(QPen(sec_col, 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            tail_x = cx - math.cos(sec_rad) * 16
+            tail_y = cy - math.sin(sec_rad) * 16
+            tip_x = cx + math.cos(sec_rad) * 84
+            tip_y = cy + math.sin(sec_rad) * 84
+            p.drawLine(QPointF(tail_x, tail_y), QPointF(tip_x, tip_y))
+
+            # Glowing tip ring on second hand
+            p.setPen(QPen(sec_col, 1.5))
+            p.setBrush(rgba(sec_col, 120))
+            p.drawEllipse(QPointF(tip_x, tip_y), 3.0, 3.0)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+
+            # Center pivot bearing
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255))
+            p.drawEllipse(center, 4.5, 4.5)
+            p.setPen(QPen(rgba(accent, 220), 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(center, 7.5, 7.5)
+
+            # Digital readout chip below pivot
+            p.setFont(keena_font(7, True, 1.0))
+            p.setPen(rgba(accent, 200))
+            p.drawText(QRectF(cx - 50, cy + 34, 100, 14), Qt.AlignmentFlag.AlignCenter, now_dt.strftime("%I:%M:%S %p"))
+
+        else:
+            # ── Digital Clock Mode ──
+            # Inner cyber arcs
+            for i, (rad, width, segs, span, direction) in enumerate(((94, 1.5, 4, 45, 1), (82, 1.0, 6, 25, -1))):
+                rect = QRectF(cx - rad, cy - rad, 2 * rad, 2 * rad)
+                p.setPen(QPen(rgba(accent, 160 - i * 50), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+                start = self.spin * (0.8 + i * 0.4) * direction
+                for s in range(segs):
+                    a0 = start + s * 360 / segs
+                    p.drawArc(rect, int(-a0 * 16), int(-span * 16))
+
+            # Header badge
+            p.setFont(keena_font(7, True, 1.6))
+            p.setPen(rgba(accent, 160))
+            p.drawText(QRectF(cx - 80, cy - 50, 160, 14), Qt.AlignmentFlag.AlignCenter, "◈ LOCAL TIME ◈")
+
+            # Main digital time: HH:MM:SS
+            time_str = now_dt.strftime("%I:%M:%S")
+            p.setFont(keena_font(26, True))
+            p.setPen(QColor(255, 255, 255, 250))
+            p.drawText(QRectF(cx - 100, cy - 24, 200, 36), Qt.AlignmentFlag.AlignCenter, time_str)
+
+            # AM / PM chip
+            ampm_str = now_dt.strftime("%p")
+            ampm_rect = QRectF(cx - 24, cy + 14, 48, 16)
+            p.setPen(QPen(rgba(accent, 180), 1.0))
+            p.setBrush(rgba(accent, 35))
+            p.drawRoundedRect(ampm_rect, 3, 3)
+            p.setFont(keena_font(8, True, 1.2))
+            p.setPen(rgba(accent, 240))
+            p.drawText(ampm_rect, Qt.AlignmentFlag.AlignCenter, ampm_str)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+
+            # Date readout
+            date_str = now_dt.strftime("%a · %d %b %Y").upper()
+            p.setFont(keena_font(7, True, 1.0))
+            p.setPen(rgba(accent, 180))
+            p.drawText(QRectF(cx - 80, cy + 34, 160, 14), Qt.AlignmentFlag.AlignCenter, date_str)
+
+    def _paint_center_timer(self, p: QPainter, center: QPointF, accent: QColor, core_mid: QColor, glow_col: QColor, t: float):
+        cx, cy = center.x(), center.y()
+        R = 125
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        timer_data = getattr(self, "_timer_data", None) or {}
+        duration = max(0.1, float(timer_data.get("duration_sec", 60.0)))
+        ends_at = float(timer_data.get("ends_at", time.time() + 60.0))
+        label = str(timer_data.get("label", "TIMER")).strip().upper()
+        now = time.time()
+        rem = max(0.0, ends_at - now)
+        fraction = min(1.0, max(0.0, rem / duration))
+
+        # Dynamic color according to time left
+        is_done = rem <= 0.0
+        if is_done:
+            flash_on = int(t * 4) % 2 == 0
+            ring_col = QColor(255, 23, 68) if flash_on else QColor(251, 191, 36)
+        elif rem <= 10.0:
+            ring_col = QColor(244, 63, 94)  # Alert red
+        elif rem <= 30.0:
+            ring_col = QColor(251, 191, 36)  # Warning amber
+        else:
+            ring_col = QColor(34, 211, 238)  # Cyan/accent
+
+        # Outer cyber dial ring
+        p.setPen(QPen(rgba(ring_col, 120), 1.2))
+        p.drawEllipse(center, R, R)
+        p.setBrush(rgba(ring_col, 210))
+        p.setPen(Qt.PenStyle.NoPen)
+        for k in range(4):
+            a = math.radians(k * 90 + 45)
+            tip = QPointF(cx + math.cos(a) * (R - 7), cy + math.sin(a) * (R - 7))
+            side = math.radians(k * 90 + 45 + 90)
+            base = QPointF(cx + math.cos(a) * (R + 2), cy + math.sin(a) * (R + 2))
+            p.drawPolygon(
+                QPolygonF(
+                    [
+                        tip,
+                        base + QPointF(math.cos(side) * 5, math.sin(side) * 5),
+                        base - QPointF(math.cos(side) * 5, math.sin(side) * 5),
+                    ]
+                )
+            )
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        # Radial glow
+        pulse = 0.5 + 0.5 * math.sin(t * (6.0 if rem <= 10 else 2.5))
+        glow_r = 138 + 14 * pulse
+        g = QRadialGradient(center, max(glow_r, 1))
+        g.setColorAt(0.0, rgba(ring_col, int(60 + 40 * pulse)))
+        g.setColorAt(0.5, rgba(ring_col, int(20 + 15 * pulse)))
+        g.setColorAt(1.0, rgba(ring_col, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(g)
+        p.drawEllipse(center, glow_r, glow_r)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        # Background track
+        track_r = 94
+        track_rect = QRectF(cx - track_r, cy - track_r, 2 * track_r, 2 * track_r)
+        p.setPen(QPen(rgba(ring_col, 35), 7.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(track_rect, 0, 360 * 16)
+
+        # Active countdown progress arc (draining clockwise from 12 o'clock)
+        if fraction > 0:
+            span_deg = fraction * 360.0
+            p.setPen(QPen(rgba(ring_col, 235), 7.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(track_rect, int(90 * 16), int(-span_deg * 16))
+
+        # Top timer label
+        p.setFont(keena_font(7, True, 1.4))
+        p.setPen(rgba(ring_col, 200))
+        p.drawText(QRectF(cx - 80, cy - 50, 160, 14), Qt.AlignmentFlag.AlignCenter, f"◈ {label[:18]} ◈")
+
+        # Countdown display
+        if is_done:
+            p.setFont(keena_font(24, True))
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(QRectF(cx - 90, cy - 20, 180, 32), Qt.AlignmentFlag.AlignCenter, "00:00")
+            p.setFont(keena_font(8, True, 1.2))
+            p.setPen(ring_col)
+            p.drawText(QRectF(cx - 80, cy + 18, 160, 16), Qt.AlignmentFlag.AlignCenter, "TIME'S UP!")
+        else:
+            if rem >= 3600:
+                h = int(rem // 3600)
+                m = int((rem % 3600) // 60)
+                s = int(rem % 60)
+                dig_txt = f"{h}:{m:02d}:{s:02d}"
+            elif rem >= 10.0:
+                m = int(rem // 60)
+                s = int(rem % 60)
+                dig_txt = f"{m:02d}:{s:02d}"
+            else:
+                dig_txt = f"{rem:04.1f}s"
+
+            p.setFont(keena_font(26, True))
+            p.setPen(QColor(255, 255, 255, 250))
+            p.drawText(QRectF(cx - 100, cy - 22, 200, 34), Qt.AlignmentFlag.AlignCenter, dig_txt)
+
+            # Percentage remaining chip
+            pct_txt = f"{int(fraction * 100)}% REMAINING"
+            p.setFont(keena_font(7, True, 1.0))
+            p.setPen(rgba(ring_col, 190))
+            p.drawText(QRectF(cx - 70, cy + 16, 140, 14), Qt.AlignmentFlag.AlignCenter, pct_txt)
+
+            # Total duration info
+            tot_m = int(duration // 60)
+            tot_s = int(duration % 60)
+            tot_txt = f"TOTAL: {tot_m}m {tot_s:02d}s" if tot_m > 0 else f"TOTAL: {tot_s}s"
+            p.setFont(keena_font(6, False))
+            p.setPen(rgba(ring_col, 140))
+            p.drawText(QRectF(cx - 70, cy + 32, 140, 12), Qt.AlignmentFlag.AlignCenter, tot_txt)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -766,175 +1109,190 @@ class HudCanvas(QWidget):
             p.drawLine(QPointF(x0, 88), QPointF(x0, 102))
             p.drawLine(QPointF(x0, 102), QPointF(cx + side * 108, 118))
 
-        # ── Arc Reactor
+        # ── Arc Reactor / Center Clock / Center Timer
         center = QPointF(cx, cy)
         lvl = getattr(self, "level", 0.0)
         p.setBrush(Qt.BrushStyle.NoBrush)
 
-        # Soft radial glow with state-based pulsing
-        pulse = 0.5 + 0.5 * math.sin(t_state * pulse_speed)
-        if getattr(self, "_reduced_motion", False):
-            pulse = 0.5
-
-        if st in ("THINKING", "PROCESSING"):
-            glow_r = 145 + 32 * pulse + 20 * lvl
-            g = QRadialGradient(center, max(glow_r, 1))
-            g.setColorAt(0.0, QColor(125, 211, 252, int(155 + 75 * pulse)))  # #7DD3FC bright glow
-            g.setColorAt(0.42, QColor(56, 189, 248, int(95 + 71 * pulse)))  # rgba(56, 189, 248, 0.65) outer glow
-            g.setColorAt(1.0, QColor(56, 189, 248, 0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(g)
-            p.drawEllipse(center, glow_r, glow_r)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-        elif st == "LISTENING":
-            glow_r = 145 + 24 * pulse + 35 * lvl
-            g = QRadialGradient(center, max(glow_r, 1))
-            g.setColorAt(0.0, rgba(glow_col, int(100 + 60 * pulse)))
-            g.setColorAt(0.45, rgba(glow_col, int(35 + 45 * pulse)))
-            g.setColorAt(1.0, rgba(glow_col, 0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(g)
-            p.drawEllipse(center, glow_r, glow_r)
-            p.setBrush(Qt.BrushStyle.NoBrush)
+        if getattr(self, "_center_mode", "reactor") == "clock":
+            self._paint_center_clock(p, center, accent, core_mid, glow_col, t)
+        elif getattr(self, "_center_mode", "reactor") == "timer":
+            self._paint_center_timer(p, center, accent, core_mid, glow_col, t)
         else:
-            glow_r = 145 + 30 * lvl
-            g = QRadialGradient(center, max(glow_r, 1))
-            g.setColorAt(0.0, rgba(glow_col, 95))
-            g.setColorAt(0.45, rgba(glow_col, 30))
-            g.setColorAt(1.0, rgba(glow_col, 0))
+            # Soft radial glow with state-based pulsing
+            pulse = 0.5 + 0.5 * math.sin(t_state * pulse_speed)
+            if getattr(self, "_reduced_motion", False):
+                pulse = 0.5
+
+            if st in ("THINKING", "PROCESSING"):
+                glow_r = 145 + 32 * pulse + 20 * lvl
+                g = QRadialGradient(center, max(glow_r, 1))
+                g.setColorAt(0.0, QColor(125, 211, 252, int(155 + 75 * pulse)))  # #7DD3FC bright glow
+                g.setColorAt(0.42, QColor(56, 189, 248, int(95 + 71 * pulse)))  # rgba(56, 189, 248, 0.65) outer glow
+                g.setColorAt(1.0, QColor(56, 189, 248, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(g)
+                p.drawEllipse(center, glow_r, glow_r)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+            elif st == "LISTENING":
+                glow_r = 145 + 24 * pulse + 35 * lvl
+                g = QRadialGradient(center, max(glow_r, 1))
+                g.setColorAt(0.0, rgba(glow_col, int(100 + 60 * pulse)))
+                g.setColorAt(0.45, rgba(glow_col, int(35 + 45 * pulse)))
+                g.setColorAt(1.0, rgba(glow_col, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(g)
+                p.drawEllipse(center, glow_r, glow_r)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+            else:
+                glow_r = 145 + 30 * lvl
+                g = QRadialGradient(center, max(glow_r, 1))
+                g.setColorAt(0.0, rgba(glow_col, 95))
+                g.setColorAt(0.45, rgba(glow_col, 30))
+                g.setColorAt(1.0, rgba(glow_col, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(g)
+                p.drawEllipse(center, glow_r, glow_r)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+
+            # Outer ring with 4 notch markers
+            R = 125
+            p.setPen(QPen(rgba(accent, 115), 1.2))
+            p.drawEllipse(center, R, R)
+            p.setBrush(rgba(accent, 210))
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(g)
-            p.drawEllipse(center, glow_r, glow_r)
+            for k in range(4):
+                a = math.radians(k * 90 + 45)
+                tip = QPointF(cx + math.cos(a) * (R - 7), cy + math.sin(a) * (R - 7))
+                side = math.radians(k * 90 + 45 + 90)
+                base = QPointF(cx + math.cos(a) * (R + 2), cy + math.sin(a) * (R + 2))
+                p.drawPolygon(
+                    QPolygonF(
+                        [
+                            tip,
+                            base + QPointF(math.cos(side) * 5, math.sin(side) * 5),
+                            base - QPointF(math.cos(side) * 5, math.sin(side) * 5),
+                        ]
+                    )
+                )
             p.setBrush(Qt.BrushStyle.NoBrush)
 
-        # Outer ring with 4 notch markers
-        R = 125
-        p.setPen(QPen(rgba(accent, 115), 1.2))
-        p.drawEllipse(center, R, R)
-        p.setBrush(rgba(accent, 210))
-        p.setPen(Qt.PenStyle.NoPen)
-        for k in range(4):
-            a = math.radians(k * 90 + 45)
-            tip = QPointF(cx + math.cos(a) * (R - 7), cy + math.sin(a) * (R - 7))
-            side = math.radians(k * 90 + 45 + 90)
-            base = QPointF(cx + math.cos(a) * (R + 2), cy + math.sin(a) * (R + 2))
-            p.drawPolygon(
-                QPolygonF(
-                    [
-                        tip,
-                        base + QPointF(math.cos(side) * 5, math.sin(side) * 5),
-                        base - QPointF(math.cos(side) * 5, math.sin(side) * 5),
-                    ]
-                )
-            )
-        p.setBrush(Qt.BrushStyle.NoBrush)
+            # Radar sweep for thinking
+            if st in ("THINKING", "PROCESSING"):
+                sweep = QConicalGradient(center, -self.spin * 1.5)
+                sweep.setColorAt(0.0, rgba(accent, 115))
+                sweep.setColorAt(0.12, rgba(accent, 0))
+                sweep.setColorAt(1.0, rgba(accent, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(sweep)
+                p.drawEllipse(center, R - 2, R - 2)
+                p.setBrush(Qt.BrushStyle.NoBrush)
 
-        # Radar sweep for thinking
-        if st in ("THINKING", "PROCESSING"):
-            sweep = QConicalGradient(center, -self.spin * 1.5)
-            sweep.setColorAt(0.0, rgba(accent, 115))
-            sweep.setColorAt(0.12, rgba(accent, 0))
-            sweep.setColorAt(1.0, rgba(accent, 0))
+            # Dial ticks (72 ticks, every 6th long)
+            p.save()
+            p.translate(center)
+            p.rotate(-self.spin * 0.35)
+            for k in range(72):
+                long_tick = k % 6 == 0
+                p.setPen(QPen(rgba(accent, 215 if long_tick else 90), 2 if long_tick else 1))
+                r0 = 102 if long_tick else 106
+                a = math.radians(k * 5)
+                p.drawLine(QPointF(math.cos(a) * r0, math.sin(a) * r0), QPointF(math.cos(a) * 112, math.sin(a) * 112))
+            p.restore()
+
+            # Counter-rotating segmented arcs
+            for i, (rad, width, segs, span, direction) in enumerate(((92, 2.8, 3, 70, 1), (80, 1.5, 5, 38, -1))):
+                rect = QRectF(cx - rad, cy - rad, 2 * rad, 2 * rad)
+                p.setPen(QPen(rgba(accent, 230 - i * 70), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+                start = self.spin * (1 + i * 0.6) * direction
+                for s in range(segs):
+                    a0 = start + s * 360 / segs
+                    p.drawArc(rect, int(-a0 * 16), int(-span * 16))
+
+            # Dynamic Voice ring
+            base_r = 62
+            if st == "LISTENING":
+                # Dynamic sound frequency equalizer bars reacting directly to user speech
+                bars = 48
+                for k in range(bars):
+                    a = math.radians(k * 360 / bars + self.spin * 0.3)
+                    w_idx = int(k * len(self.wave) / bars) % len(self.wave)
+                    w_val = self.wave[w_idx]
+                    freq = 0.5 + 0.5 * math.sin(t * 11 + k * 1.2) * math.sin(t * 5.1 + k * 0.7)
+                    length = 3 + (26 * lvl + 20 * w_val) * freq
+                    alpha = int(140 + 115 * min(1.0, lvl * 2.0))
+                    p.setPen(QPen(rgba(accent, alpha), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+                    p.drawLine(
+                        QPointF(cx + math.cos(a) * base_r, cy + math.sin(a) * base_r),
+                        QPointF(cx + math.cos(a) * (base_r + length), cy + math.sin(a) * (base_r + length)),
+                    )
+                p.setPen(QPen(rgba(accent, 220), 1.5))
+                p.drawEllipse(center, base_r - 2, base_r - 2)
+            elif st == "SPEAKING":
+                bars = 48
+                for k in range(bars):
+                    a = math.radians(k * 360 / bars + self.spin * 0.4)
+                    wob = 0.5 + 0.5 * math.sin(t * 9 + k * 0.9) * math.sin(t * 4.3 + k * 0.37)
+                    length = 4 + 22 * lvl * wob
+                    p.setPen(QPen(rgba(accent, 220), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+                    p.drawLine(
+                        QPointF(cx + math.cos(a) * base_r, cy + math.sin(a) * base_r),
+                        QPointF(cx + math.cos(a) * (base_r + length), cy + math.sin(a) * (base_r + length)),
+                    )
+            elif st == "EXECUTING":
+                rect = QRectF(cx - base_r, cy - base_r, 2 * base_r, 2 * base_r)
+                p.setPen(QPen(rgba(accent, 240), 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawArc(rect, int(-self.spin * 3 * 16), int(-90 * 16))
+                p.setPen(QPen(rgba(accent, 120), 1.2))
+                p.drawEllipse(center, base_r, base_r)
+            else:
+                p.setPen(QPen(rgba(accent, 130), 1.2))
+                p.drawEllipse(center, base_r, base_r)
+
+            # Arc-reactor coil (10 segments)
+            p.save()
+            p.translate(center)
+            p.rotate(self.spin * 0.6)
+            coil = QRectF(-46, -46, 92, 92)
+            p.setPen(QPen(rgba(accent, 150 + 100 * lvl), 6.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            for k in range(10):
+                p.drawArc(coil, int(k * 36 * 16), int(25 * 16))
+            p.restore()
+            p.setPen(QPen(rgba(accent, 160), 1))
+            p.drawEllipse(center, 38, 38)
+
+            # Glowing core: pure white center fading to state color
+            if st in ("THINKING", "PROCESSING"):
+                core_r = 28 + 6 * pulse + 1.5 * math.sin(t * 3.5)
+                cg = QRadialGradient(center, max(core_r, 1))
+                cg.setColorAt(0.0, QColor(255, 255, 255, 255))
+                cg.setColorAt(0.35, COLOR_BLUE_HIGHLIGHT)  # #BAE6FD Strong highlight
+                cg.setColorAt(0.75, COLOR_BLUE_PRIMARY)  # #38BDF8 Primary light blue
+                cg.setColorAt(1.0, QColor(56, 189, 248, 35))
+            else:
+                core_r = 28 + 6 * lvl + 1.5 * math.sin(t * 2.2)
+                cg = QRadialGradient(center, max(core_r, 1))
+                cg.setColorAt(0.0, QColor(255, 255, 255, 255))
+                cg.setColorAt(0.35, core_mid)
+                cg.setColorAt(0.75, rgba(accent, 225))
+                cg.setColorAt(1.0, rgba(accent, 40))
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(sweep)
-            p.drawEllipse(center, R - 2, R - 2)
+            p.setBrush(cg)
+            p.drawEllipse(center, core_r, core_r)
             p.setBrush(Qt.BrushStyle.NoBrush)
 
-        # Dial ticks (72 ticks, every 6th long)
-        p.save()
-        p.translate(center)
-        p.rotate(-self.spin * 0.35)
-        for k in range(72):
-            long_tick = k % 6 == 0
-            p.setPen(QPen(rgba(accent, 215 if long_tick else 90), 2 if long_tick else 1))
-            r0 = 102 if long_tick else 106
-            a = math.radians(k * 5)
-            p.drawLine(QPointF(math.cos(a) * r0, math.sin(a) * r0), QPointF(math.cos(a) * 112, math.sin(a) * 112))
-        p.restore()
-
-        # Counter-rotating segmented arcs
-        for i, (rad, width, segs, span, direction) in enumerate(((92, 2.8, 3, 70, 1), (80, 1.5, 5, 38, -1))):
-            rect = QRectF(cx - rad, cy - rad, 2 * rad, 2 * rad)
-            p.setPen(QPen(rgba(accent, 230 - i * 70), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-            start = self.spin * (1 + i * 0.6) * direction
-            for s in range(segs):
-                a0 = start + s * 360 / segs
-                p.drawArc(rect, int(-a0 * 16), int(-span * 16))
-
-        # Dynamic Voice ring
-        base_r = 62
-        if st == "LISTENING":
-            # Dynamic sound frequency equalizer bars reacting directly to user speech
-            bars = 48
-            for k in range(bars):
-                a = math.radians(k * 360 / bars + self.spin * 0.3)
-                w_idx = int(k * len(self.wave) / bars) % len(self.wave)
-                w_val = self.wave[w_idx]
-                freq = 0.5 + 0.5 * math.sin(t * 11 + k * 1.2) * math.sin(t * 5.1 + k * 0.7)
-                length = 3 + (26 * lvl + 20 * w_val) * freq
-                alpha = int(140 + 115 * min(1.0, lvl * 2.0))
-                p.setPen(QPen(rgba(accent, alpha), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-                p.drawLine(
-                    QPointF(cx + math.cos(a) * base_r, cy + math.sin(a) * base_r),
-                    QPointF(cx + math.cos(a) * (base_r + length), cy + math.sin(a) * (base_r + length)),
-                )
-            p.setPen(QPen(rgba(accent, 220), 1.5))
-            p.drawEllipse(center, base_r - 2, base_r - 2)
-        elif st == "SPEAKING":
-            bars = 48
-            for k in range(bars):
-                a = math.radians(k * 360 / bars + self.spin * 0.4)
-                wob = 0.5 + 0.5 * math.sin(t * 9 + k * 0.9) * math.sin(t * 4.3 + k * 0.37)
-                length = 4 + 22 * lvl * wob
-                p.setPen(QPen(rgba(accent, 220), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-                p.drawLine(
-                    QPointF(cx + math.cos(a) * base_r, cy + math.sin(a) * base_r),
-                    QPointF(cx + math.cos(a) * (base_r + length), cy + math.sin(a) * (base_r + length)),
-                )
-        elif st == "EXECUTING":
-            rect = QRectF(cx - base_r, cy - base_r, 2 * base_r, 2 * base_r)
-            p.setPen(QPen(rgba(accent, 240), 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawArc(rect, int(-self.spin * 3 * 16), int(-90 * 16))
-            p.setPen(QPen(rgba(accent, 120), 1.2))
-            p.drawEllipse(center, base_r, base_r)
+        # Status label under reactor / overlay
+        if getattr(self, "_center_mode", "reactor") == "clock":
+            sty_txt = "DIGITAL" if getattr(self, "_clock_style", "digital") == "digital" else "ANALOG"
+            label = f"CHRONOMETER · {sty_txt}"
+        elif getattr(self, "_center_mode", "reactor") == "timer":
+            t_rem = 0.0
+            if getattr(self, "_timer_data", None):
+                t_rem = max(0.0, self._timer_data.get("ends_at", 0.0) - time.time())
+            lbl_name = self._timer_data.get("label", "ACTIVE").upper() if self._timer_data else "ACTIVE"
+            label = "TIME'S UP!" if t_rem <= 0 else f"TIMER · {lbl_name}"
         else:
-            p.setPen(QPen(rgba(accent, 130), 1.2))
-            p.drawEllipse(center, base_r, base_r)
-
-        # Arc-reactor coil (10 segments)
-        p.save()
-        p.translate(center)
-        p.rotate(self.spin * 0.6)
-        coil = QRectF(-46, -46, 92, 92)
-        p.setPen(QPen(rgba(accent, 150 + 100 * lvl), 6.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-        for k in range(10):
-            p.drawArc(coil, int(k * 36 * 16), int(25 * 16))
-        p.restore()
-        p.setPen(QPen(rgba(accent, 160), 1))
-        p.drawEllipse(center, 38, 38)
-
-        # Glowing core: pure white center fading to state color
-        if st in ("THINKING", "PROCESSING"):
-            core_r = 28 + 6 * pulse + 1.5 * math.sin(t * 3.5)
-            cg = QRadialGradient(center, max(core_r, 1))
-            cg.setColorAt(0.0, QColor(255, 255, 255, 255))
-            cg.setColorAt(0.35, COLOR_BLUE_HIGHLIGHT)  # #BAE6FD Strong highlight
-            cg.setColorAt(0.75, COLOR_BLUE_PRIMARY)  # #38BDF8 Primary light blue
-            cg.setColorAt(1.0, QColor(56, 189, 248, 35))
-        else:
-            core_r = 28 + 6 * lvl + 1.5 * math.sin(t * 2.2)
-            cg = QRadialGradient(center, max(core_r, 1))
-            cg.setColorAt(0.0, QColor(255, 255, 255, 255))
-            cg.setColorAt(0.35, core_mid)
-            cg.setColorAt(0.75, rgba(accent, 225))
-            cg.setColorAt(1.0, rgba(accent, 40))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(cg)
-        p.drawEllipse(center, core_r, core_r)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-
-        # Status label under reactor
-        label = st
+            label = st
         p.setFont(keena_font(9, True, 4))
         p.setPen(rgba(accent, 235))
         p.drawText(QRectF(0, cy + 138, w_d, 18), Qt.AlignmentFlag.AlignCenter, label)
@@ -1031,51 +1389,57 @@ class HudCanvas(QWidget):
         p.scale(s, s)
         p.translate(-w / 2, -185)
 
-        # Draw scaled reactor
+        # Draw scaled reactor or center overlay
         center = QPointF(w / 2, 185)
         lvl = getattr(self, "level", 0.0)
-        R = 125
-        p.setPen(QPen(rgba(accent, 115), 1.2))
-        p.drawEllipse(center, R, R)
-        p.setBrush(rgba(accent, 210))
-        p.setPen(Qt.PenStyle.NoPen)
-        for k in range(4):
-            a = math.radians(k * 90 + 45)
-            tip = QPointF(center.x() + math.cos(a) * (R - 7), center.y() + math.sin(a) * (R - 7))
-            side = math.radians(k * 90 + 45 + 90)
-            base = QPointF(center.x() + math.cos(a) * (R + 2), center.y() + math.sin(a) * (R + 2))
-            p.drawPolygon(
-                QPolygonF(
-                    [
-                        tip,
-                        base + QPointF(math.cos(side) * 5, math.sin(side) * 5),
-                        base - QPointF(math.cos(side) * 5, math.sin(side) * 5),
-                    ]
+
+        if getattr(self, "_center_mode", "reactor") == "clock":
+            self._paint_center_clock(p, center, accent, QColor(255, 214, 236, 240), accent, t)
+        elif getattr(self, "_center_mode", "reactor") == "timer":
+            self._paint_center_timer(p, center, accent, QColor(255, 214, 236, 240), accent, t)
+        else:
+            R = 125
+            p.setPen(QPen(rgba(accent, 115), 1.2))
+            p.drawEllipse(center, R, R)
+            p.setBrush(rgba(accent, 210))
+            p.setPen(Qt.PenStyle.NoPen)
+            for k in range(4):
+                a = math.radians(k * 90 + 45)
+                tip = QPointF(center.x() + math.cos(a) * (R - 7), center.y() + math.sin(a) * (R - 7))
+                side = math.radians(k * 90 + 45 + 90)
+                base = QPointF(center.x() + math.cos(a) * (R + 2), center.y() + math.sin(a) * (R + 2))
+                p.drawPolygon(
+                    QPolygonF(
+                        [
+                            tip,
+                            base + QPointF(math.cos(side) * 5, math.sin(side) * 5),
+                            base - QPointF(math.cos(side) * 5, math.sin(side) * 5),
+                        ]
+                    )
                 )
-            )
-        p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setBrush(Qt.BrushStyle.NoBrush)
 
-        p.save()
-        p.translate(center)
-        p.rotate(-self.spin * 0.35)
-        for k in range(72):
-            long_tick = k % 6 == 0
-            p.setPen(QPen(rgba(accent, 215 if long_tick else 90), 2 if long_tick else 1))
-            r0 = 102 if long_tick else 106
-            a = math.radians(k * 5)
-            p.drawLine(QPointF(math.cos(a) * r0, math.sin(a) * r0), QPointF(math.cos(a) * 112, math.sin(a) * 112))
-        p.restore()
+            p.save()
+            p.translate(center)
+            p.rotate(-self.spin * 0.35)
+            for k in range(72):
+                long_tick = k % 6 == 0
+                p.setPen(QPen(rgba(accent, 215 if long_tick else 90), 2 if long_tick else 1))
+                r0 = 102 if long_tick else 106
+                a = math.radians(k * 5)
+                p.drawLine(QPointF(math.cos(a) * r0, math.sin(a) * r0), QPointF(math.cos(a) * 112, math.sin(a) * 112))
+            p.restore()
 
-        core_r = 28 + 6 * lvl + 1.5 * math.sin(t * 2.2)
-        cg = QRadialGradient(center, max(core_r, 1))
-        cg.setColorAt(0.0, QColor(255, 255, 255, 255))
-        cg.setColorAt(0.35, QColor(255, 214, 236, 240))
-        cg.setColorAt(0.75, rgba(accent, 225))
-        cg.setColorAt(1.0, rgba(accent, 40))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(cg)
-        p.drawEllipse(center, core_r, core_r)
-        p.setBrush(Qt.BrushStyle.NoBrush)
+            core_r = 28 + 6 * lvl + 1.5 * math.sin(t * 2.2)
+            cg = QRadialGradient(center, max(core_r, 1))
+            cg.setColorAt(0.0, QColor(255, 255, 255, 255))
+            cg.setColorAt(0.35, QColor(255, 214, 236, 240))
+            cg.setColorAt(0.75, rgba(accent, 225))
+            cg.setColorAt(1.0, rgba(accent, 40))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(cg)
+            p.drawEllipse(center, core_r, core_r)
+            p.setBrush(Qt.BrushStyle.NoBrush)
 
         p.restore()
 

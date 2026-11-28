@@ -107,6 +107,9 @@ class MainWindow(
     _gesture_state_sig = pyqtSignal(bool)  # (enabled) — Settings Drawer gesture control state
     _telemetry_sig = pyqtSignal()  # Thread-safe telemetry command center display request
     _phone_link_controls_sig = pyqtSignal()  # Thread-safe Phone Link feature toggles dialog
+    _show_clock_sig = pyqtSignal(int, str)  # (duration_sec, style)
+    _show_timer_sig = pyqtSignal(float, str)  # (duration_sec, label)
+    _hide_center_sig = pyqtSignal()  # Restore Arc Reactor animation
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -352,6 +355,9 @@ class MainWindow(
         self._gesture_state_sig.connect(self._refresh_gesture_btn)
         self._telemetry_sig.connect(self._show_telemetry)
         self._phone_link_controls_sig.connect(self._open_phone_link_settings)
+        self._show_clock_sig.connect(lambda dur, sty: self.hud.show_clock(dur, sty))
+        self._show_timer_sig.connect(lambda dur, lbl: self.hud.show_timer(dur, lbl))
+        self._hide_center_sig.connect(self.hud.hide_center_overlay)
         try:
             from core.telemetry_service import get_telemetry_service, get_event_bus
             self._telemetry_svc = get_telemetry_service()

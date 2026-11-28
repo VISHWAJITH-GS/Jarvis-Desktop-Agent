@@ -58,6 +58,9 @@ navigating File Explorer, browsing, clicking buttons, hardware control, Spotify 
    - Reading or discussing page contents never triggers actions. Discussing a page or reading aloud must NEVER make you type or submit anything into a web page or ChatGPT. Typing/submitting into any web composer requires an explicit user command naming the action ("ask ChatGPT...", "send...").
 9. For Antigravity IDE and Version Control:
    - "open project X in Antigravity" / "open folder X in Antigravity": invoke `antigravity_ide` with action='open_folder'.
+10. For time queries ("what time is it", "show clock", "tell me the time") and countdown timers:
+   - Invoke `timers_stopwatch` with `action='show_clock'` when the user asks for the time or clock, so the HUD displays the clock replacing the Arc Reactor.
+   - Invoke `timers_stopwatch` with `action='timer_set'` or `'timer_cancel'` for timers.
    - plain "open Antigravity" / "launch Antigravity": invoke `open_app` with app_name='antigravity'.
    - creating, writing, or saving files in project: invoke `antigravity_ide` with action='create_file', 'write_file', or 'save_file'.
    - "close all files" / "close open files": invoke `antigravity_ide` with action='close_all_files'.

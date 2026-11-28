@@ -736,6 +736,30 @@ class JarvisUI:
         except (RuntimeError, AttributeError):
             pass
 
+    def show_clock(self, duration_sec: int = 15, style: str = "") -> None:
+        """Thread-safe: Display the clock replacing the center Arc Reactor animation."""
+        try:
+            if self._is_alive():
+                self._win._show_clock_sig.emit(int(duration_sec), str(style or ""))
+        except (RuntimeError, AttributeError):
+            pass
+
+    def show_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Thread-safe: Display the countdown timer replacing the center Arc Reactor animation."""
+        try:
+            if self._is_alive():
+                self._win._show_timer_sig.emit(float(duration_sec), str(label or "Timer"))
+        except (RuntimeError, AttributeError):
+            pass
+
+    def hide_center_overlay(self) -> None:
+        """Thread-safe: Restore the center Arc Reactor animation."""
+        try:
+            if self._is_alive():
+                self._win._hide_center_sig.emit()
+        except (RuntimeError, AttributeError):
+            pass
+
     def show_todo_list(self, scope: str = "all"):
         """Thread-safe alias for show_tasks."""
         self.show_tasks(scope=scope)
