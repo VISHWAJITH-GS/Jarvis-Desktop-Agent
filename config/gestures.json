@@ -18,9 +18,9 @@
     "enabled": true,
     "smoothing": 0.35,
     "margin": 0.15,
-    "pinch_threshold": 0.055,
+    "pinch_threshold": 0.065,
     "thumb_extend_threshold": 1.05,
-    "click_mode": "thumb_extend",
+    "click_mode": "pinch_move_extend_click",
     "click_cooldown": 0.35
   },
   "actions": {

@@ -631,3 +631,49 @@ def test_finger_mouse_thumb_extend_click():
             assert len(clicks) == 2
             assert mock_click.call_count == 2
 
+
+def test_finger_mouse_pinch_move_extend_click():
+    """Verify pinch moves mouse pointer and extending fingers triggers click."""
+    clicks: list[tuple[int, int]] = []
+    tracker = FingerMouseTracker(
+        smoothing=1.0,
+        margin=0.15,
+        pinch_threshold=0.065,
+        click_mode="pinch_move_extend_click",
+        click_cooldown=0.35,
+        on_click=lambda x, y: clicks.append((x, y)),
+    )
+    tracker._screen_w = 1920
+    tracker._screen_h = 1080
+
+    with patch("actions.gesture_control.ctypes.windll.user32.SetCursorPos") as mock_set_cursor:
+        with patch("actions.gesture_control.press_mouse_click") as mock_click:
+            t0 = 1000.0
+            # 1. Fingers extended initially -> no move, no click
+            lms_open = make_pointing_landmarks(index_x=0.5, index_y=0.5, thumb_x=0.30, thumb_y=0.65)
+            coords, clicked = tracker.update(lms_open, "None", current_time=t0)
+            assert coords is None
+            assert clicked is False
+            mock_set_cursor.assert_not_called()
+
+            # 2. Pinch fingers at center -> moves cursor, no click
+            lms_pinch = make_pointing_landmarks(index_x=0.5, index_y=0.5, thumb_x=0.51, thumb_y=0.51)
+            coords, clicked = tracker.update(lms_pinch, "None", current_time=t0 + 0.1)
+            assert coords is not None
+            assert clicked is False
+            assert tracker.is_pinched is True
+            mock_set_cursor.assert_called()
+            mock_click.assert_not_called()
+
+            # 3. Extend fingers -> triggers left click at last pinched position
+            coords, clicked = tracker.update(lms_open, "Open_Palm", current_time=t0 + 0.2)
+            assert clicked is True
+            assert len(clicks) == 1
+            mock_click.assert_called_once_with("left")
+
+            # 4. Stay extended -> no duplicate click
+            coords, clicked = tracker.update(lms_open, "Open_Palm", current_time=t0 + 0.3)
+            assert clicked is False
+            assert coords is None
+            assert len(clicks) == 1
+

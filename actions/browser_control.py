@@ -477,12 +477,10 @@ TOOL = {
     "name": "browser_control",
     "permission": "normal",
     "description": (
-        "Controls browser automation using the chosen engine (Ego Lite or Chrome/Edge CDP). "
+        "Controls browser automation using the chosen engine (Ego Lite by default, or Chrome/Edge CDP when requested). "
         "Supports isolated task Spaces, semantic DOM observation, and reliable interactions. "
-        "MANDATORY PROTOCOL: When asked to open a website, navigate to a page, or search the web, "
-        "ALWAYS ask the user first: 'Which browser do you want me to open: Ego or Chrome?' "
-        "unless the user already specified the browser. "
-        "Then pass provider='ego' or provider='chrome' based on their choice. "
+        "BROWSER RULE: Only pass provider='chrome' when the user explicitly instructs to use Chrome. "
+        "For all other browsing, URL opening, or web searches where no browser is named, proceed directly with provider='ego' without asking. "
         "Operates in a strict Observe -> Think -> Act loop: "
         "Use action='observe' to view open tabs and indexed interactive elements ([1], [2], [3]...). "
         "Use action='click' with index=N to click an element. "

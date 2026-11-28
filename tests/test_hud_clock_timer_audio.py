@@ -2,7 +2,8 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QPixmap, QMouseEvent
+from PyQt6.QtCore import Qt, QPointF, QEvent
 
 from ui import MainWindow
 from actions.timers_stopwatch import timers_stopwatch
@@ -51,6 +52,32 @@ class TestHudClockTimerAndAudio(unittest.TestCase):
         pix = QPixmap(hud.size())
         hud.render(pix)
 
+        # Simulate clicking the center timer: must NOT dismiss the timer
+        hud._is_drag = False
+        hud._press_pos = QPointF(hud.width() / 2.0, hud.height() * 0.34)
+        rel = QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            hud._press_pos,
+            hud._press_pos,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        hud.mouseReleaseEvent(rel)
+        self.assertEqual(hud._center_mode, "timer")
+
+        # Mini mode rendering for timer and clock
+        hud.set_mini_mode(True)
+        hud.resize(80, 80)
+        mini_pix = QPixmap(hud.size())
+        hud.render(mini_pix)
+
+        hud.show_clock(duration_sec=10, style="digital")
+        hud.render(mini_pix)
+        hud.set_clock_style("analog")
+        hud.render(mini_pix)
+
+        hud.set_mini_mode(False)
         hud.hide_center_overlay()
         self.assertEqual(hud._center_mode, "reactor")
 
@@ -64,6 +91,7 @@ class TestHudClockTimerAndAudio(unittest.TestCase):
         mock_player = MagicMock()
         res = timers_stopwatch({"action": "show_clock"}, player=mock_player)
         self.assertIn("done", res)
+        self.assertIn("time=", res)
         mock_player.show_clock.assert_called_once()
 
 

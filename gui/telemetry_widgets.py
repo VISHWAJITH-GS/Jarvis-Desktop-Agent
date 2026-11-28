@@ -575,7 +575,7 @@ class SystemVitalsWidget(QWidget):
 
         root.addLayout(self.gauges_grid)
 
-        # ── 2. Bottom Row: Storage Drives + Battery Cards ──
+        # ── 2. Bottom Row: Storage Drives + Internet Speed (swapped with Battery) ──
         sub_row = QHBoxLayout()
         sub_row.setContentsMargins(0, 0, 0, 0)
         sub_row.setSpacing(8)
@@ -597,21 +597,12 @@ class SystemVitalsWidget(QWidget):
         v_st.addStretch()
         sub_row.addWidget(self.card_storage, stretch=3)
 
-        # Power / Battery Card
-        self.card_battery = StatCard()
-        v_bat = QVBoxLayout(self.card_battery)
-        v_bat.setContentsMargins(12, 10, 12, 10)
-        v_bat.setSpacing(6)
+        # Internet Speed Card (placed in vitals sub_row)
+        self.net_widget = SpeedStat()
+        sub_row.addWidget(self.net_widget, stretch=2)
 
-        lbl_bat_title = QLabel("POWER & BATTERY")
-        lbl_bat_title.setFont(sans_font(7, bold=True, letter_spacing=1.2))
-        lbl_bat_title.setStyleSheet(f"color: {TEXT_MUTED}; background: transparent; border: none;")
-        v_bat.addWidget(lbl_bat_title)
-
-        self.battery_widget = BatteryWidget()
-        v_bat.addWidget(self.battery_widget)
-        v_bat.addStretch()
-        sub_row.addWidget(self.card_battery, stretch=2)
+        # Battery widget reference (rendered in MasterTelemetryPanel's bottom-right card)
+        self.battery_widget: Optional[BatteryWidget] = None
 
         root.addLayout(sub_row)
 
@@ -637,84 +628,95 @@ class SystemVitalsWidget(QWidget):
 
     def update_vitals(self, snap: Dict[str, Any]):
         # 1. CPU
-        cpu_p = snap.get("cpu_pct", 0.0)
-        cpu_freq = snap.get("cpu_freq_mhz", 0.0)
-        cpu_percore = snap.get("cpu_percore", [])
-        freq_str = f"{int(cpu_freq)} MHz" if cpu_freq > 0 else "--"
+        if "cpu_pct" in snap:
+            cpu_p = snap.get("cpu_pct", 0.0)
+            cpu_freq = snap.get("cpu_freq_mhz", 0.0)
+            cpu_percore = snap.get("cpu_percore", [])
+            freq_str = f"{int(cpu_freq)} MHz" if cpu_freq > 0 else self.gauge_cpu._sub_text
 
-        self.gauge_cpu.set_value(cpu_p, sub_text=freq_str)
-        if cpu_percore:
-            self.gauge_cpu.set_mini_bars(cpu_percore)
+            self.gauge_cpu.set_value(cpu_p, sub_text=freq_str)
+            if cpu_percore:
+                self.gauge_cpu.set_mini_bars(cpu_percore)
 
-        self.lbl_cpu_val.setText(f"{cpu_p:.1f} %")
-        self.lbl_cpu_freq.setText(freq_str)
-        self.bar_cpu.setValue(int(cpu_p))
+            self.lbl_cpu_val.setText(f"{cpu_p:.1f} %")
+            if cpu_freq > 0:
+                self.lbl_cpu_freq.setText(freq_str)
+            self.bar_cpu.setValue(int(cpu_p))
 
         # 2. RAM
-        mem_used = snap.get("mem_used_gb", 0.0)
-        mem_tot = snap.get("mem_total_gb", 0.0)
-        mem_p = snap.get("mem_pct", 0.0)
-        mem_str = f"{mem_used:.1f} / {mem_tot:.1f} GB"
+        if "mem_pct" in snap:
+            mem_used = snap.get("mem_used_gb", 0.0)
+            mem_tot = snap.get("mem_total_gb", 0.0)
+            mem_p = snap.get("mem_pct", 0.0)
+            if mem_tot > 0:
+                mem_str = f"{mem_used:.1f} / {mem_tot:.1f} GB"
+            else:
+                mem_str = self.gauge_ram._sub_text
 
-        self.gauge_ram.set_value(mem_p, sub_text=mem_str)
-        self.lbl_ram_val.setText(f"{mem_str} ({int(mem_p)}%)")
-        self.bar_ram.setValue(int(mem_p))
+            self.gauge_ram.set_value(mem_p, sub_text=mem_str)
+            self.lbl_ram_val.setText(f"{mem_str} ({int(mem_p)}%)")
+            self.bar_ram.setValue(int(mem_p))
 
         # 3. GPU & Temperature
-        gpu_p = snap.get("gpu_pct", -1.0)
-        gpu_t = snap.get("gpu_temp_c", -1.0)
-        if gpu_p >= 0:
-            temp_str = f"{int(gpu_t)} °C" if gpu_t > 0 else "--"
-            self.gauge_gpu.set_value(gpu_p, sub_text=temp_str)
-            self.gauge_gpu.set_temp(gpu_t)
-            self.lbl_gpu_val.setText(f"{int(gpu_p)} %")
-            self.lbl_gpu_temp.setText(temp_str)
-            self.bar_gpu.setValue(int(gpu_p))
-        else:
-            self.gauge_gpu.set_value(0, sub_text="N/A", is_na=True)
-            self.lbl_gpu_val.setText("N/A")
-            self.lbl_gpu_temp.setText("")
-            self.bar_gpu.setValue(0)
+        if "gpu_pct" in snap:
+            gpu_p = snap.get("gpu_pct", -1.0)
+            gpu_t = snap.get("gpu_temp_c", -1.0)
+            if gpu_p >= 0:
+                temp_str = f"{int(gpu_t)} °C" if gpu_t > 0 else "--"
+                self.gauge_gpu.set_value(gpu_p, sub_text=temp_str)
+                self.gauge_gpu.set_temp(gpu_t)
+                self.lbl_gpu_val.setText(f"{int(gpu_p)} %")
+                self.lbl_gpu_temp.setText(temp_str)
+                self.bar_gpu.setValue(int(gpu_p))
+            else:
+                self.gauge_gpu.set_value(0, sub_text="N/A", is_na=True)
+                self.lbl_gpu_val.setText("N/A")
+                self.lbl_gpu_temp.setText("")
+                self.bar_gpu.setValue(0)
 
         # 4. Dedicated VRAM
-        v_used = snap.get("gpu_vram_used_gb", -1.0)
-        v_tot = snap.get("gpu_vram_total_gb", -1.0)
-        v_pct = snap.get("gpu_vram_pct", -1.0)
-        if v_used >= 0 and v_tot > 0:
-            v_str = f"{v_used:.1f} / {v_tot:.1f} GB"
-            self.gauge_vram.set_value(v_pct, sub_text=v_str)
-            self.lbl_vram_val.setText(f"{v_str} ({int(v_pct)}%)")
-            self.bar_vram.setValue(int(v_pct))
-        else:
-            self.gauge_vram.set_value(0, sub_text="N/A", is_na=True)
-            self.lbl_vram_val.setText("N/A")
-            self.bar_vram.setValue(0)
+        if "gpu_vram_pct" in snap or "gpu_vram_used_gb" in snap:
+            v_used = snap.get("gpu_vram_used_gb", -1.0)
+            v_tot = snap.get("gpu_vram_total_gb", -1.0)
+            v_pct = snap.get("gpu_vram_pct", -1.0)
+            if v_used >= 0 and v_tot > 0:
+                v_str = f"{v_used:.1f} / {v_tot:.1f} GB"
+                self.gauge_vram.set_value(v_pct, sub_text=v_str)
+                self.lbl_vram_val.setText(f"{v_str} ({int(v_pct)}%)")
+                self.bar_vram.setValue(int(v_pct))
+            else:
+                self.gauge_vram.set_value(0, sub_text="N/A", is_na=True)
+                self.lbl_vram_val.setText("N/A")
+                self.bar_vram.setValue(0)
 
         # 5. Storage Partitions
-        disks = snap.get("disks", [])
-        for d in disks:
-            mnt = d.get("mount", "")
-            lbl_name = d.get("label", mnt)
-            fmt = d.get("formatted", "")
-            pct = d.get("pct", 0.0)
+        if "disks" in snap:
+            disks = snap.get("disks", [])
+            for d in disks:
+                mnt = d.get("mount", "")
+                lbl_name = d.get("label", mnt)
+                fmt = d.get("formatted", "")
+                pct = d.get("pct", 0.0)
 
-            if mnt not in self._disk_bars:
-                d_bar = DriveBar(lbl_name)
-                self.drives_container.addWidget(d_bar)
-                self._disk_bars[mnt] = d_bar
+                if mnt not in self._disk_bars:
+                    d_bar = DriveBar(lbl_name)
+                    self.drives_container.addWidget(d_bar)
+                    self._disk_bars[mnt] = d_bar
 
-            self._disk_bars[mnt].set_data(lbl_name, pct, fmt)
+                self._disk_bars[mnt].set_data(lbl_name, pct, fmt)
 
         # 6. Battery & Power
-        bat_p = snap.get("battery_pct")
-        bat_plug = snap.get("battery_plugged", True)
-        self.battery_widget.set_battery(bat_p, bat_plug)
-        if bat_p is not None:
-            self.lbl_bat_val.setText(snap.get("battery_formatted", "N/A"))
-            self.bar_bat.setValue(int(bat_p))
-        else:
-            self.lbl_bat_val.setText("N/A")
-            self.bar_bat.setValue(0)
+        if "battery_pct" in snap:
+            bat_p = snap.get("battery_pct")
+            bat_plug = snap.get("battery_plugged", True)
+            if self.battery_widget is not None:
+                self.battery_widget.set_battery(bat_p, bat_plug)
+            if bat_p is not None:
+                self.lbl_bat_val.setText(snap.get("battery_formatted", "N/A"))
+                self.bar_bat.setValue(int(bat_p))
+            else:
+                self.lbl_bat_val.setText("N/A")
+                self.bar_bat.setValue(0)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1669,13 +1671,26 @@ class MasterTelemetryPanel(QWidget):
         self.radar_widget = self.process_table  # Backwards compatibility alias
         bottom_row.addWidget(self.process_table, stretch=5)
 
-        # Right Column: Internet Speed + Actions History
+        # Right Column: Power & Battery (swapped from vitals) + Actions History
         col_right = QVBoxLayout()
         col_right.setContentsMargins(0, 0, 0, 0)
         col_right.setSpacing(10)
 
-        self.net_widget = SpeedStat(content)
-        col_right.addWidget(self.net_widget)
+        self.card_battery = StatCard(content)
+        v_bat = QVBoxLayout(self.card_battery)
+        v_bat.setContentsMargins(12, 10, 12, 10)
+        v_bat.setSpacing(6)
+        lbl_bat_title = QLabel("POWER & BATTERY")
+        lbl_bat_title.setFont(sans_font(7, bold=True, letter_spacing=1.2))
+        lbl_bat_title.setStyleSheet(f"color: {TEXT_MUTED}; background: transparent; border: none;")
+        v_bat.addWidget(lbl_bat_title)
+        self.battery_widget = BatteryWidget(self.card_battery)
+        v_bat.addWidget(self.battery_widget)
+        v_bat.addStretch()
+        col_right.addWidget(self.card_battery)
+
+        self.vitals_widget.battery_widget = self.battery_widget
+        self.net_widget = self.vitals_widget.net_widget
 
         self.actions_history = ActionsHistoryWidget(content)
         col_right.addWidget(self.actions_history)
@@ -1738,14 +1753,14 @@ class MasterTelemetryPanel(QWidget):
 
     def update_metrics(self, snap: Dict[str, Any]):
         """Legacy compatibility slot for timer loops and unit tests."""
-        cpu = snap.get("cpu", 0.0)
-        gpu = snap.get("gpu", -1.0)
-        tmp = snap.get("tmp", -1.0)
-
-        # Update vitals
-        vitals_payload: Dict[str, Any] = {
-            "cpu_pct": cpu,
-            "gpu_pct": gpu,
-            "gpu_temp_c": tmp,
-        }
-        self.vitals_widget.update_vitals(vitals_payload)
+        vitals_payload: Dict[str, Any] = {}
+        if "cpu" in snap:
+            vitals_payload["cpu_pct"] = snap["cpu"]
+        if "mem" in snap:
+            vitals_payload["mem_pct"] = snap["mem"]
+        if "gpu" in snap and snap["gpu"] is not None and float(snap["gpu"]) >= 0:
+            vitals_payload["gpu_pct"] = snap["gpu"]
+        if "tmp" in snap and snap["tmp"] is not None and float(snap["tmp"]) > 0:
+            vitals_payload["gpu_temp_c"] = snap["tmp"]
+        if vitals_payload:
+            self.vitals_widget.update_vitals(vitals_payload)

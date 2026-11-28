@@ -170,6 +170,7 @@ class FingerMouseTracker:
         self.last_click_time: float = 0.0
         self.is_pinched: bool = False
         self.is_clicked: bool = False
+        self._was_pinched: bool = False
         self._screen_w: int = 1920
         self._screen_h: int = 1080
         self._lock = threading.RLock()
@@ -254,20 +255,98 @@ class FingerMouseTracker:
         if not self.enabled or not landmarks or len(landmarks) < 21:
             with self._lock:
                 self.curr_x, self.curr_y = None, None
+                self._was_pinched = False
+                self.is_pinched = False
+                self.is_clicked = False
             return None, False
 
         now = time.time() if current_time is None else current_time
+        index_tip = landmarks[8]
+        thumb_tip = landmarks[4]
+        dist_pinch = ((thumb_tip.x - index_tip.x)**2 + (thumb_tip.y - index_tip.y)**2) ** 0.5
+
+        if self.click_mode == "pinch_move_extend_click":
+            # Hysteresis prevents accidental click on micro-tremor while moving pinched fingers
+            thresh = self.pinch_threshold * 1.45 if self._was_pinched else self.pinch_threshold
+            is_pinched_now = dist_pinch <= thresh
+
+            if is_pinched_now:
+                with self._lock:
+                    self._was_pinched = True
+                    self.is_pinched = True
+                    self.is_clicked = False
+
+                # Move mouse pointer following pinched fingers (midpoint of thumb & index tip)
+                px = (thumb_tip.x + index_tip.x) * 0.5
+                py = (thumb_tip.y + index_tip.y) * 0.5
+                mirrored_x = 1.0 - px
+                norm_w = max(0.01, 1.0 - 2.0 * self.margin)
+                clamped_x = max(0.0, min(1.0, (mirrored_x - self.margin) / norm_w))
+                clamped_y = max(0.0, min(1.0, (py - self.margin) / norm_w))
+
+                target_x = clamped_x * self._screen_w
+                target_y = clamped_y * self._screen_h
+
+                with self._lock:
+                    if self.curr_x is None or self.curr_y is None:
+                        self.curr_x = target_x
+                        self.curr_y = target_y
+                    else:
+                        dx = target_x - self.curr_x
+                        dy = target_y - self.curr_y
+                        dist = (dx**2 + dy**2) ** 0.5
+                        alpha = 1.0 if self.smoothing >= 1.0 else min(0.90, max(self.smoothing, dist / 220.0))
+                        self.curr_x = alpha * target_x + (1.0 - alpha) * self.curr_x
+                        self.curr_y = alpha * target_y + (1.0 - alpha) * self.curr_y
+                    final_x = int(self.curr_x)
+                    final_y = int(self.curr_y)
+
+                if _IS_WINDOWS:
+                    try:
+                        ctypes.windll.user32.SetCursorPos(final_x, final_y)
+                    except Exception:
+                        pass
+                return (final_x, final_y), False
+
+            else:
+                # Fingers extended / unpinched -> click if transitioning out of pinch
+                clicked = False
+                final_x, final_y = 0, 0
+                with self._lock:
+                    was_p = self._was_pinched
+                    self._was_pinched = False
+                    self.is_pinched = False
+                    if was_p and (now - self.last_click_time) >= self.click_cooldown:
+                        self.is_clicked = True
+                        self.last_click_time = now
+                        clicked = True
+                        if self.curr_x is not None and self.curr_y is not None:
+                            final_x = int(self.curr_x)
+                            final_y = int(self.curr_y)
+                        else:
+                            mirrored_x = 1.0 - index_tip.x
+                            norm_w = max(0.01, 1.0 - 2.0 * self.margin)
+                            final_x = int(max(0.0, min(1.0, (mirrored_x - self.margin) / norm_w)) * self._screen_w)
+                            final_y = int(max(0.0, min(1.0, (index_tip.y - self.margin) / norm_w)) * self._screen_h)
+                    else:
+                        self.is_clicked = False
+
+                if clicked:
+                    press_mouse_click("left")
+                    if self.on_click:
+                        try:
+                            self.on_click(final_x, final_y)
+                        except Exception:
+                            pass
+                    return (final_x, final_y), True
+                return None, False
 
         if not self.is_pointing(landmarks, top_gesture):
             with self._lock:
                 self.curr_x, self.curr_y = None, None
             return None, False
 
-        index_tip = landmarks[8]
-        thumb_tip = landmarks[4]
-
         # 1. Click detection: Thumb Extension and / or Pinch
-        dist_pinch = ((thumb_tip.x - index_tip.x)**2 + (thumb_tip.y - index_tip.y)**2) ** 0.5
         pinch_detected = dist_pinch <= self.pinch_threshold
         thumb_extended = self.is_thumb_extended(landmarks)
 
@@ -537,9 +616,9 @@ class GestureControlService:
             enabled=bool(mouse_cfg.get("enabled", True)),
             smoothing=float(mouse_cfg.get("smoothing", 0.35)),
             margin=float(mouse_cfg.get("margin", 0.15)),
-            pinch_threshold=float(mouse_cfg.get("pinch_threshold", 0.055)),
+            pinch_threshold=float(mouse_cfg.get("pinch_threshold", 0.065)),
             thumb_extend_threshold=float(mouse_cfg.get("thumb_extend_threshold", 1.05)),
-            click_mode=str(mouse_cfg.get("click_mode", "thumb_extend")),
+            click_mode=str(mouse_cfg.get("click_mode", "pinch_move_extend_click")),
             click_cooldown=float(mouse_cfg.get("click_cooldown", 0.35)),
             on_click=self._on_pinch_click,
         )
@@ -976,15 +1055,19 @@ def enable_mouse_control(parameters: Optional[Dict[str, Any]] = None, player: An
     svc.mouse_tracker.enabled = True
     if not svc.is_enabled():
         svc.enable()
-    mode_desc = (
-        "extend thumb outward to click" if svc.mouse_tracker.click_mode == "thumb_extend"
-        else ("extend thumb or pinch to click" if svc.mouse_tracker.click_mode == "both" else "pinch to click")
-    )
+    if svc.mouse_tracker.click_mode == "pinch_move_extend_click":
+        msg = "Mouse cursor tracking enabled. Pinch thumb and index finger to move cursor, extend fingers to click."
+    else:
+        mode_desc = (
+            "extend thumb outward to click" if svc.mouse_tracker.click_mode == "thumb_extend"
+            else ("extend thumb or pinch to click" if svc.mouse_tracker.click_mode == "both" else "pinch to click")
+        )
+        msg = f"One-finger mouse cursor tracking enabled. Point index finger to steer cursor, {mode_desc}."
     return json.dumps({
         "status": "enabled",
         "mouse_control": True,
         "click_mode": svc.mouse_tracker.click_mode,
-        "message": f"One-finger mouse cursor tracking enabled. Point index finger to steer cursor, {mode_desc}.",
+        "message": msg,
     })
 
 
@@ -1033,7 +1116,7 @@ TOOLS = [
             "properties": {
                 "click_mode": {
                     "type": "STRING",
-                    "description": "Click trigger mechanism: 'thumb_extend' (extending thumb clicks, default), 'pinch', or 'both'.",
+                    "description": "Click trigger mechanism: 'pinch_move_extend_click' (pinch fingers to move cursor, extend to click — default), 'thumb_extend', 'pinch', or 'both'.",
                 }
             },
         },

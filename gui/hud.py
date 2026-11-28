@@ -568,8 +568,12 @@ class HudCanvas(QWidget):
                     cy = self.height() * 0.43
                     max_r = self.height() * 0.30
                     if math.hypot(self._press_pos.x() - cx, self._press_pos.y() - cy) <= max_r:
-                        if getattr(self, "_center_mode", "reactor") in ("clock", "timer"):
+                        cmode = getattr(self, "_center_mode", "reactor")
+                        if cmode == "clock":
                             self.hide_center_overlay()
+                        elif cmode == "timer":
+                            # Timer stays visible until it ends or is cancelled
+                            pass
                         else:
                             self.reactor_clicked.emit()
                 elif hasattr(self, "_press_pos"):
@@ -580,11 +584,11 @@ class HudCanvas(QWidget):
                     local_x = (self._press_pos.x() - off_x) / scale
                     local_y = (self._press_pos.y() - off_y) / scale
 
-                    # Top-left HUD clock click toggles center clock
+                    # Top-left HUD clock click toggles center clock (does not override active timer)
                     if 15 <= local_x <= 165 and 35 <= local_y <= 95:
                         if getattr(self, "_center_mode", "reactor") == "clock":
                             self.hide_center_overlay()
-                        else:
+                        elif getattr(self, "_center_mode", "reactor") != "timer":
                             self.show_clock(15)
                         self._drag_start = None
                         self._is_drag = False
@@ -593,8 +597,12 @@ class HudCanvas(QWidget):
 
                     cx, cy = BASE_W / 2, 185.0
                     if math.hypot(local_x - cx, local_y - cy) <= 135:
-                        if getattr(self, "_center_mode", "reactor") in ("clock", "timer"):
+                        cmode = getattr(self, "_center_mode", "reactor")
+                        if cmode == "clock":
                             self.hide_center_overlay()
+                        elif cmode == "timer":
+                            # Timer must not disappear when touched; stays until ended or cancelled
+                            pass
                         else:
                             self.reactor_clicked.emit()
             self._drag_start = None
@@ -694,7 +702,7 @@ class HudCanvas(QWidget):
         except Exception:
             pass
 
-    def _paint_center_clock(self, p: QPainter, center: QPointF, accent: QColor, core_mid: QColor, glow_col: QColor, t: float):
+    def _paint_center_clock(self, p: QPainter, center: QPointF, accent: QColor, core_mid: QColor, glow_col: QColor, t: float, compact: bool = False):
         cx, cy = center.x(), center.y()
         R = 125
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -766,16 +774,16 @@ class HudCanvas(QWidget):
             sec_rad = math.radians(sec_val * 6 - 90)
 
             # Hour hand (tapered cyber needle)
-            p.setPen(QPen(rgba(accent, 240), 3.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(rgba(accent, 240), 5.0 if compact else 3.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawLine(center, QPointF(cx + math.cos(hr_rad) * 48, cy + math.sin(hr_rad) * 48))
 
             # Minute hand
-            p.setPen(QPen(QColor(255, 255, 255, 245), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(QColor(255, 255, 255, 245), 3.4 if compact else 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawLine(center, QPointF(cx + math.cos(min_rad) * 72, cy + math.sin(min_rad) * 72))
 
             # Second hand (neon accent needle with counterweight)
             sec_col = QColor(255, 60, 90) if accent.red() > 200 else accent
-            p.setPen(QPen(sec_col, 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(sec_col, 1.8 if compact else 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             tail_x = cx - math.cos(sec_rad) * 16
             tail_y = cy - math.sin(sec_rad) * 16
             tip_x = cx + math.cos(sec_rad) * 84
@@ -796,10 +804,11 @@ class HudCanvas(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(center, 7.5, 7.5)
 
-            # Digital readout chip below pivot
-            p.setFont(keena_font(7, True, 1.0))
-            p.setPen(rgba(accent, 200))
-            p.drawText(QRectF(cx - 50, cy + 34, 100, 14), Qt.AlignmentFlag.AlignCenter, now_dt.strftime("%I:%M:%S %p"))
+            if not compact:
+                # Digital readout chip below pivot
+                p.setFont(keena_font(7, True, 1.0))
+                p.setPen(rgba(accent, 200))
+                p.drawText(QRectF(cx - 50, cy + 34, 100, 14), Qt.AlignmentFlag.AlignCenter, now_dt.strftime("%I:%M %p"))
 
         else:
             # ── Digital Clock Mode ──
@@ -812,35 +821,47 @@ class HudCanvas(QWidget):
                     a0 = start + s * 360 / segs
                     p.drawArc(rect, int(-a0 * 16), int(-span * 16))
 
-            # Header badge
-            p.setFont(keena_font(7, True, 1.6))
-            p.setPen(rgba(accent, 160))
-            p.drawText(QRectF(cx - 80, cy - 50, 160, 14), Qt.AlignmentFlag.AlignCenter, "◈ LOCAL TIME ◈")
+            if compact:
+                # Compact mini-circle clock: bold HH:MM + AM/PM
+                time_str = now_dt.strftime("%I:%M")
+                p.setFont(keena_font(36, True))
+                p.setPen(QColor(255, 255, 255, 255))
+                p.drawText(QRectF(cx - 105, cy - 30, 210, 44), Qt.AlignmentFlag.AlignCenter, time_str)
 
-            # Main digital time: HH:MM:SS
-            time_str = now_dt.strftime("%I:%M:%S")
-            p.setFont(keena_font(26, True))
-            p.setPen(QColor(255, 255, 255, 250))
-            p.drawText(QRectF(cx - 100, cy - 24, 200, 36), Qt.AlignmentFlag.AlignCenter, time_str)
+                ampm_str = now_dt.strftime("%p")
+                p.setFont(keena_font(12, True, 1.5))
+                p.setPen(rgba(accent, 240))
+                p.drawText(QRectF(cx - 40, cy + 20, 80, 20), Qt.AlignmentFlag.AlignCenter, ampm_str)
+            else:
+                # Header badge
+                p.setFont(keena_font(7, True, 1.6))
+                p.setPen(rgba(accent, 160))
+                p.drawText(QRectF(cx - 80, cy - 50, 160, 14), Qt.AlignmentFlag.AlignCenter, "◈ LOCAL TIME ◈")
 
-            # AM / PM chip
-            ampm_str = now_dt.strftime("%p")
-            ampm_rect = QRectF(cx - 24, cy + 14, 48, 16)
-            p.setPen(QPen(rgba(accent, 180), 1.0))
-            p.setBrush(rgba(accent, 35))
-            p.drawRoundedRect(ampm_rect, 3, 3)
-            p.setFont(keena_font(8, True, 1.2))
-            p.setPen(rgba(accent, 240))
-            p.drawText(ampm_rect, Qt.AlignmentFlag.AlignCenter, ampm_str)
-            p.setBrush(Qt.BrushStyle.NoBrush)
+                # Main digital time: HH:MM:SS
+                time_str = now_dt.strftime("%I:%M:%S")
+                p.setFont(keena_font(26, True))
+                p.setPen(QColor(255, 255, 255, 250))
+                p.drawText(QRectF(cx - 100, cy - 24, 200, 36), Qt.AlignmentFlag.AlignCenter, time_str)
 
-            # Date readout
-            date_str = now_dt.strftime("%a · %d %b %Y").upper()
-            p.setFont(keena_font(7, True, 1.0))
-            p.setPen(rgba(accent, 180))
-            p.drawText(QRectF(cx - 80, cy + 34, 160, 14), Qt.AlignmentFlag.AlignCenter, date_str)
+                # AM / PM chip
+                ampm_str = now_dt.strftime("%p")
+                ampm_rect = QRectF(cx - 24, cy + 14, 48, 16)
+                p.setPen(QPen(rgba(accent, 180), 1.0))
+                p.setBrush(rgba(accent, 35))
+                p.drawRoundedRect(ampm_rect, 3, 3)
+                p.setFont(keena_font(8, True, 1.2))
+                p.setPen(rgba(accent, 240))
+                p.drawText(ampm_rect, Qt.AlignmentFlag.AlignCenter, ampm_str)
+                p.setBrush(Qt.BrushStyle.NoBrush)
 
-    def _paint_center_timer(self, p: QPainter, center: QPointF, accent: QColor, core_mid: QColor, glow_col: QColor, t: float):
+                # Date readout
+                date_str = now_dt.strftime("%a · %d %b %Y").upper()
+                p.setFont(keena_font(7, True, 1.0))
+                p.setPen(rgba(accent, 180))
+                p.drawText(QRectF(cx - 80, cy + 34, 160, 14), Qt.AlignmentFlag.AlignCenter, date_str)
+
+    def _paint_center_timer(self, p: QPainter, center: QPointF, accent: QColor, core_mid: QColor, glow_col: QColor, t: float, compact: bool = False):
         cx, cy = center.x(), center.y()
         R = 125
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -900,29 +921,31 @@ class HudCanvas(QWidget):
 
         # Background track
         track_r = 94
+        track_w = 10.0 if compact else 7.0
         track_rect = QRectF(cx - track_r, cy - track_r, 2 * track_r, 2 * track_r)
-        p.setPen(QPen(rgba(ring_col, 35), 7.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(rgba(ring_col, 35), track_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(track_rect, 0, 360 * 16)
 
         # Active countdown progress arc (draining clockwise from 12 o'clock)
         if fraction > 0:
             span_deg = fraction * 360.0
-            p.setPen(QPen(rgba(ring_col, 235), 7.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(rgba(ring_col, 235), track_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawArc(track_rect, int(90 * 16), int(-span_deg * 16))
 
-        # Top timer label
-        p.setFont(keena_font(7, True, 1.4))
-        p.setPen(rgba(ring_col, 200))
-        p.drawText(QRectF(cx - 80, cy - 50, 160, 14), Qt.AlignmentFlag.AlignCenter, f"◈ {label[:18]} ◈")
+        if not compact:
+            # Top timer label
+            p.setFont(keena_font(7, True, 1.4))
+            p.setPen(rgba(ring_col, 200))
+            p.drawText(QRectF(cx - 80, cy - 50, 160, 14), Qt.AlignmentFlag.AlignCenter, f"◈ {label[:18]} ◈")
 
         # Countdown display
         if is_done:
-            p.setFont(keena_font(24, True))
+            p.setFont(keena_font(30 if compact else 24, True))
             p.setPen(QColor(255, 255, 255))
-            p.drawText(QRectF(cx - 90, cy - 20, 180, 32), Qt.AlignmentFlag.AlignCenter, "00:00")
-            p.setFont(keena_font(8, True, 1.2))
+            p.drawText(QRectF(cx - 90, cy - 22, 180, 34), Qt.AlignmentFlag.AlignCenter, "00:00")
+            p.setFont(keena_font(10 if compact else 8, True, 1.2))
             p.setPen(ring_col)
-            p.drawText(QRectF(cx - 80, cy + 18, 160, 16), Qt.AlignmentFlag.AlignCenter, "TIME'S UP!")
+            p.drawText(QRectF(cx - 80, cy + 18, 160, 18), Qt.AlignmentFlag.AlignCenter, "TIME'S UP!")
         else:
             if rem >= 3600:
                 h = int(rem // 3600)
@@ -936,23 +959,24 @@ class HudCanvas(QWidget):
             else:
                 dig_txt = f"{rem:04.1f}s"
 
-            p.setFont(keena_font(26, True))
+            p.setFont(keena_font(32 if compact else 26, True))
             p.setPen(QColor(255, 255, 255, 250))
-            p.drawText(QRectF(cx - 100, cy - 22, 200, 34), Qt.AlignmentFlag.AlignCenter, dig_txt)
+            p.drawText(QRectF(cx - 105, cy - 24, 210, 40), Qt.AlignmentFlag.AlignCenter, dig_txt)
 
-            # Percentage remaining chip
-            pct_txt = f"{int(fraction * 100)}% REMAINING"
-            p.setFont(keena_font(7, True, 1.0))
-            p.setPen(rgba(ring_col, 190))
-            p.drawText(QRectF(cx - 70, cy + 16, 140, 14), Qt.AlignmentFlag.AlignCenter, pct_txt)
+            if not compact:
+                # Percentage remaining chip
+                pct_txt = f"{int(fraction * 100)}% REMAINING"
+                p.setFont(keena_font(7, True, 1.0))
+                p.setPen(rgba(ring_col, 190))
+                p.drawText(QRectF(cx - 70, cy + 16, 140, 14), Qt.AlignmentFlag.AlignCenter, pct_txt)
 
-            # Total duration info
-            tot_m = int(duration // 60)
-            tot_s = int(duration % 60)
-            tot_txt = f"TOTAL: {tot_m}m {tot_s:02d}s" if tot_m > 0 else f"TOTAL: {tot_s}s"
-            p.setFont(keena_font(6, False))
-            p.setPen(rgba(ring_col, 140))
-            p.drawText(QRectF(cx - 70, cy + 32, 140, 12), Qt.AlignmentFlag.AlignCenter, tot_txt)
+                # Total duration info
+                tot_m = int(duration // 60)
+                tot_s = int(duration % 60)
+                tot_txt = f"TOTAL: {tot_m}m {tot_s:02d}s" if tot_m > 0 else f"TOTAL: {tot_s}s"
+                p.setFont(keena_font(6, False))
+                p.setPen(rgba(ring_col, 140))
+                p.drawText(QRectF(cx - 70, cy + 32, 140, 12), Qt.AlignmentFlag.AlignCenter, tot_txt)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -1516,6 +1540,16 @@ class HudCanvas(QWidget):
         p.setBrush(QColor(0, 0, 0, 255))
         p.drawEllipse(center, 126, 126)
         p.restore()
+
+        cmode = getattr(self, "_center_mode", "reactor")
+        if cmode == "clock":
+            self._paint_center_clock(p, center, accent, core_mid, glow_col, t, compact=True)
+            p.restore()
+            return
+        elif cmode == "timer":
+            self._paint_center_timer(p, center, accent, core_mid, glow_col, t, compact=True)
+            p.restore()
+            return
 
         # Radial glow based on state
         if st in ("THINKING", "PROCESSING"):
