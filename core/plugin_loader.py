@@ -119,7 +119,8 @@ class PluginRegistry:
         ctx = {"player": player, "session_memory": session_memory}
 
         def _plugin_handler(parameters: dict, **kwargs):
-            return _call_run(rec.run, parameters, player, session_memory) or "Done."
+            res = _call_run(rec.run, parameters, player, session_memory)
+            return res if res is not None else "Done."
 
         act_res = ActionExecutionGuard.guard_and_execute(
             action_name=name,
