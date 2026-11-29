@@ -886,8 +886,11 @@ class WindowAudioMixin:
                 config_manager.save_wake_microphone(val)
                 mgr = get_audio_manager()
                 if mgr is not None:
-                    with mgr._state_lock:
-                        mgr._builtin_mic_name = val
+                    mgr.set_wake_microphone(val)
+                    if mgr.active_input_role in ("builtin", "sleep") or (
+                        hasattr(self, "voice_state") and getattr(self.voice_state, "is_sleeping", False)
+                    ):
+                        mgr.switch_to_sleep_input(val or None)
             except Exception as exc:
                 print(f"[UI] Wake mic save failed: {exc}")
 
