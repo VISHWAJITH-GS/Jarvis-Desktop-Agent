@@ -68,275 +68,32 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-# Standard Result Contract Statuses
-STATUS_PENDING = "pending"
-STATUS_STARTED = "started"
-STATUS_DONE = "done"
-STATUS_FAILED = "failed"
-STATUS_UNVERIFIED = "unverified"
-STATUS_NEEDS_CONFIRMATION = "needs_confirmation"
-STATUS_UNSUPPORTED = "unsupported"
-STATUS_BLOCKED = "blocked"
-
-VERDICT_VERIFIED = "verified"
-VERDICT_MISMATCH = "mismatch"
-VERDICT_MISINTERPRETED = "misinterpreted"
-VERDICT_WRONG_TARGET = "wrong_target"
-VERDICT_NOT_DONE = "not_done"
-VERDICT_UNVERIFIABLE = "unverifiable"
-
-ALLOWED_VERDICTS = {
-    VERDICT_VERIFIED,
-    VERDICT_MISMATCH,
-    VERDICT_MISINTERPRETED,
-    VERDICT_WRONG_TARGET,
-    VERDICT_NOT_DONE,
-    VERDICT_UNVERIFIABLE,
-}
-
-ALLOWED_STATUSES = {
-    STATUS_PENDING,
-    STATUS_STARTED,
+from core.domain.result import (  # noqa: F401
+    ALLOWED_STATUSES,
+    ALLOWED_VERDICTS,
+    ASK,
+    BLOCKED,
+    DONE,
+    FAILED,
+    STARTED,
+    STATUS_BLOCKED,
     STATUS_DONE,
     STATUS_FAILED,
-    STATUS_UNVERIFIED,
     STATUS_NEEDS_CONFIRMATION,
+    STATUS_PENDING,
+    STATUS_STARTED,
     STATUS_UNSUPPORTED,
-    STATUS_BLOCKED,
-}
-
-# The three words a tool may answer with, plus the one that asks.
-DONE = "done"
-UNVERIFIED = "unverified"
-FAILED = "failed"
-ASK = "ask"
-STARTED = "started"
-BLOCKED = "blocked"
-
-
-@dataclass
-class ActionResult:
-    """Authoritative structured result contract for all JARVIS tool executions."""
-
-    status: str
-    action: str
-    success: bool
-    verified: bool
-    message: str = ""
-    data: dict = field(default_factory=dict)
-    error: Optional[str] = None
-    duration_ms: float = 0.0
-    evidence: Optional[str] = None
-    attempted: bool = True
-
-    def __post_init__(self):
-        if not self.evidence and self.message:
-            self.evidence = self.message
-        if self.status not in ALLOWED_STATUSES:
-            if self.status in ("ask", "confirm"):
-                self.status = STATUS_NEEDS_CONFIRMATION
-            elif self.status in ("success", "ok", "completed"):
-                self.status = STATUS_DONE
-            elif self.status in ("error", "crash"):
-                self.status = STATUS_FAILED
-            else:
-                self.status = STATUS_UNSUPPORTED
-
-    def is_success(self) -> bool:
-        """Returns True if the outcome completed successfully and verified."""
-        return self.success and self.status == STATUS_DONE
-
-    @classmethod
-    def done(
-        cls,
-        action: str,
-        message: str = "Done.",
-        verified: bool = True,
-        data: Optional[dict] = None,
-        duration_ms: float = 0.0,
-    ) -> ActionResult:
-        return cls(
-            status=STATUS_DONE,
-            action=action,
-            success=True,
-            verified=verified,
-            message=message,
-            data=data or {},
-            duration_ms=duration_ms,
-        )
-
-    @classmethod
-    def failed(
-        cls,
-        action: str,
-        message: str = "",
-        error: Optional[str] = None,
-        data: Optional[dict] = None,
-        duration_ms: float = 0.0,
-    ) -> ActionResult:
-        return cls(
-            status=STATUS_FAILED,
-            action=action,
-            success=False,
-            verified=False,
-            message=message or str(error or "Action failed."),
-            error=error or message,
-            data=data or {},
-            duration_ms=duration_ms,
-        )
-
-    @classmethod
-    def unverified(
-        cls,
-        action: str,
-        message: str = "",
-        error: Optional[str] = None,
-        data: Optional[dict] = None,
-        duration_ms: float = 0.0,
-    ) -> ActionResult:
-        return cls(
-            status=STATUS_UNVERIFIED,
-            action=action,
-            success=False,
-            verified=False,
-            message=message or str(error or "Unverified outcome."),
-            error=error or message,
-            data=data or {},
-            duration_ms=duration_ms,
-        )
-
-    @classmethod
-    def needs_confirmation(
-        cls,
-        action: str,
-        message: str = "",
-        data: Optional[dict] = None,
-        duration_ms: float = 0.0,
-    ) -> ActionResult:
-        return cls(
-            status=STATUS_NEEDS_CONFIRMATION,
-            action=action,
-            success=False,
-            verified=False,
-            message=message or "Action requires confirmation.",
-            data=data or {},
-            duration_ms=duration_ms,
-        )
-
-    @classmethod
-    def unsupported(
-        cls,
-        action: str,
-        message: str = "",
-        error: Optional[str] = None,
-        data: Optional[dict] = None,
-        duration_ms: float = 0.0,
-    ) -> ActionResult:
-        return cls(
-            status=STATUS_UNSUPPORTED,
-            action=action,
-            success=False,
-            verified=False,
-            message=message or str(error or "Action unsupported."),
-            error=error or message,
-            data=data or {},
-            duration_ms=duration_ms,
-        )
-
-    @classmethod
-    def blocked(
-        cls,
-        action: str,
-        message: str = "",
-        error: Optional[str] = None,
-        data: Optional[dict] = None,
-        duration_ms: float = 0.0,
-    ) -> ActionResult:
-        return cls(
-            status=STATUS_BLOCKED,
-            action=action,
-            success=False,
-            verified=False,
-            message=message or str(error or "Action is blocked."),
-            error=error or message,
-            data=data or {},
-            duration_ms=duration_ms,
-        )
-
-    @classmethod
-    def ask(
-        cls,
-        action: str,
-        question: str,
-        data: Optional[dict] = None,
-        duration_ms: float = 0.0,
-    ) -> ActionResult:
-        return cls(
-            status=STATUS_NEEDS_CONFIRMATION,
-            action=action,
-            success=False,
-            verified=False,
-            message=question,
-            data=data or {},
-            duration_ms=duration_ms,
-        )
-
-    @property
-    def contract_status(self) -> str:
-        """Standard status for verification contract: SUCCESS, FAILED, PARTIAL, UNKNOWN."""
-        if self.status == STATUS_DONE and self.verified and self.success:
-            return "SUCCESS"
-        elif self.status == STATUS_FAILED or (
-            not self.success and self.status not in (STATUS_UNVERIFIED, STATUS_STARTED)
-        ):
-            return "FAILED"
-        elif self.status in (STATUS_STARTED, "partial", STATUS_NEEDS_CONFIRMATION):
-            return "PARTIAL"
-        else:
-            return "UNKNOWN"
-
-    def to_contract_dict(self) -> dict:
-        return {
-            "status": self.contract_status,
-            "action": self.action,
-            "attempted": bool(self.attempted),
-            "verified": bool(self.verified),
-            "evidence": self.evidence
-            or self.message
-            or ("Verified." if self.verified else "Verification unconfirmed."),
-            "error": self.error,
-        }
-
-    def to_dict(self) -> dict:
-        d = {
-            "status": self.status,
-            "action": self.action,
-            "success": self.success,
-            "verified": self.verified,
-            "message": self.message,
-            "data": self.data,
-            "error": self.error,
-            "duration_ms": self.duration_ms,
-            "evidence": self.evidence,
-            "attempted": self.attempted,
-            "contract_status": self.contract_status,
-        }
-        return d
-
-    def to_speech_text(self) -> str:
-        if self.message:
-            return self.message
-        if self.status == STATUS_DONE:
-            return f"Action '{self.action}' completed."
-        elif self.status == STATUS_UNVERIFIED:
-            return f"Action '{self.action}' could not be verified: {self.error or 'unconfirmed result'}."
-        elif self.status == STATUS_NEEDS_CONFIRMATION:
-            return f"Action '{self.action}' requires confirmation."
-        elif self.status == STATUS_FAILED:
-            return f"Action '{self.action}' failed: {self.error or 'unknown failure'}."
-        return f"Action '{self.action}' status is {self.status}."
-
-
+    STATUS_UNVERIFIED,
+    UNVERIFIED,
+    VERDICT_MISINTERPRETED,
+    VERDICT_MISMATCH,
+    VERDICT_NOT_DONE,
+    VERDICT_UNVERIFIABLE,
+    VERDICT_VERIFIED,
+    VERDICT_WRONG_TARGET,
+    ActionResult,
+    normalize_legacy_return,
+)
 # Convenient functional constructors for ActionResult
 result_done = ActionResult.done
 result_failed = ActionResult.failed
