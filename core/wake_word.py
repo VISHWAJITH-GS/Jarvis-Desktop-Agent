@@ -33,9 +33,9 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-# Active wake words and sensitivity threshold ("Jarvis" alone, threshold 0.200 / 200).
-DEFAULT_WAKE_WORDS: tuple[str, ...] = ("Jarvis",)
-DEFAULT_THRESHOLD: float = 0.200
+# Active wake words and sensitivity threshold (supports "Jarvis" or "Hey Jarvis", threshold 0.120).
+DEFAULT_WAKE_WORDS: tuple[str, ...] = ("Jarvis", "Hey Jarvis")
+DEFAULT_THRESHOLD: float = 0.120
 
 # Pretrained openwakeword model kept as a module constant for compatibility.
 WAKE_MODEL = "hey_jarvis"
@@ -285,9 +285,10 @@ class WakeWordDetector:
             try:
                 from memory.config_manager import get_wake_word_whisper_spotter
 
-                self._enable_keyword_spotter = get_wake_word_whisper_spotter()
+                cfg_val = get_wake_word_whisper_spotter()
+                self._enable_keyword_spotter = True if (cfg_val or self._can_import_whisper()) else False
             except Exception:
-                self._enable_keyword_spotter = False
+                self._enable_keyword_spotter = self._can_import_whisper()
         else:
             self._enable_keyword_spotter = bool(enable_keyword_spotter)
 
@@ -387,6 +388,12 @@ class WakeWordDetector:
                 name="WakeWordSpotterThread",
             )
             self._spotter_thread.start()
+            # Pre-warm local Whisper in background so first utterance has zero load latency
+            threading.Thread(
+                target=self._load_local_whisper,
+                daemon=True,
+                name="WakeWordSpotterWarmup",
+            ).start()
 
         words_str = ", ".join(f"'{w}'" for w in self._wake_words)
         self._logger(
@@ -555,7 +562,11 @@ class WakeWordDetector:
                 f"peak={peak_db:.1f}dB rms={rms:.0f} score={score:.2f} threshold={self._threshold:.2f} state={state_str}"
             )
 
-        if score >= self._threshold and word:
+        effective_threshold = self._threshold
+        if word and word.lower().strip() in ("jarvis", "hey jarvis", "hey_jarvis"):
+            effective_threshold = min(self._threshold, 0.12)
+
+        if score >= effective_threshold and word:
             self._trigger_detection(word, score)
             return word, score
         return word, score
@@ -569,8 +580,8 @@ class WakeWordDetector:
         min_speech_samples = int(SAMPLE_RATE * _VAD_MIN_SPEECH_S)
         end_silence_samples = int(SAMPLE_RATE * _VAD_SILENCE_END_S)
         max_utterance_samples = int(SAMPLE_RATE * _VAD_MAX_UTTERANCE_S)
-        # Sensitivity scaling: lower threshold -> slightly lower VAD energy floor.
-        vad_floor = max(140.0, _VAD_SPEECH_RMS * (0.75 + 0.5 * self._threshold))
+        # Sensitivity scaling: sensitive floor (45.0) allows conversational room audio
+        vad_floor = max(45.0, _VAD_SPEECH_RMS * (0.20 + 0.3 * self._threshold))
 
         while self._running:
             try:

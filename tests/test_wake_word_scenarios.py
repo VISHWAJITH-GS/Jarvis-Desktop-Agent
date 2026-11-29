@@ -147,7 +147,8 @@ class TestWakeWordHypotheses(unittest.TestCase):
 
         with patch("sounddevice.query_devices", return_value=mock_devices), \
              patch("sounddevice.InputStream", side_effect=fake_input_stream), \
-             patch("sounddevice.RawOutputStream", return_value=MagicMock()):
+             patch("sounddevice.RawOutputStream", return_value=MagicMock()), \
+             patch("memory.config_manager.save_wake_microphone"):
 
             mgr = AudioManager()
             set_audio_manager(mgr)
@@ -204,7 +205,8 @@ class TestWakeWordHypotheses(unittest.TestCase):
 
         with patch("sounddevice.query_devices", return_value=mock_devices), \
              patch("sounddevice.InputStream", side_effect=fake_input_stream), \
-             patch("sounddevice.RawOutputStream", return_value=MagicMock()):
+             patch("sounddevice.RawOutputStream", return_value=MagicMock()), \
+             patch("memory.config_manager.save_wake_microphone"):
 
             mgr = AudioManager()
             set_audio_manager(mgr)
