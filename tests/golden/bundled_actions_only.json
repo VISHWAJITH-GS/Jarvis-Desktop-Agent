@@ -1,0 +1,2895 @@
+[
+  {
+    "name": "system_status",
+    "description": "Returns real-time system metrics: CPU usage, RAM, GPU load, CPU temperature, uptime, and process count. Use when the user asks about computer performance, temperature, memory, or resource usage.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "screen_process",
+    "description": "Captures the computer screen image and lets you describe or analyze it visually. MUST be called when the user explicitly asks what is on screen, analyze my screen, describe what is visible on screen, etc. NEVER call this tool to find things to click, open folders, or navigate UI \u2014 use windows_uia or computer_control by element name instead. After the screenshot is captured it is sent directly to you \u2014 describe what you see and answer the user's question. Webcam/camera capture is disabled and unavailable.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "text": {
+          "type": "STRING",
+          "description": "The question or instruction about the captured screen image"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "manage_monitor",
+    "description": "Add, remove, or list background news/topic monitors. When a topic is added, JARVIS checks the web for developments throughout the day and speaks alerts when new headlines appear. action: 'add', 'remove', or 'list'. topic: query string (e.g. 'SpaceX launch', 'Bitcoin').",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "'add', 'remove', or 'list'"
+        },
+        "topic": {
+          "type": "STRING",
+          "description": "Topic to monitor (required for add/remove)"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "sleep_jarvis",
+    "description": "Puts JARVIS into a low-power background sleep mode. The microphone is closed and audio stops streaming to Gemini. JARVIS will only wake up when the user speaks the wake word ('Jarvis' or 'Hello Jarvis') or presses the keyboard shortcut (Ctrl+Alt+K). Use this when the user says 'go to sleep', 'sleep', 'take a rest', 'goodnight', etc.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "shutdown_jarvis",
+    "description": "Shuts down the assistant completely (requires high-impact voice + visual confirmation). Use when the user asks to exit, close, terminate, or power down JARVIS.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "save_memory",
+    "description": "Save an important fact, user preference, project detail, or piece of knowledge into persistent long-term memory so you remember it in future sessions. Categories: user_facts \u2014 name, location, family, work | preferences \u2014 communication style, tools, habits | projects \u2014 active projects, goals, things being built | environment \u2014 hardware, software versions, setup notes | decisions \u2014 choices made and the reasoning behind them.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "category": {
+          "type": "STRING",
+          "description": "One of: user_facts, preferences, projects, environment, decisions, notes"
+        },
+        "key": {
+          "type": "STRING",
+          "description": "Short identifier, e.g. 'favorite_language'"
+        },
+        "value": {
+          "type": "STRING",
+          "description": "The fact to remember"
+        }
+      },
+      "required": [
+        "category",
+        "key",
+        "value"
+      ]
+    }
+  },
+  {
+    "name": "recall_memory",
+    "description": "Search persistent long-term memory for facts, preferences, or notes saved in previous sessions. Call this when the user asks 'do you remember...', asks about past preferences, or refers to something you might have stored earlier.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Keywords to search for in memory"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "undo",
+    "description": "Revert the most recent changes made to files or settings by an action or coding task. This only covers your own actions \u2014 it is not the Ctrl+Z of whatever program is on screen. Call with action='list' to inspect the stack first, or action='undo' to revert the most recent entry.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "'undo' to revert the last action, 'list' to see what can be undone"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "watch_contact_messages",
+    "description": "Monitors system toast notifications for incoming messages from a specific contact (fuzzy match on WhatsApp, Edge, etc.) and injects proactive voice alerts.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "contact_name": {
+          "type": "STRING",
+          "description": "Name of contact to watch for incoming messages"
+        },
+        "app_filter": {
+          "type": "ARRAY",
+          "items": {
+            "type": "STRING"
+          },
+          "description": "Optional list of apps to filter, e.g. ['WhatsApp', 'Edge']"
+        },
+        "one_shot": {
+          "type": "BOOLEAN",
+          "description": "True to remove watch rule automatically after triggering once (default True)"
+        }
+      },
+      "required": [
+        "contact_name"
+      ]
+    }
+  },
+  {
+    "name": "stop_watching_contact",
+    "description": "Stops monitoring toast notifications for a specific contact.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "contact_name": {
+          "type": "STRING",
+          "description": "Name of contact to stop watching"
+        }
+      },
+      "required": [
+        "contact_name"
+      ]
+    }
+  },
+  {
+    "name": "watch_antigravity_task",
+    "description": "Monitors Google Antigravity CLI and IDE processes, UI state, and logs for task completion or pauses waiting for review approval, proactively alerting the user verbally.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "workspace_hint": {
+          "type": "STRING",
+          "description": "Optional workspace path hint to monitor active .gemini logs"
+        }
+      }
+    }
+  },
+  {
+    "name": "stop_watching_antigravity",
+    "description": "Stops monitoring Google Antigravity agent execution and logs.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "enable_gesture_mode",
+    "description": "Activates on-demand local MediaPipe hand gesture control mode to control media, approve/reject worker tasks, and trigger voice listening from across the room.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "disable_gesture_mode",
+    "description": "Deactivates hand gesture control mode and immediately closes the webcam to ensure 0% CPU usage.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "enable_mouse_control",
+    "description": "Enables real-time one-finger mouse cursor steering using index fingertip and pinch-to-click.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "disable_mouse_control",
+    "description": "Disables real-time one-finger mouse cursor tracking.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "observe_page",
+    "description": "Perception tool: Inspects the live Microsoft Edge session via CDP. Returns list of open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "enable_som": {
+          "type": "BOOLEAN",
+          "description": "Whether to inject Set-of-Mark numbered visual overlays on interactive elements."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "click_element",
+    "description": "Clicks an interactive element by its integer index [1..N] using trusted hardware CDP mouse events. Bypasses synthetic event restrictions.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "index": {
+          "type": "INTEGER",
+          "description": "The [index] number of the element from the latest observation (e.g. 1, 2, 3)."
+        }
+      },
+      "required": [
+        "index"
+      ]
+    }
+  },
+  {
+    "name": "input_text",
+    "description": "Focuses an input field or contenteditable element by index, clears existing text, and types text via CDP text insertion. Triggers SPA listeners reliably.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "index": {
+          "type": "INTEGER",
+          "description": "The [index] number of the input/textbox element to type into."
+        },
+        "text": {
+          "type": "STRING",
+          "description": "The text to insert into the element."
+        },
+        "press_enter": {
+          "type": "BOOLEAN",
+          "description": "Whether to press Enter immediately after typing."
+        }
+      },
+      "required": [
+        "index",
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "scroll_page",
+    "description": "Scrolls the active webpage up or down by a given amount of pixels using hardware mouse wheel events.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "direction": {
+          "type": "STRING",
+          "description": "Scroll direction: 'up' or 'down' (default: down)."
+        },
+        "amount": {
+          "type": "INTEGER",
+          "description": "Scroll distance in pixels (default: 500)."
+        }
+      },
+      "required": [
+        "direction"
+      ]
+    }
+  },
+  {
+    "name": "scroll_element",
+    "description": "Scrolls an inner scrollable container (e.g. chat list or conversation panel in WhatsApp, Gmail, or ChatGPT) by element index.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "index": {
+          "type": "INTEGER",
+          "description": "The [index] number of the scrollable container element."
+        },
+        "direction": {
+          "type": "STRING",
+          "description": "Scroll direction: 'up' or 'down' (default: down)."
+        }
+      },
+      "required": [
+        "index"
+      ]
+    }
+  },
+  {
+    "name": "press_key",
+    "description": "Sends a hardware key press (e.g. 'Escape', 'Enter', 'Tab', 'ArrowDown', 'Backspace') to the active browser window.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "key": {
+          "type": "STRING",
+          "description": "Key name: 'Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'Backspace', 'Space'."
+        }
+      },
+      "required": [
+        "key"
+      ]
+    }
+  },
+  {
+    "name": "navigate_to",
+    "description": "Navigates the active Microsoft Edge tab to a new URL.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "url": {
+          "type": "STRING",
+          "description": "The destination URL (e.g. 'https://mail.google.com', 'https://web.whatsapp.com')."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "switch_tab",
+    "description": "Switches the active tab in Microsoft Edge to the given tab index [0..N].",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "tab_index": {
+          "type": "INTEGER",
+          "description": "Tab index from the open tabs list."
+        }
+      },
+      "required": [
+        "tab_index"
+      ]
+    }
+  },
+  {
+    "name": "go_back",
+    "description": "Navigates back to the previous page in history in the active tab.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    }
+  },
+  {
+    "name": "wait_page",
+    "description": "Pauses execution for a specified number of seconds then returns a fresh page observation.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "seconds": {
+          "type": "NUMBER",
+          "description": "Duration to wait in seconds (default: 2.0)."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "action_inspector",
+    "description": "Inspects action execution history, provides dry-run simulation of tools before execution, summarizes audit stats, and inspects registered tool schemas and tiers.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Inspection action: 'history', 'detail', 'summary', 'dry_run', or 'inspect'",
+          "enum": [
+            "history",
+            "detail",
+            "summary",
+            "dry_run",
+            "inspect"
+          ]
+        },
+        "tool_name": {
+          "type": "STRING",
+          "description": "Tool or action name to filter by, dry-run, or inspect"
+        },
+        "status": {
+          "type": "STRING",
+          "description": "Filter history by execution status (e.g. 'done', 'failed', 'blocked', 'needs_confirmation')"
+        },
+        "id": {
+          "type": "INTEGER",
+          "description": "Audit entry ID for 'detail'"
+        },
+        "limit": {
+          "type": "INTEGER",
+          "description": "Maximum number of audit entries to return (default 20)"
+        },
+        "parameters": {
+          "type": "OBJECT",
+          "description": "Parameters to test in 'dry_run' mode"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "antigravity_ide",
+    "description": "Control Google's Antigravity IDE (VS Code-based agentic IDE). Supports opening projects/files/diffs, atomic file writes with undo checkpoints, and driving the right-side Antigravity Agent Panel (select model, send prompt, review diffs, Accept all / Reject all). Never say done or sent unless tool confirms.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Action to execute: 'open_folder', 'open_file', 'open_diff', 'add_folder', 'window_status', 'panel_status', 'open_panel', 'list_models', 'select_model', 'new_conversation', 'stop_agent', 'send_prompt', 'review_changes', 'accept_all', 'reject_all', 'accept_file', 'reject_file', 'create_file', 'write_file', 'create_folder', 'save_file', 'close_all_files', 'new_terminal', 'run_terminal_command', 'git_commit', 'git_push', 'git_status', 'git_pull'.",
+          "enum": [
+            "open_folder",
+            "open_file",
+            "open_diff",
+            "add_folder",
+            "window_status",
+            "panel_status",
+            "open_panel",
+            "list_models",
+            "select_model",
+            "new_conversation",
+            "stop_agent",
+            "send_prompt",
+            "review_changes",
+            "accept_all",
+            "reject_all",
+            "accept_file",
+            "reject_file",
+            "create_file",
+            "write_file",
+            "create_folder",
+            "save_file",
+            "close_all_files",
+            "new_terminal",
+            "run_terminal_command",
+            "git_commit",
+            "git_push",
+            "git_status",
+            "git_pull"
+          ]
+        },
+        "path": {
+          "type": "STRING",
+          "description": "File or folder path to open, create, write, or inspect."
+        },
+        "file_b": {
+          "type": "STRING",
+          "description": "Second file path when opening a diff comparison."
+        },
+        "line": {
+          "type": "INTEGER",
+          "description": "Optional line number when opening a file."
+        },
+        "column": {
+          "type": "INTEGER",
+          "description": "Optional column number when opening a file."
+        },
+        "content": {
+          "type": "STRING",
+          "description": "Content to write or create in a file."
+        },
+        "mode": {
+          "type": "STRING",
+          "description": "Write mode: 'overwrite' (default) or 'append'.",
+          "enum": [
+            "overwrite",
+            "append"
+          ]
+        },
+        "prompt": {
+          "type": "STRING",
+          "description": "Prompt text to send to the Antigravity agent panel."
+        },
+        "model": {
+          "type": "STRING",
+          "description": "Model name to select in the agent panel (e.g. 'Gemini 2.5 Pro')."
+        },
+        "filename": {
+          "type": "STRING",
+          "description": "Single filename to accept or reject during review."
+        },
+        "new_window": {
+          "type": "BOOLEAN",
+          "description": "Force opening in a new IDE window (passes -n flag)."
+        },
+        "source": {
+          "type": "STRING",
+          "description": "Origin of prompt text (must be 'user' for safety)."
+        },
+        "command": {
+          "type": "STRING",
+          "description": "Terminal command to execute programmatically."
+        },
+        "message": {
+          "type": "STRING",
+          "description": "Commit message for Git commit operations."
+        },
+        "branch": {
+          "type": "STRING",
+          "description": "Target Git branch name."
+        },
+        "remote": {
+          "type": "STRING",
+          "description": "Target Git remote name (default 'origin')."
+        },
+        "save_first": {
+          "type": "BOOLEAN",
+          "description": "Whether to save all open files before closing (for close_all_files)."
+        },
+        "force": {
+          "type": "BOOLEAN",
+          "description": "Force flag (e.g. force close without saving, or force push)."
+        },
+        "files": {
+          "type": "ARRAY",
+          "items": {
+            "type": "STRING"
+          },
+          "description": "Specific list of file paths to stage/commit."
+        },
+        "cwd": {
+          "type": "STRING",
+          "description": "Working directory for terminal command or Git operations."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "antigravity_open",
+    "description": "Open a project folder or file in Antigravity IDE via CLI launcher (agy).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Project folder or file path."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "antigravity_prompt",
+    "description": "Send an instruction prompt to the Antigravity IDE Agent.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "text": {
+          "type": "STRING",
+          "description": "Prompt text to send to the IDE agent."
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "antigravity_status",
+    "description": "Inspect running Antigravity IDE instance, active project folder, and agent panel status.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "browser_control",
+    "description": "Controls browser automation using the chosen engine (Ego Lite by default, or Chrome/Edge CDP when requested). Supports isolated task Spaces, semantic DOM observation, and reliable interactions. BROWSER RULE: Only pass provider='chrome' when the user explicitly instructs to use Chrome. For all other browsing, URL opening, or web searches where no browser is named, proceed directly with provider='ego' without asking. Operates in a strict Observe -> Think -> Act loop: Use action='observe' to view open tabs and indexed interactive elements ([1], [2], [3]...). Use action='click' with index=N to click an element. Use action='type' with index=N and text='...' to type into an input. Use action='navigate' with url='...' and provider='ego'|'chrome' to open pages. Use action='scroll' with direction='up'|'down' to reveal content. Use action='status' to view the active engine and connection state. Use action='create_space' / 'switch_space' / 'close_space' for isolated tasks. Use action='switch_provider' with provider='ego'|'chrome'|'edge'|'auto' to choose engines.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "observe | click | hint_click | hint_scroll | vimium_command | get_hints | type | navigate | scroll | press | new_tab | switch_tab | close_tab | list_tabs | back | wait | screenshot | status | create_space | switch_space | close_space | list_spaces | switch_provider | list_providers"
+        },
+        "index": {
+          "type": "INTEGER",
+          "description": "Integer index [1..N] of the target element from the latest observation."
+        },
+        "url": {
+          "type": "STRING",
+          "description": "URL for navigate or new_tab action."
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Text to type into an input field, or text of element to click."
+        },
+        "direction": {
+          "type": "STRING",
+          "description": "Scroll direction: 'up' or 'down'."
+        },
+        "amount": {
+          "type": "INTEGER",
+          "description": "Scroll amount in pixels (default: 500)."
+        },
+        "key": {
+          "type": "STRING",
+          "description": "Key name for press action (e.g. 'Enter', 'Escape', 'Tab')."
+        },
+        "press_enter": {
+          "type": "BOOLEAN",
+          "description": "Whether to press Enter after typing."
+        },
+        "tab_index": {
+          "type": "INTEGER",
+          "description": "Tab index for switch_tab or close_tab."
+        },
+        "space_id": {
+          "type": "STRING",
+          "description": "Target task space identifier for space operations."
+        },
+        "name": {
+          "type": "STRING",
+          "description": "Name for new space creation."
+        },
+        "provider": {
+          "type": "STRING",
+          "description": "Target engine name: 'ego' | 'chrome' | 'edge' | 'cdp' | 'auto'. Ask user if not specified."
+        },
+        "enable_som": {
+          "type": "BOOLEAN",
+          "description": "Whether to inject Set-of-Mark numbered visual overlays."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "browser_profile",
+    "description": "Selects or switches browser profile on native window picker or toolbar.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "select_profile | detect"
+        },
+        "profile_name": {
+          "type": "STRING",
+          "description": "Name of the browser profile to select"
+        },
+        "browser": {
+          "type": "STRING",
+          "description": "chrome | msedge"
+        },
+        "x": {
+          "type": "INTEGER"
+        },
+        "y": {
+          "type": "INTEGER"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "chatgpt_ask",
+    "description": "Ask ChatGPT a prompt using direct deep link. Waits for event-based generation completion. Output is wrapped in untrusted safety markers.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "prompt": {
+          "type": "STRING",
+          "description": "Prompt or question for ChatGPT."
+        },
+        "new_chat": {
+          "type": "BOOLEAN",
+          "description": "Whether to start a fresh chat (default True)."
+        }
+      },
+      "required": [
+        "prompt"
+      ]
+    }
+  },
+  {
+    "name": "chatgpt_continue",
+    "description": "Send follow-up prompt to active ChatGPT conversation. Waits for completion.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "prompt": {
+          "type": "STRING",
+          "description": "Follow-up message."
+        }
+      },
+      "required": [
+        "prompt"
+      ]
+    }
+  },
+  {
+    "name": "chatgpt_read_last",
+    "description": "Read the latest assistant response from active ChatGPT conversation without sending anything.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "chatgpt_open_history",
+    "description": "Search and open a conversation from ChatGPT history by title.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Conversation title snippet."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "chatgpt_upload",
+    "description": "Attach file and optionally submit prompt to ChatGPT.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Local file path to attach."
+        },
+        "prompt": {
+          "type": "STRING",
+          "description": "Optional prompt to submit with attachment."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "clipboard_manager",
+    "description": "Manages OS clipboard history, secret-masked snippet persistence, FTS search, and pinned snippets. Allows capturing current clipboard, querying history, copying text, pasting past snippets, and pinning important text snippets.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Clipboard action: 'history', 'capture', 'paste', 'search', 'pin', 'pinned', or 'clear'",
+          "enum": [
+            "history",
+            "capture",
+            "paste",
+            "search",
+            "pin",
+            "pinned",
+            "clear"
+          ]
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Text content to copy/set to the clipboard, or text to pin"
+        },
+        "query": {
+          "type": "STRING",
+          "description": "Search term for clipboard history query"
+        },
+        "id": {
+          "type": "INTEGER",
+          "description": "Clipboard entry ID to copy, pin, or retrieve"
+        },
+        "title": {
+          "type": "STRING",
+          "description": "Optional title for pinned snippets"
+        },
+        "limit": {
+          "type": "INTEGER",
+          "description": "Maximum number of history entries to return (default: 20)"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "code_helper",
+    "description": "Writes, edits, explains, runs, builds, or inserts code into editors.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "write | edit | explain | run | build | insert_code | type_code | auto (default: auto)"
+        },
+        "description": {
+          "type": "STRING",
+          "description": "What the code should do or what change to make"
+        },
+        "language": {
+          "type": "STRING",
+          "description": "Programming language: python | c | cpp | java | javascript | html | css | sql (default: python)"
+        },
+        "editor": {
+          "type": "STRING",
+          "description": "Target editor window for insert_code: Notepad | IDLE | Visual Studio Code"
+        },
+        "output_path": {
+          "type": "STRING",
+          "description": "Where to save the file"
+        },
+        "file_path": {
+          "type": "STRING",
+          "description": "Path to existing file for edit/explain/run/build"
+        },
+        "code": {
+          "type": "STRING",
+          "description": "Raw code string for explain or insert_code"
+        },
+        "args": {
+          "type": "STRING",
+          "description": "CLI arguments for run/build"
+        },
+        "timeout": {
+          "type": "INTEGER",
+          "description": "Execution timeout in seconds (default: 30)"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "computer_control",
+    "description": "Direct computer and window control: type, click, hotkeys, scroll, move mouse, screenshots, Windows UI Automation (accurate accessible clicking & typing, inspecting windows, opening folders in File Explorer without coordinate guessing), close_app, minimize_app, maximize_app, switch_app, list_running_apps, and get_active_window. Use action='close_app' with 'app_name' to close a program (e.g. 'Notepad', 'Spotify'). Use action='minimize_app' with 'app_name' to minimize a window. Use action='maximize_app' with 'app_name' to maximize a window. Use action='switch_app' with 'app_name' to bring a window to the front. Use action='list_running_apps' when asked what applications are open. Use action='get_active_window' to identify the foreground active window. To OPEN an application use the open_app tool instead.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "click | double_click | right_click | type | insert_code | type_code | key_combination | hotkey | scroll | close_app | minimize_app | maximize_app | switch_app | list_running_apps | get_active_window | screen_click | uia_open | uia_find | uia_click | wait"
+        },
+        "code": {
+          "type": "STRING",
+          "description": "Code snippet or multiline text to insert faithfully via clipboard into editor."
+        },
+        "language": {
+          "type": "STRING",
+          "description": "Programming language (python, c, cpp, java, javascript, html, css, sql)"
+        },
+        "editor": {
+          "type": "STRING",
+          "description": "Target editor window name (e.g. Notepad, IDLE, Visual Studio Code)"
+        },
+        "app_name": {
+          "type": "STRING",
+          "description": "Application name for close_app, minimize_app, maximize_app, switch_app (e.g. 'Notepad', 'Spotify', 'Chrome')."
+        },
+        "confirmed": {
+          "type": "BOOLEAN",
+          "description": "For close_app: set true only after the tool asked which application was meant AND the user answered. Pass their answer in 'app_name'."
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Text to type or paste"
+        },
+        "x": {
+          "type": "INTEGER",
+          "description": "X coordinate"
+        },
+        "y": {
+          "type": "INTEGER",
+          "description": "Y coordinate"
+        },
+        "keys": {
+          "type": "STRING",
+          "description": "Key combination e.g. 'ctrl+c'"
+        },
+        "key": {
+          "type": "STRING",
+          "description": "Single key e.g. 'enter'"
+        },
+        "direction": {
+          "type": "STRING",
+          "description": "up | down | left | right"
+        },
+        "amount": {
+          "type": "INTEGER",
+          "description": "Scroll amount (default: 3)"
+        },
+        "seconds": {
+          "type": "NUMBER",
+          "description": "Seconds to wait"
+        },
+        "title": {
+          "type": "STRING",
+          "description": "Window title for focus_window"
+        },
+        "description": {
+          "type": "STRING",
+          "description": "Element description for screen_find/screen_click"
+        },
+        "type": {
+          "type": "STRING",
+          "description": "Data type for random_data"
+        },
+        "field": {
+          "type": "STRING",
+          "description": "Field for user_data: name|email|city"
+        },
+        "clear_first": {
+          "type": "BOOLEAN",
+          "description": "Clear field before typing (default: true)"
+        },
+        "path": {
+          "type": "STRING",
+          "description": "Save path for screenshot"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "computer_settings",
+    "description": "Controls the computer and JARVIS assistant: volume, brightness, mute JARVIS (mute_jarvis), unmute JARVIS (unmute_jarvis), minimize JARVIS (minimize_jarvis), maximize/restore JARVIS (maximize_jarvis), window management, keyboard shortcuts, typing text on screen, closing apps, fullscreen, dark mode, checking Wi-Fi status (wifi_status), toggle Wi-Fi (toggle_wifi), restart, shutdown, scrolling, tab management, zoom, screenshots, lock screen, refresh/reload page. Use for ANY single computer or JARVIS window control command.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "The exact action. Prefer this over `description` \u2014 pick one of: wifi_status | toggle_wifi | toggle_ducking | enable_ducking | disable_ducking | toggle_wake_word | enable_wake_word | disable_wake_word | toggle_auto_sleep | enable_auto_sleep | disable_auto_sleep | volume_up | volume_down | volume_set | mute | mute_jarvis | unmute_jarvis | minimize_jarvis | maximize_jarvis | restore_jarvis | brightness_up | brightness_down | sleep_display | pause_video | close_window | full_screen | minimize | maximize | snap_left | snap_right | switch_window | show_desktop | task_manager | focus_search | refresh_page | close_tab | new_tab | next_tab | prev_tab | go_back | go_forward | zoom_in | zoom_out | zoom_reset | find_on_page | scroll_up | scroll_down | scroll_top | scroll_bottom | page_up | page_down | copy | paste | cut | undo | redo | select_all | save | enter | escape | press_key | type_text | screenshot | lock_screen | open_settings | file_explorer | open_run | dark_mode | restart | shutdown"
+        },
+        "description": {
+          "type": "STRING",
+          "description": "Fallback only, when no action name above fits. Resolved locally \u2014 no extra model call."
+        },
+        "value": {
+          "type": "STRING",
+          "description": "Optional value: volume level 0-100, text to type, key name, etc."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "computer_use",
+    "description": "COMPLETE WINDOWS COMPUTER USE ENGINE: Provides full desktop perception and control. Capabilities: capture_desktop, inspect_screen, inspect_active_window, inspect_ui_tree, find_ui_element, click_element (by accessible name or description), click_coordinates, click_cursor_position ('Click here' command), double_click_element, type_text, press_key, scroll, drag_and_drop, switch_window, minimize_window, maximize_window, close_window, and open_application. Automatically uses Windows UI Automation first and falls back to visual grounding.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "The action to execute: 'capture_desktop', 'inspect_screen', 'inspect_active_window', 'inspect_ui_tree', 'find_ui_element', 'click_element', 'click_coordinates', 'click_cursor_position', 'double_click_element', 'type_text', 'press_key', 'scroll', 'drag_and_drop', 'switch_window', 'minimize_window', 'maximize_window', 'close_window', 'open_application'."
+        },
+        "name": {
+          "type": "STRING",
+          "description": "Name or visual label of the UI control to find or click."
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Text to type into focused or targeted control."
+        },
+        "x": {
+          "type": "INTEGER",
+          "description": "Desktop physical X coordinate."
+        },
+        "y": {
+          "type": "INTEGER",
+          "description": "Desktop physical Y coordinate."
+        },
+        "key": {
+          "type": "STRING",
+          "description": "Key name to press (e.g. 'enter', 'tab', 'escape', 'f5')."
+        },
+        "modifiers": {
+          "type": "ARRAY",
+          "items": {
+            "type": "STRING"
+          },
+          "description": "Modifier keys (e.g. ['ctrl'], ['alt', 'shift'])."
+        },
+        "direction": {
+          "type": "STRING",
+          "description": "Scroll direction: 'up', 'down', 'left', 'right'."
+        },
+        "app_name": {
+          "type": "STRING",
+          "description": "Application name to launch or window to switch to."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "copy_page_text_to_clipboard",
+    "description": "Extracts conversation turns or article text from the active browser tab (e.g. ChatGPT, Claude, or webpage) and copies it directly to the system clipboard without UI button clutter or manual selection. Verifies clipboard content with paste back. Use when the user asks to copy page text, chat text, or copy conversation to clipboard.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "selector": {
+          "type": "STRING",
+          "description": "Optional CSS selector to isolate a specific container element."
+        }
+      }
+    }
+  },
+  {
+    "name": "deep_research",
+    "description": "Multi-step autonomous deep research pipeline: decomposes complex research queries, investigates multi-angle factual sources, extracts citations, synthesizes executive briefs, and saves persistent markdown reports. Supports actions: 'deep_research' (with 'topic') and 'research_status'.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Exact action: deep_research | research_status"
+        },
+        "topic": {
+          "type": "STRING",
+          "description": "Research question or topic to investigate."
+        },
+        "depth": {
+          "type": "STRING",
+          "description": "Research depth: standard | deep."
+        },
+        "limit": {
+          "type": "INTEGER",
+          "description": "Limit of past reports to show for research_status (default: 10)."
+        }
+      },
+      "required": [
+        "topic"
+      ]
+    }
+  },
+  {
+    "name": "desktop_control",
+    "description": "Controls the DESKTOP itself: the wallpaper, and tidying the files on it. Actions: wallpaper (needs 'path') | wallpaper_url (needs 'url') | current_wallpaper | organize (needs 'mode': by_type or by_date) | clean | list | stats. It does ONLY those. For typing, clicking, hotkeys, screenshots or closing an application use computer_control; for opening one use open_app; for reading, moving or deleting files use file_controller. Read the status it returns: 'done' was confirmed, 'unverified' means it was requested and could not be checked - say that rather than claiming success - and 'ask' means nothing happened and the question goes to the user first.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "wallpaper | wallpaper_url | current_wallpaper | organize | clean | list | stats",
+          "enum": [
+            "wallpaper",
+            "wallpaper_url",
+            "current_wallpaper",
+            "organize",
+            "clean",
+            "list",
+            "stats"
+          ]
+        },
+        "path": {
+          "type": "STRING",
+          "description": "Image file path, for action='wallpaper'"
+        },
+        "url": {
+          "type": "STRING",
+          "description": "Image URL, for action='wallpaper_url'"
+        },
+        "mode": {
+          "type": "STRING",
+          "description": "by_type or by_date, for action='organize'"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "dev_agent",
+    "description": "The coding agent, running on the user's chosen coding model. mode='improve' changes an EXISTING project folder \u2014 the uploaded one or a path they name: fixes bugs, adds features, refactors. When a folder is uploaded, ANY request to add, create or change something is improve. Both modes run in the background with progress on screen. mode='build' creates a brand-new standalone project, only when no folder is meant. mode='status' reports what the coding agent is doing or did \u2014 use it whenever the user asks about the coding work. Before calling with improve or build, FIRST say one short sentence that you are handing it to the coding agent, then call it in the same turn.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "description": {
+          "type": "STRING",
+          "description": "build: what the project should do. improve: what to change in the folder, in the user's words"
+        },
+        "mode": {
+          "type": "STRING",
+          "description": "'improve' to change an existing folder, 'build' for a new project, 'status' to ask what the coding agent is doing or did"
+        },
+        "folder": {
+          "type": "STRING",
+          "description": "improve only: the folder path. Leave empty to use the folder in the upload box"
+        },
+        "language": {
+          "type": "STRING",
+          "description": "Programming language (default: python)"
+        },
+        "project_name": {
+          "type": "STRING",
+          "description": "Optional project folder name"
+        },
+        "timeout": {
+          "type": "INTEGER",
+          "description": "Run timeout in seconds (default: 30)"
+        }
+      },
+      "required": [
+        "description"
+      ]
+    }
+  },
+  {
+    "name": "dev_tools",
+    "description": "Developer and Code Review tools: inspect git diffs, git commit history, file blame, git statistics, project scaffolding (python, node, react, fastapi, flask, html), and repository structure analysis.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Exact action: codereview_diff | codereview_log | codereview_blame | codereview_stats | project_create | project_analyze"
+        },
+        "cwd": {
+          "type": "STRING",
+          "description": "Target repository or project root path."
+        },
+        "file_path": {
+          "type": "STRING",
+          "description": "File path for diff or blame."
+        },
+        "staged": {
+          "type": "BOOLEAN",
+          "description": "Show staged diffs instead of working tree (default: false)."
+        },
+        "limit": {
+          "type": "INTEGER",
+          "description": "Number of commits to show in log (default: 10)."
+        },
+        "start_line": {
+          "type": "INTEGER",
+          "description": "Start line for blame range."
+        },
+        "end_line": {
+          "type": "INTEGER",
+          "description": "End line for blame range."
+        },
+        "template": {
+          "type": "STRING",
+          "description": "Project template: python | fastapi | flask | node | html"
+        },
+        "project_name": {
+          "type": "STRING",
+          "description": "Project directory name to create."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "display_window",
+    "description": "Controls multi-display floating windows for images, videos, texts, and task planning/progress. Call this to show images, videos, texts/articles/stories/code, or task plans & execution progress with action controls in a new named display window (e.g. Display 1, Display 2), or to focus a display to the center ('focus display 2'), maximize a display or all displays ('maximize display 1', 'maximize all displays'), minimize a display or all displays to the left edge dock ('minimize display 2', 'minimize all displays'), close a display or close all displays ('close display 1', 'close all displays'), or list active displays.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "The display action: 'show_image', 'show_video', 'show_text', 'show_task', 'show_plan', 'focus', 'maximize', 'minimize', 'close', or 'list'",
+          "enum": [
+            "show_image",
+            "show_video",
+            "show_text",
+            "show_task",
+            "show_plan",
+            "focus",
+            "maximize",
+            "minimize",
+            "close",
+            "list"
+          ]
+        },
+        "path_or_url": {
+          "type": "STRING",
+          "description": "Path or URL of the image or video to display, or file path for text"
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Text, article, story, code, or document content to display in the window"
+        },
+        "display_id": {
+          "type": "INTEGER",
+          "description": "The display number to focus, maximize, minimize, or close (e.g. 2 for Display 2; 0 or omit for all displays)"
+        },
+        "title": {
+          "type": "STRING",
+          "description": "Optional title for the display header"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "file_controller",
+    "description": "Manages files and folders: list, create, delete, move, copy, rename, read, write, find (with fuzzy & similar matching across system or global paths), disk usage.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "list | create_file | create_folder | delete | move | copy | rename | read | write | find | largest | disk_usage | organize_desktop | info | empty_recycle_bin"
+        },
+        "path": {
+          "type": "STRING",
+          "description": "File/folder path or shortcut: desktop, downloads, documents, home, global/all for entire computer"
+        },
+        "destination": {
+          "type": "STRING",
+          "description": "Destination path for move/copy"
+        },
+        "new_name": {
+          "type": "STRING",
+          "description": "New name for rename"
+        },
+        "content": {
+          "type": "STRING",
+          "description": "Content for create_file/write"
+        },
+        "name": {
+          "type": "STRING",
+          "description": "File name to search for"
+        },
+        "extension": {
+          "type": "STRING",
+          "description": "File extension to search (e.g. .pdf)"
+        },
+        "count": {
+          "type": "INTEGER",
+          "description": "Number of results for largest"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "file_processor",
+    "description": "Processes any file that the user has uploaded or dropped onto the interface. Use this when the user refers to an uploaded file and wants an action on it. Supports: images (describe/ocr/resize/compress/convert), PDFs (summarize/extract_text/to_word), Word docs & text files (summarize/fix/reformat/translate), CSV/Excel (analyze/stats/filter/sort/convert), JSON/XML (validate/format/analyze), code files (explain/review/fix/optimize/run/document/test), audio (transcribe/trim/convert/info), video (trim/extract_audio/extract_frame/compress/transcribe/info), archives (list/extract), presentations (summarize/extract_text). ALWAYS call this tool when a file has been uploaded and the user gives a command about it. If the user's command is ambiguous, pick the most logical action for that file type.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "file_path": {
+          "type": "STRING",
+          "description": "Full path to the uploaded file. Leave empty to use the currently uploaded file."
+        },
+        "action": {
+          "type": "STRING",
+          "description": "What to do with the file. Examples by type:\nimage: describe | ocr | resize | compress | convert | info\npdf: summarize | extract_text | to_word | info\ndocx/txt: summarize | fix | reformat | translate_hint | word_count | to_bullet\ncsv/excel: analyze | stats | filter | sort | convert | info\njson: validate | format | analyze | to_csv\ncode: explain | review | fix | optimize | run | document | test\naudio: transcribe | trim | convert | info\nvideo: trim | extract_audio | extract_frame | compress | transcribe | info | convert\narchive: list | extract\npptx: summarize | extract_text | analyze"
+        },
+        "instruction": {
+          "type": "STRING",
+          "description": "Free-form instruction if action doesn't cover it. E.g. 'translate this to Turkish', 'find all email addresses'"
+        },
+        "format": {
+          "type": "STRING",
+          "description": "Target format for conversion. E.g. 'mp3', 'pdf', 'csv', 'png'"
+        },
+        "width": {
+          "type": "INTEGER",
+          "description": "Target width for image resize"
+        },
+        "height": {
+          "type": "INTEGER",
+          "description": "Target height for image resize"
+        },
+        "scale": {
+          "type": "NUMBER",
+          "description": "Scale factor for image resize (e.g. 0.5)"
+        },
+        "quality": {
+          "type": "INTEGER",
+          "description": "Quality 1-100 for image/video compress"
+        },
+        "start": {
+          "type": "STRING",
+          "description": "Start time for trim: seconds or HH:MM:SS"
+        },
+        "end": {
+          "type": "STRING",
+          "description": "End time for trim: seconds or HH:MM:SS"
+        },
+        "timestamp": {
+          "type": "STRING",
+          "description": "Timestamp for video frame extraction HH:MM:SS"
+        },
+        "column": {
+          "type": "STRING",
+          "description": "Column name for CSV filter/sort"
+        },
+        "value": {
+          "type": "STRING",
+          "description": "Filter value for CSV filter"
+        },
+        "condition": {
+          "type": "STRING",
+          "description": "Filter condition: equals|contains|gt|lt"
+        },
+        "ascending": {
+          "type": "BOOLEAN",
+          "description": "Sort order for CSV sort (default: true)"
+        },
+        "save": {
+          "type": "BOOLEAN",
+          "description": "Save result to file (default: true)"
+        },
+        "destination": {
+          "type": "STRING",
+          "description": "Output folder for archive extract"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "flight_finder",
+    "description": "Searches Google Flights and speaks the best options.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "origin": {
+          "type": "STRING",
+          "description": "Departure city or airport code"
+        },
+        "destination": {
+          "type": "STRING",
+          "description": "Arrival city or airport code"
+        },
+        "date": {
+          "type": "STRING",
+          "description": "Departure date (any format)"
+        },
+        "return_date": {
+          "type": "STRING",
+          "description": "Return date for round trips"
+        },
+        "passengers": {
+          "type": "INTEGER",
+          "description": "Number of passengers (default: 1)"
+        },
+        "cabin": {
+          "type": "STRING",
+          "description": "economy | premium | business | first"
+        },
+        "save": {
+          "type": "BOOLEAN",
+          "description": "Save results to Notepad"
+        }
+      },
+      "required": [
+        "origin",
+        "destination",
+        "date"
+      ]
+    }
+  },
+  {
+    "name": "game_updater",
+    "description": "THE ONLY tool for ANY Steam or Epic Games request. Use for: installing, downloading, updating games, listing installed games, checking download status, scheduling updates. ALWAYS call directly for any Steam/Epic/game request. NEVER use browser_control or web_search for Steam/Epic.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "update | install | list | download_status | schedule | cancel_schedule | schedule_status (default: update)"
+        },
+        "platform": {
+          "type": "STRING",
+          "description": "steam | epic | both (default: both)"
+        },
+        "game_name": {
+          "type": "STRING",
+          "description": "Game name (partial match supported)"
+        },
+        "app_id": {
+          "type": "STRING",
+          "description": "Steam AppID for install (optional)"
+        },
+        "hour": {
+          "type": "INTEGER",
+          "description": "Hour for scheduled update 0-23 (default: 3)"
+        },
+        "minute": {
+          "type": "INTEGER",
+          "description": "Minute for scheduled update 0-59 (default: 0)"
+        },
+        "shutdown_when_done": {
+          "type": "BOOLEAN",
+          "description": "Shut down PC when download finishes"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "get_gesture_status",
+    "description": "Returns whether gesture control mode and mouse tracking are active and current state.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "gmail_search",
+    "description": "Fast deep-link search in Gmail. Returns list of matching email threads (sender, subject, snippet, thread_id).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Search query or sender/subject filter."
+        },
+        "max": {
+          "type": "INTEGER",
+          "description": "Maximum threads to return (default 10)."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "gmail_read",
+    "description": "Read full email body and attachment names by thread_id. Content is safety-wrapped as untrusted.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "thread_id": {
+          "type": "STRING",
+          "description": "The Gmail thread ID to open and read."
+        }
+      },
+      "required": [
+        "thread_id"
+      ]
+    }
+  },
+  {
+    "name": "gmail_draft",
+    "description": "Create an email draft using compose deep link. Leaves composer open for review. Requires NO confirmation.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "to": {
+          "type": "STRING",
+          "description": "Recipient email address."
+        },
+        "subject": {
+          "type": "STRING",
+          "description": "Email subject line."
+        },
+        "body": {
+          "type": "STRING",
+          "description": "Email body text."
+        },
+        "cc": {
+          "type": "STRING",
+          "description": "Optional CC recipient."
+        }
+      },
+      "required": [
+        "to",
+        "subject",
+        "body"
+      ]
+    }
+  },
+  {
+    "name": "gmail_send",
+    "description": "Send the drafted email. STRICTLY GATED: Requires explicit human confirmation before sending.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "to": {
+          "type": "STRING",
+          "description": "Recipient email address for confirmation display."
+        },
+        "subject": {
+          "type": "STRING",
+          "description": "Subject line for confirmation display."
+        }
+      }
+    }
+  },
+  {
+    "name": "gmail_reply",
+    "description": "Reply to an existing email thread. Types draft into thread; send step is gated behind confirmation.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "thread_id": {
+          "type": "STRING",
+          "description": "Thread ID to reply to."
+        },
+        "body": {
+          "type": "STRING",
+          "description": "Reply message body text."
+        }
+      },
+      "required": [
+        "thread_id",
+        "body"
+      ]
+    }
+  },
+  {
+    "name": "gmail_manage",
+    "description": "Manage email thread: 'archive', 'star', 'mark_read', or 'mark_unread'.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "thread_id": {
+          "type": "STRING",
+          "description": "Thread ID."
+        },
+        "action": {
+          "type": "STRING",
+          "enum": [
+            "archive",
+            "star",
+            "mark_read",
+            "mark_unread"
+          ],
+          "description": "Management action."
+        }
+      },
+      "required": [
+        "thread_id",
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "gmail_delete",
+    "description": "Delete email thread (move to Trash). STRICTLY GATED behind human confirmation.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "thread_id": {
+          "type": "STRING",
+          "description": "Thread ID to move to Trash."
+        }
+      },
+      "required": [
+        "thread_id"
+      ]
+    }
+  },
+  {
+    "name": "jarvis_control",
+    "description": "JARVIS Self-Control, Display Window Management, Speech Vocabulary, and Engine Switching: Controls Jarvis's own system state (mute/unmute, sleep, wake, minimize/restore, shutdown), controls Jarvis-created display windows, manages speech vocabulary (add_hotword, list_hotwords), and switches conversation engines between 'gemini_live' and 'local' with user confirmation. Strictly operates on Jarvis's own state and displays; never touches external applications.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "enum": [
+            "mute",
+            "unmute",
+            "sleep",
+            "wake",
+            "minimize",
+            "restore",
+            "shutdown_jarvis",
+            "list_displays",
+            "minimize_display",
+            "restore_display",
+            "close_display",
+            "close_all_displays",
+            "status",
+            "add_hotword",
+            "remove_hotword",
+            "list_hotwords",
+            "switch_engine"
+          ],
+          "description": "The self-control, display, vocabulary, or engine action to perform."
+        },
+        "target": {
+          "type": "STRING",
+          "description": "Action target: for mute/unmute specify 'speaker', 'microphone', or 'both'; for display commands specify display name or ID; for add_hotword/remove_hotword specify the word or phrase; for switch_engine specify 'local' or 'gemini_live'."
+        },
+        "engine": {
+          "type": "STRING",
+          "enum": [
+            "gemini_live",
+            "local"
+          ],
+          "description": "The target engine for switch_engine: 'gemini_live' or 'local'."
+        },
+        "model": {
+          "type": "STRING",
+          "description": "Optional local model name for switch_engine (e.g. 'qwen3:8b', 'qwen3.5:4b', 'gemma3:1b')."
+        },
+        "word": {
+          "type": "STRING",
+          "description": "The vocabulary word or phrase for add_hotword/remove_hotword."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "leetcode_assistant",
+    "description": "Context-aware LeetCode coding assistant. Capabilities: - hint: progressive hints without revealing the full solution ('Give me a hint for this problem'). - approach: explains possible approaches from brute-force to optimal ('What approach should I use?'). - debug: inspects user's code, finds mistakes, and explains failing test cases ('Why is my code failing?', 'Find the mistake in my solution'). - complexity: explains time and space complexity ('Explain the time complexity'). - edge_cases: generates subtle test cases and edge cases ('Give me another test case'). Automatically identifies the active LeetCode problem from the browser window.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "hint | approach | debug | complexity | edge_cases"
+        },
+        "problem": {
+          "type": "STRING",
+          "description": "Optional LeetCode problem name or title (e.g. 'Two Sum', 'Valid Anagram'). Automatically detected if omitted."
+        },
+        "code": {
+          "type": "STRING",
+          "description": "Optional user code snippet to inspect or debug."
+        },
+        "language": {
+          "type": "STRING",
+          "description": "Programming language (e.g. 'Python3', 'Java', 'C++', 'JavaScript')."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "media_control",
+    "description": "Universal music and media player controller: - play: play a requested song or artist (e.g. 'Play AR Rahman songs', 'Play Beat It by Michael Jackson', query='...', artist='...'). - search: search for a song or artist without starting playback. - pause: pause music playback. - resume: resume paused music playback. - next: skip to next track. - previous: play previous track. - current: identify currently playing song ('What song is playing?'). - set_volume / volume_up / volume_down: adjust media volume. Use this tool whenever the user gives any music, media or playback command.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "play | search | pause | resume | next | previous | current | set_volume | volume_up | volume_down"
+        },
+        "query": {
+          "type": "STRING",
+          "description": "Song title, artist, or query (e.g. 'AR Rahman songs', 'Beat It', 'shape of you')."
+        },
+        "artist": {
+          "type": "STRING",
+          "description": "Artist or performer name (e.g. 'AR Rahman', 'Michael Jackson')."
+        },
+        "value": {
+          "type": "STRING",
+          "description": "Volume percentage (0-100) if adjusting volume."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "notification_center",
+    "description": "Accesses the Windows Notification Center to retrieve, read, and summarize recent messages and desktop notifications. Use whenever the user asks: 'access my notification center and tell me about recent messages', 'read my latest notifications', 'any new messages or notifications?', 'check notification center', 'what did my notifications say?', or asks for notifications from specific apps like WhatsApp or Outlook. Actions: read (default) | summarize.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "read | summarize | messages"
+        },
+        "app": {
+          "type": "STRING",
+          "description": "Optional application name to filter notifications by (e.g. 'WhatsApp', 'Outlook', 'Slack')."
+        },
+        "unread_only": {
+          "type": "BOOLEAN",
+          "description": "Whether to only return unread notifications (defaults to False)."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "open_app",
+    "description": "Opens an application on this computer. Use whenever the user asks to open, launch or start any app or program. Put the application's name in 'app_name' exactly as the user said it. This tool answers immediately and confirms the launch in the background: on status=started say only that it is opening, never that it is open. If it does not appear, you will be told separately - relay that plainly rather than claiming success. Never say you opened something without calling this tool. To CLOSE an application use computer_control with action='close_app', not this tool. DO NOT use this tool to reach a WEB PAGE. 'open Chrome and go to YouTube', 'open YouTube', 'search the web' are all browser_control alone - it opens the browser itself. Calling open_app for the browser first and browser_control after it launches the browser TWICE, the second copy on a different profile, which is what puts a 'Who's using Chrome?' picker on the screen. Use this tool only when the user wants the application and nothing in it.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "app_name": {
+          "type": "STRING",
+          "description": "The application's REAL name, not the user's shorthand. Expand abbreviations and nicknames before passing them: 'wp' or 'whats' is 'WhatsApp', 'ig' is 'Instagram', 'vs code' is 'Visual Studio Code'. A two-letter fragment matches the wrong program - 'wp' finds WPS Office. Any application on the machine works; there is no fixed list."
+        }
+      },
+      "required": [
+        "app_name"
+      ]
+    }
+  },
+  {
+    "name": "page_to_file",
+    "description": "Extracts conversation turns or article text from the active browser tab (e.g. ChatGPT, Claude, or webpage) and saves it cleanly directly to a file on disk (default Desktop). Strips UI buttons, badges and controls, preserves markdown code fences and structure, and writes atomically without overwriting existing files. Use this tool whenever the user asks to save, copy, export, or write a chat, conversation, or page to a file or Notepad.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "source": {
+          "type": "STRING",
+          "description": "Source of text to extract ('active_tab' by default)."
+        },
+        "selector": {
+          "type": "STRING",
+          "description": "Optional CSS selector to isolate a specific container element."
+        },
+        "destination_path": {
+          "type": "STRING",
+          "description": "Optional full destination file path (e.g. 'C:/Users/User/Desktop/chat.txt'). If provided, folder and filename are derived from it."
+        },
+        "filename": {
+          "type": "STRING",
+          "description": "Name of the target file (e.g. 'chatgpt_discussion.txt' or 'notes.md'). If omitted, derived from page title."
+        },
+        "folder": {
+          "type": "STRING",
+          "description": "Target folder path (defaults to user's Desktop)."
+        },
+        "format": {
+          "type": "STRING",
+          "description": "Output format: 'txt' (default) or 'md'."
+        },
+        "open_file": {
+          "type": "BOOLEAN",
+          "description": "Whether to immediately open the exported file in the default text editor (Notepad). Default False."
+        }
+      }
+    }
+  },
+  {
+    "name": "phone_link",
+    "description": "Windows-only Microsoft Phone Link controller via UI Automation. Supports status/launch/open_feature/diagnose, notifications/DND/mute, SMS/MMS messages, calls, Android photos, and mobile apps. Feature groups are disabled by default until enabled in Settings.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "enum": [
+            "status",
+            "launch",
+            "open_feature",
+            "diagnose",
+            "recent_calls",
+            "call",
+            "answer",
+            "decline",
+            "end_call",
+            "dial_digits",
+            "call_status",
+            "list_conversations",
+            "read_conversation",
+            "send_sms",
+            "send_mms_attachment",
+            "list_notifications",
+            "dismiss_notification",
+            "clear_all",
+            "dnd",
+            "mute_phone",
+            "list_recent_photos",
+            "copy_photo",
+            "save_photo",
+            "share_photo",
+            "delete_photo",
+            "list_apps",
+            "open_app",
+            "open_phone_screen",
+            "dial_via_tel_uri",
+            "watcher_status",
+            "watcher_start",
+            "watcher_stop"
+          ],
+          "description": "Phone Link operation to execute."
+        },
+        "feature": {
+          "type": "STRING",
+          "description": "Feature page for open_feature: calls | messages | photos | apps | notifications | settings."
+        },
+        "target": {
+          "type": "STRING",
+          "description": "Contact name or phone number for call / send_sms / send_mms_attachment."
+        },
+        "contact": {
+          "type": "STRING",
+          "description": "Contact name or number for read_conversation."
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Message body for send_sms."
+        },
+        "file": {
+          "type": "STRING",
+          "description": "Local file path for send_mms_attachment."
+        },
+        "digits": {
+          "type": "STRING",
+          "description": "DTMF keypad digits for dial_digits during an active call."
+        },
+        "state": {
+          "type": "STRING",
+          "description": "Target state ('on' or 'off') for dnd / mute_phone."
+        },
+        "app": {
+          "type": "STRING",
+          "description": "App name for dismiss_notification."
+        },
+        "name": {
+          "type": "STRING",
+          "description": "Mobile app name for open_app."
+        },
+        "index": {
+          "type": "INTEGER",
+          "description": "0-based item index for dismiss_notification or photo actions."
+        },
+        "folder": {
+          "type": "STRING",
+          "description": "Destination folder for save_photo."
+        },
+        "limit": {
+          "type": "INTEGER",
+          "description": "Maximum items to return (calls/messages/notifications/photos)."
+        },
+        "confirmed": {
+          "type": "BOOLEAN",
+          "description": "Set only by UI confirmation gate for sensitive/destructive actions."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "reminder",
+    "description": "Complete reminder management system and dedicated reminders display. Capabilities: 1. Open reminders display (action='show' or 'display', scope='upcoming'|'today'|'tomorrow'|'all'|'completed'). 2. Create reminders (action='create', message='...', date='YYYY-MM-DD' or 'tomorrow', time='HH:MM' or '7 PM', recurrence='none'|'daily'|'weekly'). 3. List reminders (action='list', scope='upcoming'|'today'|'tomorrow'|'all'). 4. Read reminders aloud (action='read', scope='upcoming'|'today'|'tomorrow'). 5. Edit/reschedule reminders (action='edit', query='...', time='...', message='...'). 6. Delete reminders (action='delete', query='assignment'). 7. Mark reminder completed (action='complete', query='...'). Persists across restarts and verifies scheduling.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "create | list | show | display | read | edit | delete | complete"
+        },
+        "message": {
+          "type": "STRING",
+          "description": "The reminder content / description."
+        },
+        "date": {
+          "type": "STRING",
+          "description": "Date (e.g. 'tomorrow', 'today', '2026-11-10')."
+        },
+        "time": {
+          "type": "STRING",
+          "description": "Time (e.g. '7 AM', '19:00', '9 PM', 'in 30 minutes')."
+        },
+        "recurrence": {
+          "type": "STRING",
+          "description": "none | daily | weekly"
+        },
+        "query": {
+          "type": "STRING",
+          "description": "Search term or reminder name for listing, deleting or editing (e.g. 'assignment', 'study')."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "create_routine",
+    "description": "Schedule a recurring or delayed action (once, daily, weekly, every N minutes, at startup, after idle).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "title": {
+          "type": "STRING",
+          "description": "Title or summary of the routine"
+        },
+        "schedule_type": {
+          "type": "STRING",
+          "description": "once | daily | weekly | monthly | every_n_minutes | at_startup | after_idle"
+        },
+        "action_type": {
+          "type": "STRING",
+          "description": "speak | tool | task"
+        },
+        "message": {
+          "type": "STRING",
+          "description": "Message to speak if action_type is speak"
+        },
+        "schedule_config": {
+          "type": "OBJECT",
+          "description": "Optional schedule details (due_time, time, interval_minutes, idle_seconds)"
+        },
+        "action_config": {
+          "type": "OBJECT",
+          "description": "Optional action parameters (message, tool_name, parameters, task_prompt)"
+        }
+      },
+      "required": [
+        "title"
+      ]
+    }
+  },
+  {
+    "name": "list_routines",
+    "description": "List all active, scheduled, or completed routines.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "status": {
+          "type": "STRING",
+          "description": "Filter: 'active', 'completed', 'all'"
+        }
+      }
+    }
+  },
+  {
+    "name": "edit_routine",
+    "description": "Modify the schedule, action, or status of an existing routine.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "routine_id": {
+          "type": "STRING",
+          "description": "ID of the routine to edit"
+        },
+        "title": {
+          "type": "STRING",
+          "description": "New title"
+        },
+        "state": {
+          "type": "STRING",
+          "description": "active | paused | completed | cancelled"
+        }
+      },
+      "required": [
+        "routine_id"
+      ]
+    }
+  },
+  {
+    "name": "delete_routine",
+    "description": "Delete a scheduled routine by ID.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "routine_id": {
+          "type": "STRING",
+          "description": "ID of the routine to delete"
+        }
+      },
+      "required": [
+        "routine_id"
+      ]
+    }
+  },
+  {
+    "name": "configure_quiet_hours",
+    "description": "Configure quiet hours speech suppression window (e.g. 22:00 to 07:00).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "enabled": {
+          "type": "BOOLEAN",
+          "description": "Whether quiet hours are active"
+        },
+        "start_time": {
+          "type": "STRING",
+          "description": "Start time in HH:MM (e.g. 22:00)"
+        },
+        "end_time": {
+          "type": "STRING",
+          "description": "End time in HH:MM (e.g. 07:00)"
+        }
+      }
+    }
+  },
+  {
+    "name": "sandboxed_shell",
+    "description": "Execute shell commands with timeout enforcement (max 60s), 16KB output capping, and strict confirmation gating on destructive commands (rm -rf, format, del /f).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "command": {
+          "type": "STRING",
+          "description": "Shell command line to execute."
+        },
+        "cwd": {
+          "type": "STRING",
+          "description": "Working directory for command execution (default: current workspace)."
+        },
+        "timeout_sec": {
+          "type": "NUMBER",
+          "description": "Maximum execution time in seconds (default: 30, max: 60)."
+        },
+        "confirmed": {
+          "type": "BOOLEAN",
+          "description": "Confirmation flag required for destructive commands."
+        }
+      },
+      "required": [
+        "command"
+      ]
+    }
+  },
+  {
+    "name": "security_privacy",
+    "description": "Security, process auditing, and credential privacy: lock screen, audit active internet connections, list listening ports, check password strength locally, check breach reuse via HIBP k-anonymity, and generate secure passwords.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Exact action: security_lock | security_processes | security_kill | privacy_net_audit | privacy_listening_ports | privacy_dns_lookup | credential_check_password | credential_check_reuse | credential_generate"
+        },
+        "pid": {
+          "type": "INTEGER",
+          "description": "Process ID for security_kill."
+        },
+        "filter_name": {
+          "type": "STRING",
+          "description": "Process name filter for security_processes."
+        },
+        "host": {
+          "type": "STRING",
+          "description": "Hostname for privacy_dns_lookup."
+        },
+        "password": {
+          "type": "STRING",
+          "description": "Password to evaluate for strength or breach reuse."
+        },
+        "length": {
+          "type": "INTEGER",
+          "description": "Length of password to generate (default: 16)."
+        },
+        "confirmed": {
+          "type": "BOOLEAN",
+          "description": "Required true to kill a process."
+        },
+        "limit": {
+          "type": "INTEGER",
+          "description": "Limit of results to return."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "send_message",
+    "description": "Sends a text message via WhatsApp, Telegram, or another messaging platform. Write 'message_text' in the USER'S OWN LANGUAGE, exactly what they asked to be said. This tool answers immediately and sends in the background. On status=started say only that you are sending it, never that it is sent. The result follows separately: status=done means it was confirmed delivered to the conversation, status=unverified means the keystrokes went out and NOBODY can confirm it arrived - say exactly that - and status=failed means it did not go. Never tell the user a message was sent unless the result said status=done.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "receiver": {
+          "type": "STRING",
+          "description": "Recipient contact name"
+        },
+        "message_text": {
+          "type": "STRING",
+          "description": "The message to send"
+        },
+        "platform": {
+          "type": "STRING",
+          "description": "Platform: WhatsApp, Telegram, etc."
+        }
+      },
+      "required": [
+        "receiver",
+        "message_text",
+        "platform"
+      ]
+    }
+  },
+  {
+    "name": "setup_browser",
+    "description": "Opens the dedicated Jarvis browser profile in a visible window for first-run setup. Opens Gmail, WhatsApp Web, and AI workspaces so the user can manually sign in. Jarvis never asks for or stores passwords.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "service": {
+          "type": "STRING",
+          "description": "Optional specific service to sign into (e.g. 'gmail', 'whatsapp', 'all')."
+        }
+      }
+    }
+  },
+  {
+    "name": "skill_learner",
+    "description": "Demonstration-based skill learning and execution system. Allows MARK LVI to observe user demonstrations on Windows desktop and web applications, synthesize reusable declarative skills using Gemini AI, test them safely, manage user approval gates, and autonomously execute learned skills. Actions: start_learning, pause_learning, resume_learning, stop_learning, cancel_learning, review_demonstration, generate_skill, test_skill, approve_skill, list_skills, show_skill, rename_skill, edit_skill, disable_skill, restore_skill, execute_skill, delete_skill.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Exact action: start_learning | pause_learning | resume_learning | stop_learning | cancel_learning | review_demonstration | generate_skill | learn_from_description | test_skill | approve_skill | list_skills | show_skill | rename_skill | edit_skill | disable_skill | restore_skill | execute_skill | delete_skill"
+        },
+        "goal": {
+          "type": "STRING",
+          "description": "User intent or workflow goal description (for start_learning). E.g. 'Learn how to use Claude'"
+        },
+        "description": {
+          "type": "STRING",
+          "description": "Natural language step-by-step description for teach_skill / learn_from_description mode."
+        },
+        "skill_id": {
+          "type": "STRING",
+          "description": "The unique ID or name of the skill to inspect, test, approve, execute, rename, edit, disable, restore, or delete."
+        },
+        "name": {
+          "type": "STRING",
+          "description": "Skill name or target identifier."
+        },
+        "new_name": {
+          "type": "STRING",
+          "description": "New skill name when renaming."
+        },
+        "field": {
+          "type": "STRING",
+          "description": "Field name when editing a skill (description, application, category, risk_tier)."
+        },
+        "value": {
+          "description": "New value when editing a skill field."
+        },
+        "parameters": {
+          "type": "OBJECT",
+          "description": "Dynamic runtime parameters for skill execution (e.g. {'file_path': 'C:/doc.pdf', 'prompt': 'Summarize'})"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "spotify_control",
+    "description": "Controls Spotify desktop music player with verified track selection: - play: search for and explicitly start a specific track (e.g. 'Beat It', 'One Name', query='Beat It', artist='Michael Jackson'). Replaces any current song and verifies playback. - resume: continue paused playback of the current track without searching. - pause: pause playback. - next: skip to next track. - previous: return to previous track. - get_state: query currently playing track and artist. Always call this tool for music playback requests.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "play | resume | pause | next | previous | get_state | open | volume_up | volume_down"
+        },
+        "query": {
+          "type": "STRING",
+          "description": "Song name or track title to find and play (e.g. 'Beat It', 'One Name')."
+        },
+        "artist": {
+          "type": "STRING",
+          "description": "Artist or band name (e.g. 'Michael Jackson', 'Anirudh')."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "spotify_search_play",
+    "description": "Fast deep-link search and play on Spotify Web / desktop. Plays tracks, albums, artists, or playlists.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Track, artist, album, or playlist name."
+        },
+        "type": {
+          "type": "STRING",
+          "enum": [
+            "track",
+            "album",
+            "artist",
+            "playlist"
+          ],
+          "description": "Item type (default track)."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "spotify_now_playing",
+    "description": "Read the currently playing track title, artist, and playback state from Spotify.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "spotify_volume",
+    "description": "Set Spotify playback volume level (0-100).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "level": {
+          "type": "INTEGER",
+          "description": "Volume percentage (0-100)."
+        }
+      },
+      "required": [
+        "level"
+      ]
+    }
+  },
+  {
+    "name": "spotify_like",
+    "description": "Save or unsave the currently playing track to Your Library.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "spotify_playlist",
+    "description": "Manage Spotify playlists: 'create', 'add', 'remove', 'open', 'delete'. Deleting is GATED.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "enum": [
+            "create",
+            "add",
+            "remove",
+            "open",
+            "delete"
+          ],
+          "description": "Playlist action."
+        },
+        "name": {
+          "type": "STRING",
+          "description": "Playlist name."
+        }
+      },
+      "required": [
+        "action",
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "takeover_desktop",
+    "description": "AUTONOMOUS WINDOWS DESKTOP CONTROL: Takes complete control of the Windows desktop to fulfill multi-step instructions (e.g. 'Connect my earbuds, open Spotify and play One Name', 'Open Chrome and test my website', 'Click where my cursor is pointing'). Executes a continuous Observe-Understand-Plan-Resolve-Act-Wait-Reobserve-Verify loop using Windows UI Automation, multi-monitor perception, Playwright browser QA, and Gemini. Always call this tool when the user requests multi-step compound desktop operations.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "goal": {
+          "type": "STRING",
+          "description": "The natural language instruction or goal for the desktop agent."
+        }
+      },
+      "required": [
+        "goal"
+      ]
+    }
+  },
+  {
+    "name": "start_task",
+    "description": "Start a long-running background research or automation task with time and round budgets.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "prompt": {
+          "type": "STRING",
+          "description": "Goal or instructions for the background task"
+        },
+        "title": {
+          "type": "STRING",
+          "description": "Short human-readable title for the task"
+        },
+        "time_budget_sec": {
+          "type": "NUMBER",
+          "description": "Maximum seconds allowed before synthesizing report (default 300)"
+        },
+        "round_budget": {
+          "type": "INTEGER",
+          "description": "Maximum reasoning rounds allowed (default 10)"
+        }
+      },
+      "required": [
+        "prompt"
+      ]
+    }
+  },
+  {
+    "name": "list_tasks",
+    "description": "List all active, queued, or recently completed background tasks.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "status": {
+          "type": "STRING",
+          "description": "Filter by status: 'active', 'done', 'all'"
+        }
+      }
+    }
+  },
+  {
+    "name": "task_status",
+    "description": "Check the progress, findings, and result of a specific background task by ID.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "task_id": {
+          "type": "STRING",
+          "description": "The unique ID of the background task"
+        }
+      },
+      "required": [
+        "task_id"
+      ]
+    }
+  },
+  {
+    "name": "steer_task",
+    "description": "Send a steering or correction note to guide an active background task.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "task_id": {
+          "type": "STRING",
+          "description": "The unique ID of the task to steer"
+        },
+        "note": {
+          "type": "STRING",
+          "description": "Instructions or guidance to deliver in the next round"
+        }
+      },
+      "required": [
+        "task_id",
+        "note"
+      ]
+    }
+  },
+  {
+    "name": "stop_task",
+    "description": "Cancel an active background task or tell it to finish early and produce its final report.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "task_id": {
+          "type": "STRING",
+          "description": "The unique ID of the task to stop"
+        },
+        "finish": {
+          "type": "BOOLEAN",
+          "description": "If true, finish early and write final report; if false, cancel immediately"
+        }
+      },
+      "required": [
+        "task_id"
+      ]
+    }
+  },
+  {
+    "name": "timers_stopwatch",
+    "description": "Clock, timers, and stopwatch manager: display HUD clock, countdown timers, and multi-lap stopwatches. Supports action: 'show_clock' (displays digital/analog clock in HUD and returns current time), 'timer_set' (with 'duration_seconds' and 'label'), 'timer_list', 'timer_cancel' (with 'timer_id'), 'stopwatch_start', 'stopwatch_stop', 'stopwatch_lap', 'stopwatch_reset', 'stopwatch_status' (with 'label').",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Exact action: show_clock | timer_set | timer_list | timer_cancel | stopwatch_start | stopwatch_stop | stopwatch_lap | stopwatch_reset | stopwatch_status"
+        },
+        "duration_seconds": {
+          "type": "NUMBER",
+          "description": "Duration in seconds for countdown timer."
+        },
+        "minutes": {
+          "type": "NUMBER",
+          "description": "Alternative duration in minutes for countdown timer."
+        },
+        "label": {
+          "type": "STRING",
+          "description": "Label or description for the timer or stopwatch."
+        },
+        "timer_id": {
+          "type": "STRING",
+          "description": "Timer ID to cancel (e.g. tmr_a1b2c3d4)."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "tool_performance_report",
+    "description": "View latency, duration, and reliability report of app tools (slowest and flakiest tools).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "verify_outcome",
+    "description": "Visually verify that an action completed as the user intended. Inspects the target screen, active window, or browser tab with vision model, cross-checks against structured tool evidence and the user's original intent, and returns an authoritative verdict: 'verified', 'mismatch', 'misinterpreted', 'wrong_target', 'not_done', or 'unverifiable'.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "expected": {
+          "type": "STRING",
+          "description": "Concrete expected visual or state outcome (e.g. 'WhatsApp chat Mom shows outgoing message with tick')."
+        },
+        "scope": {
+          "type": "STRING",
+          "description": "Verification target scope: 'screen', 'window', or 'browser_tab'. Default is 'window'.",
+          "enum": [
+            "screen",
+            "window",
+            "browser_tab"
+          ]
+        },
+        "evidence_from_tool": {
+          "type": "OBJECT",
+          "description": "Optional structured evidence dictionary returned by previous tool calls."
+        },
+        "user_request": {
+          "type": "STRING",
+          "description": "Optional original verbatim user request to verify against misinterpretation."
+        }
+      },
+      "required": [
+        "expected"
+      ]
+    }
+  },
+  {
+    "name": "version_control",
+    "description": "Execute Git and GitHub version control shortcuts: inspect status, commit changes with a message, push to remote repository, and pull updates. All actions run in the active workspace repository with verified results.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Version control action: 'status', 'commit', 'push', 'pull'.",
+          "enum": [
+            "status",
+            "commit",
+            "push",
+            "pull"
+          ]
+        },
+        "message": {
+          "type": "STRING",
+          "description": "Commit message describing the changes (required for 'commit')."
+        },
+        "branch": {
+          "type": "STRING",
+          "description": "Target Git branch name (defaults to active branch)."
+        },
+        "remote": {
+          "type": "STRING",
+          "description": "Target Git remote name (default: 'origin')."
+        },
+        "files": {
+          "type": "ARRAY",
+          "items": {
+            "type": "STRING"
+          },
+          "description": "Specific list of file paths to stage and commit. Defaults to all modified files."
+        },
+        "cwd": {
+          "type": "STRING",
+          "description": "Repository working directory (defaults to active Antigravity IDE project)."
+        },
+        "force": {
+          "type": "BOOLEAN",
+          "description": "Push with lease protection (--force-with-lease)."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "video_player",
+    "description": "Opens a VIDEO (YouTube videos, local .mp4/.mkv video files, or video URLs) in your default browser or external media player. Videos are opened externally and are not played on the JARVIS HUD display. Use ONLY when the user explicitly asks to watch a video or mentions YouTube / trailer / video clip. DO NOT use for music songs, playlists or Spotify tracks \u2014 for music, songs, or Spotify playback always call 'spotify_control'.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "'play' (default), 'stop' to close it, 'unmute' to turn the sound on, 'mute' to silence it.",
+          "enum": [
+            "play",
+            "stop",
+            "mute",
+            "unmute"
+          ]
+        },
+        "source": {
+          "type": "STRING",
+          "description": "For action='play': a local file path, a direct video URL, a YouTube link, or what to search YouTube for. Pass what the user actually named, in their own words."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "weather_report",
+    "description": "Gives the weather report to user",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "city": {
+          "type": "STRING",
+          "description": "City name"
+        }
+      },
+      "required": [
+        "city"
+      ]
+    }
+  },
+  {
+    "name": "web_search",
+    "description": "Searches the web, reads web pages, and summarizes articles. Use for ANY question about current facts, events, documentation, news, or articles. Modes: 'search' (default), 'news' (latest headlines), 'research' (comprehensive research), 'read_webpage' (extract full text from a URL), 'summarize' (summarize article or URL), 'open' (open URL in browser), 'compare' (side-by-side comparison).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Search query, URL to read or summarize, or topic"
+        },
+        "mode": {
+          "type": "STRING",
+          "description": "search | news | research | read_webpage | summarize | open | compare | price"
+        },
+        "items": {
+          "type": "ARRAY",
+          "items": {
+            "type": "STRING"
+          },
+          "description": "Items to compare (compare mode)"
+        },
+        "aspect": {
+          "type": "STRING",
+          "description": "Comparison aspect: price | specs | reviews | features"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "whatsapp_open_chat",
+    "description": "Resolve contact via ContactBook (supporting spelling variants) and open chat on WhatsApp Web. Requires NO confirmation.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "contact": {
+          "type": "STRING",
+          "description": "Contact name, group, or phone number."
+        }
+      },
+      "required": [
+        "contact"
+      ]
+    }
+  },
+  {
+    "name": "whatsapp_close_chat",
+    "description": "Close the active WhatsApp conversation and clear search.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "whatsapp_draft",
+    "description": "Open chat and type draft message into WhatsApp Web composer without sending. Requires NO confirmation.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "contact": {
+          "type": "STRING",
+          "description": "Recipient name or group."
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Message text to draft."
+        }
+      },
+      "required": [
+        "contact",
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "whatsapp_read_chat",
+    "description": "Read latest messages in active or specified WhatsApp chat. Output is wrapped in untrusted safety markers.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "contact": {
+          "type": "STRING",
+          "description": "Contact name or phone number."
+        },
+        "last_n": {
+          "type": "INTEGER",
+          "description": "Number of recent messages to read (default 20)."
+        }
+      }
+    }
+  },
+  {
+    "name": "whatsapp_list_unread",
+    "description": "List all unread conversations and message badges on WhatsApp Web.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "whatsapp_send_file",
+    "description": "Send an attachment file to a WhatsApp contact. STRICTLY GATED behind human confirmation.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "contact": {
+          "type": "STRING",
+          "description": "Recipient contact."
+        },
+        "path": {
+          "type": "STRING",
+          "description": "File path to send."
+        }
+      },
+      "required": [
+        "contact",
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "windows_control",
+    "description": "Windows system, hardware, Bluetooth, and Wi-Fi control: Wi-Fi (check status with get_wifi_status, list available/saved networks with list_available_wifi_networks, connect to network SSID with connect_wifi, disconnect with disconnect_wifi, enable/disable radio with set_wifi_enabled). Bluetooth (check status with get_bluetooth_status, list paired devices with list_bluetooth_devices, connect device like 'OPPO Enco Buds 2' with connect_bluetooth_device, disconnect with disconnect_bluetooth_device, enable/disable radio with set_bluetooth_enabled). Sound & Audio Devices (set volume 0-100, get volume, mute, unmute, set_app_volume to adjust volume of an app like 'Spotify' or 'all' applications, list_app_volumes, list_audio_devices, list_audio_input_devices, list_audio_output_devices, get_audio_status, set_audio_input to switch microphone e.g. 'OPPO Enco Buds2' or 'laptop microphone', set_audio_output to switch speakers e.g. 'OPPO Enco Buds2' or 'laptop speakers', set_audio_device to switch both, reset_audio_devices to use Windows default audio devices). Display (brightness_up, brightness_down, set_brightness 0-100, get_brightness, display modes duplicate/extend/pc_only), and battery status. Reading status never needs confirmation; changing connection/state executes immediately or asks for confirmation when switching.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "The exact action: get_wifi_status | list_available_wifi_networks | connect_wifi | disconnect_wifi | set_wifi_enabled | get_bluetooth_status | list_bluetooth_devices | connect_bluetooth_device | disconnect_bluetooth_device | set_bluetooth_enabled | pair_bluetooth_device | set_volume | get_volume | volume_up | volume_down | set_app_volume | increase_app_volume | decrease_app_volume | list_app_volumes | mute | unmute | mute_jarvis | unmute_jarvis | minimize_jarvis | maximize_jarvis | manage_memory | manage_actions | list_audio_devices | list_audio_input_devices | list_audio_output_devices | get_audio_status | set_audio_input | set_audio_output | set_audio_device | reset_audio_devices | brightness_up | brightness_down | set_brightness | get_brightness | set_display_mode | get_power_status"
+        },
+        "app": {
+          "type": "STRING",
+          "description": "Application name (e.g. 'Spotify', 'Chrome', or 'all'/'each' for all running applications) when setting or increasing per-app volume."
+        },
+        "target": {
+          "type": "STRING",
+          "description": "Device name (e.g. 'OPPO Enco Buds 2'), Wi-Fi SSID (e.g. 'Vishwa', 'OPPO A6x 5G x3c5'), display mode ('duplicate', 'extend', 'internal'), or target app name."
+        },
+        "value": {
+          "type": "STRING",
+          "description": "Value such as 'on', 'off', volume percentage (0-100), or brightness number 0-100."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "windows_uia",
+    "description": "Windows UI Automation: MUST be used whenever the user asks to open a folder or file in File Explorer (e.g. 'Semester 5', 'Downloads', 'Projects'), click any button, or type on Windows. DO NOT call screen_process or guess mouse coordinates \u2014 call this tool with action='open_file_explorer_item' and name='<exact folder name>' to open folders reliably without clicking adjacent items.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "open_file_explorer_item | click_element | ui_click | type_text | ui_type | get_active_window | inspect_window | snapshot | ui_snapshot | find_element | scroll | hotkey | ui_hotkey | list_windows | focus_window | close_window | set_window_state"
+        },
+        "name": {
+          "type": "STRING",
+          "description": "Accessible name of the UI element, folder, or target window title"
+        },
+        "title": {
+          "type": "STRING",
+          "description": "Window title for focus_window, close_window, or set_window_state"
+        },
+        "state": {
+          "type": "STRING",
+          "description": "Target window state for set_window_state: minimize | maximize | restore"
+        },
+        "keys": {
+          "type": "STRING",
+          "description": "Key or hotkey combination to press (e.g. 'ctrl+c', 'alt+tab', 'enter')"
+        },
+        "control_type": {
+          "type": "STRING",
+          "description": "Control type filter: Button | ListItem | Edit | MenuItem | TreeItem | CheckBox"
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Text to type into the field or search"
+        },
+        "direction": {
+          "type": "STRING",
+          "description": "Scroll direction: up | down | left | right"
+        },
+        "amount": {
+          "type": "INTEGER",
+          "description": "Scroll amount or depth"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "dispatch_background_workflow",
+    "description": "Dispatches a multi-step workflow goal and decomposed steps to a background worker (Worker-1 or Worker-2) for zero-focus non-blocking execution. Call this for any 2+ dependent actions (e.g. 'open Gmail, read email, analyze, write reply'). Returns immediately in <300ms without blocking voice conversation.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "goal": {
+          "type": "STRING",
+          "description": "High-level goal for the background workflow"
+        },
+        "steps": {
+          "type": "ARRAY",
+          "items": {
+            "type": "STRING"
+          },
+          "description": "Ordered list of individual steps to execute in sequence"
+        }
+      },
+      "required": [
+        "goal",
+        "steps"
+      ]
+    }
+  },
+  {
+    "name": "get_worker_status",
+    "description": "Returns the real-time status of Background Worker-1, Worker-2, active tasks, step progress, and queue depth.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
+    "name": "cancel_background_task",
+    "description": "Gracefully cancels a running or queued background task by its task_id.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "task_id": {
+          "type": "STRING",
+          "description": "The unique task_id of the workflow to cancel"
+        }
+      },
+      "required": [
+        "task_id"
+      ]
+    }
+  },
+  {
+    "name": "resolve_worker_approval",
+    "description": "Approves or rejects a sensitive background step currently in WAITING_APPROVAL state (such as sending an email, sending a WhatsApp message, or deleting files).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "task_id": {
+          "type": "STRING",
+          "description": "The unique task_id of the paused workflow"
+        },
+        "approved": {
+          "type": "BOOLEAN",
+          "description": "True to approve and execute the sensitive step; False to reject and cancel"
+        }
+      },
+      "required": [
+        "task_id",
+        "approved"
+      ]
+    }
+  },
+  {
+    "name": "workflow_recorder",
+    "description": "Desktop macro recorder and playback: record, store, list, delete, and replay automated sequences of mouse clicks, keypresses, delays, and typing on the local computer.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "Exact action: macro_save | macro_play | macro_list | macro_delete"
+        },
+        "name": {
+          "type": "STRING",
+          "description": "Unique identifier name of the macro."
+        },
+        "description": {
+          "type": "STRING",
+          "description": "Optional human-readable description for the macro."
+        },
+        "steps": {
+          "type": "ARRAY",
+          "items": {
+            "type": "OBJECT"
+          },
+          "description": "Sequence of step dicts: [{'type': 'click', 'x': 100, 'y': 200}, {'type': 'text', 'text': 'hi'}]"
+        },
+        "speed": {
+          "type": "NUMBER",
+          "description": "Playback speed multiplier (e.g. 1.0, 1.5, 2.0)."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "youtube_video",
+    "description": "Controls YouTube. Use for: playing videos, summarizing a video's content, getting video info, or showing trending videos.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "play | summarize | get_info | trending (default: play)"
+        },
+        "query": {
+          "type": "STRING",
+          "description": "Search query for play action"
+        },
+        "save": {
+          "type": "BOOLEAN",
+          "description": "Save summary to Notepad (summarize only)"
+        },
+        "region": {
+          "type": "STRING",
+          "description": "Country code for trending e.g. TR, US"
+        },
+        "url": {
+          "type": "STRING",
+          "description": "Video URL for get_info action"
+        }
+      },
+      "required": []
+    }
+  }
+]
