@@ -993,3 +993,38 @@ def as_json(contents, tier: str = FAST, config=None, timeout_ms: int = DEFAULT_T
 
 
 _MISSING = object()
+
+
+class GeminiLLMClient:
+    """LLMClient implementation backed by core.gemini."""
+
+    def generate_text(self, prompt: str, *, tier: str = "fast", timeout_s: float = 30.0) -> str | None:
+        t = FAST if tier == "fast" else SMART
+        return text(prompt, tier=t, timeout_ms=int(timeout_s * 1000))
+
+    def generate_json(self, prompt: str, *, tier: str = "default", timeout_s: float = 30.0) -> dict | None:
+        t = FAST if tier == "fast" else SMART
+        res = as_json(prompt, tier=t, timeout_ms=int(timeout_s * 1000))
+        return res if isinstance(res, dict) else None
+
+
+class GeminiVisionService:
+    """VisionService implementation backed by core.gemini."""
+
+    def describe(self, image, prompt: str, *, tier: str = "fast", timeout_s: float = 30.0) -> str | None:
+        from google.genai import types as gtypes
+
+        part = gtypes.Part.from_bytes(data=image.data, mime_type=image.mime_type)
+        t = FAST if tier == "fast" else SMART
+        return text([part, prompt], tier=t, timeout_ms=int(timeout_s * 1000))
+
+    def verify(self, image, prompt: str, *, tier: str = "fast", timeout_s: float = 30.0) -> str | None:
+        return self.describe(image, prompt, tier=tier, timeout_s=timeout_s)
+
+
+def get_llm_client():
+    return GeminiLLMClient()
+
+
+def get_vision_service():
+    return GeminiVisionService()
