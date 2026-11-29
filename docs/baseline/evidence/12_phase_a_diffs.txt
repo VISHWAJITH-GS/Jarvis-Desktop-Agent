@@ -147,7 +147,7 @@ index 6134644..464bd83 100644
 @@ -68,275 +68,32 @@ import re
  from dataclasses import dataclass, field
  from typing import Any, Optional
- 
+
 -# Standard Result Contract Statuses
 -STATUS_PENDING = "pending"
 -STATUS_STARTED = "started"
@@ -459,7 +459,7 @@ index c91d4ce..621cd8e 100644
 +    """Return per-tool counts of legacy raw str/dict returns."""
 +    return dict(_LEGACY_RETURN_COUNTS)
  from typing import Any, Callable, Dict, Optional, Tuple
- 
+
  from core import outcome
 @@ -1620,7 +1628,13 @@ class ActionExecutionGuard:
              try:
@@ -512,11 +512,11 @@ index fb7d1d0..8042d00 100644
 +++ b/core/plugin_loader.py
 @@ -119,7 +119,8 @@ class PluginRegistry:
          ctx = {"player": player, "session_memory": session_memory}
- 
+
          def _plugin_handler(parameters: dict, **kwargs):
 -            return _call_run(rec.run, parameters, player, session_memory) or "Done."
 +            res = _call_run(rec.run, parameters, player, session_memory)
 +            return res if res is not None else "Done."
- 
+
          act_res = ActionExecutionGuard.guard_and_execute(
              action_name=name,

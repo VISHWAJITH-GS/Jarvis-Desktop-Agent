@@ -82,24 +82,86 @@ class ActionResult:
         return self.success and self.status == STATUS_DONE
 
     @classmethod
-    def done(cls, action: str, message: str = "", *, data: Optional[dict] = None, evidence: Optional[str] = None, duration_ms: float = 0.0) -> "ActionResult":
-        return cls(status=STATUS_DONE, action=action, success=True, verified=True, message=message, data=data or {}, evidence=evidence, duration_ms=duration_ms)
+    def done(
+        cls,
+        action: str,
+        message: str = "",
+        *,
+        data: Optional[dict] = None,
+        evidence: Optional[str] = None,
+        duration_ms: float = 0.0,
+    ) -> "ActionResult":
+        return cls(
+            status=STATUS_DONE,
+            action=action,
+            success=True,
+            verified=True,
+            message=message,
+            data=data or {},
+            evidence=evidence,
+            duration_ms=duration_ms,
+        )
 
     @classmethod
-    def unverified(cls, action: str, message: str = "", *, data: Optional[dict] = None, evidence: Optional[str] = None, duration_ms: float = 0.0) -> "ActionResult":
-        return cls(status=STATUS_UNVERIFIED, action=action, success=False, verified=False, message=message, data=data or {}, evidence=evidence, duration_ms=duration_ms)
+    def unverified(
+        cls,
+        action: str,
+        message: str = "",
+        *,
+        data: Optional[dict] = None,
+        evidence: Optional[str] = None,
+        duration_ms: float = 0.0,
+    ) -> "ActionResult":
+        return cls(
+            status=STATUS_UNVERIFIED,
+            action=action,
+            success=False,
+            verified=False,
+            message=message,
+            data=data or {},
+            evidence=evidence,
+            duration_ms=duration_ms,
+        )
 
     @classmethod
-    def failed(cls, action: str, error: str = "", *, message: str = "", data: Optional[dict] = None, duration_ms: float = 0.0) -> "ActionResult":
-        return cls(status=STATUS_FAILED, action=action, success=False, verified=False, message=message or error, error=error or message, data=data or {}, duration_ms=duration_ms)
+    def failed(
+        cls, action: str, error: str = "", *, message: str = "", data: Optional[dict] = None, duration_ms: float = 0.0
+    ) -> "ActionResult":
+        return cls(
+            status=STATUS_FAILED,
+            action=action,
+            success=False,
+            verified=False,
+            message=message or error,
+            error=error or message,
+            data=data or {},
+            duration_ms=duration_ms,
+        )
 
     @classmethod
-    def started(cls, action: str, message: str = "", *, data: Optional[dict] = None, duration_ms: float = 0.0) -> "ActionResult":
-        return cls(status=STATUS_STARTED, action=action, success=True, verified=False, message=message, data=data or {}, duration_ms=duration_ms)
+    def started(
+        cls, action: str, message: str = "", *, data: Optional[dict] = None, duration_ms: float = 0.0
+    ) -> "ActionResult":
+        return cls(
+            status=STATUS_STARTED,
+            action=action,
+            success=True,
+            verified=False,
+            message=message,
+            data=data or {},
+            duration_ms=duration_ms,
+        )
 
     @classmethod
     def needs_confirmation(cls, action: str, message: str = "", *, data: Optional[dict] = None) -> "ActionResult":
-        return cls(status=STATUS_NEEDS_CONFIRMATION, action=action, success=False, verified=False, message=message, data=data or {})
+        return cls(
+            status=STATUS_NEEDS_CONFIRMATION,
+            action=action,
+            success=False,
+            verified=False,
+            message=message,
+            data=data or {},
+        )
 
     @classmethod
     def ask(cls, action: str, message: str = "", *, data: Optional[dict] = None) -> "ActionResult":
@@ -107,7 +169,9 @@ class ActionResult:
 
     @classmethod
     def blocked(cls, action: str, message: str = "", *, data: Optional[dict] = None) -> "ActionResult":
-        return cls(status=STATUS_BLOCKED, action=action, success=False, verified=False, message=message, data=data or {})
+        return cls(
+            status=STATUS_BLOCKED, action=action, success=False, verified=False, message=message, data=data or {}
+        )
 
     def to_speech_text(self) -> str:
         if self.message:

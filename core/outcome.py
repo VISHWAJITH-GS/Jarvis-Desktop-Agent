@@ -94,6 +94,7 @@ from core.domain.result import (  # noqa: F401
     ActionResult,
     normalize_legacy_return,
 )
+
 # Convenient functional constructors for ActionResult
 result_done = ActionResult.done
 result_failed = ActionResult.failed

@@ -36,6 +36,8 @@ LEGACY_RETURN_MODE: str = "compat"  # "compat" | "strict"
 def get_legacy_return_counts() -> dict[str, int]:
     """Return per-tool counts of legacy raw str/dict returns."""
     return dict(_LEGACY_RETURN_COUNTS)
+
+
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from core import outcome
@@ -182,7 +184,6 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "notes_manager": NORMAL,
     "conversation_search": READ_ONLY,
     "timers_stopwatch": NORMAL,
-
     "telegram_manager": SENSITIVE,
     "weather_travel": READ_ONLY,
     "dev_tools": NORMAL,
@@ -230,6 +231,7 @@ VALID_POLICIES = {POLICY_ALLOW, POLICY_ASK, POLICY_DENY}
 
 class SecurityViolationError(PermissionError):
     """Raised when model or untrusted code attempts to modify permission settings."""
+
     pass
 
 
@@ -254,57 +256,351 @@ class PermissionRegistry:
     def _init_defaults(self):
         core_permissions = [
             # System controls
-            PermissionEntry("system:shutdown", "Shut Down PC", "Power off the operating system", DESTRUCTIVE, POLICY_ASK, "windows_control"),
-            PermissionEntry("system:restart", "Restart PC", "Reboot the operating system", DESTRUCTIVE, POLICY_ASK, "windows_control"),
-            PermissionEntry("system:sleep", "Sleep PC / Display", "Put the computer or screen to sleep", SENSITIVE, POLICY_ASK, "windows_control"),
-            PermissionEntry("system:power_mode", "Change Power Mode", "Switch OS battery/power performance profile", SENSITIVE, POLICY_ASK, "windows_control"),
-            PermissionEntry("system:airplane_mode", "Toggle Airplane Mode", "Enable or disable all wireless communications", SENSITIVE, POLICY_ASK, "windows_control"),
+            PermissionEntry(
+                "system:shutdown",
+                "Shut Down PC",
+                "Power off the operating system",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "system:restart",
+                "Restart PC",
+                "Reboot the operating system",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "system:sleep",
+                "Sleep PC / Display",
+                "Put the computer or screen to sleep",
+                SENSITIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "system:power_mode",
+                "Change Power Mode",
+                "Switch OS battery/power performance profile",
+                SENSITIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "system:airplane_mode",
+                "Toggle Airplane Mode",
+                "Enable or disable all wireless communications",
+                SENSITIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
             # Network controls
-            PermissionEntry("network:wifi_toggle", "Toggle Wi-Fi", "Turn the Wi-Fi adapter on or off", NORMAL, POLICY_ALLOW, "windows_control"),
-            PermissionEntry("network:wifi_connect", "Connect Wi-Fi Network", "Connect or switch to a wireless network", SENSITIVE, POLICY_ASK, "windows_control"),
-            PermissionEntry("network:wifi_forget", "Forget Wi-Fi Profile", "Delete stored network credentials", SENSITIVE, POLICY_ASK, "windows_control"),
-            PermissionEntry("network:dns_change", "Change DNS Servers", "Modify network adapter DNS resolver configuration", SENSITIVE, POLICY_ASK, "system"),
-            PermissionEntry("network:hosts_edit", "Edit System Hosts File", "Add or remove blocked domain mappings in hosts", DESTRUCTIVE, POLICY_ASK, "system"),
+            PermissionEntry(
+                "network:wifi_toggle",
+                "Toggle Wi-Fi",
+                "Turn the Wi-Fi adapter on or off",
+                NORMAL,
+                POLICY_ALLOW,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "network:wifi_connect",
+                "Connect Wi-Fi Network",
+                "Connect or switch to a wireless network",
+                SENSITIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "network:wifi_forget",
+                "Forget Wi-Fi Profile",
+                "Delete stored network credentials",
+                SENSITIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "network:dns_change",
+                "Change DNS Servers",
+                "Modify network adapter DNS resolver configuration",
+                SENSITIVE,
+                POLICY_ASK,
+                "system",
+            ),
+            PermissionEntry(
+                "network:hosts_edit",
+                "Edit System Hosts File",
+                "Add or remove blocked domain mappings in hosts",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "system",
+            ),
             # Bluetooth & Audio
-            PermissionEntry("bluetooth:toggle", "Toggle Bluetooth", "Turn the Bluetooth adapter on or off", NORMAL, POLICY_ALLOW, "windows_control"),
-            PermissionEntry("bluetooth:connect", "Connect BT Device", "Connect or disconnect paired Bluetooth devices", SENSITIVE, POLICY_ASK, "windows_control"),
-            PermissionEntry("bluetooth:pair", "Pair BT Device", "Pair with or remove Bluetooth peripherals", SENSITIVE, POLICY_ASK, "windows_control"),
-            PermissionEntry("audio:device_switch", "Switch Audio I/O Device", "Change default playback or recording audio device", SENSITIVE, POLICY_ASK, "windows_control"),
-            PermissionEntry("audio:volume_set", "Adjust Volume & Mute", "Adjust speaker volume or mute status", NORMAL, POLICY_ALLOW, "windows_control"),
-            PermissionEntry("display:config", "Change Display Settings", "Alter display resolution or multi-monitor mode", SENSITIVE, POLICY_ASK, "windows_control"),
+            PermissionEntry(
+                "bluetooth:toggle",
+                "Toggle Bluetooth",
+                "Turn the Bluetooth adapter on or off",
+                NORMAL,
+                POLICY_ALLOW,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "bluetooth:connect",
+                "Connect BT Device",
+                "Connect or disconnect paired Bluetooth devices",
+                SENSITIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "bluetooth:pair",
+                "Pair BT Device",
+                "Pair with or remove Bluetooth peripherals",
+                SENSITIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "audio:device_switch",
+                "Switch Audio I/O Device",
+                "Change default playback or recording audio device",
+                SENSITIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "audio:volume_set",
+                "Adjust Volume & Mute",
+                "Adjust speaker volume or mute status",
+                NORMAL,
+                POLICY_ALLOW,
+                "windows_control",
+            ),
+            PermissionEntry(
+                "display:config",
+                "Change Display Settings",
+                "Alter display resolution or multi-monitor mode",
+                SENSITIVE,
+                POLICY_ASK,
+                "windows_control",
+            ),
             # Processes & Windows
-            PermissionEntry("process:close_app", "Close External Application", "Politely close a running third-party program", SENSITIVE, POLICY_ASK, "computer_control"),
-            PermissionEntry("process:kill", "Terminate Process", "Forcefully terminate a process", DESTRUCTIVE, POLICY_ASK, "computer_control"),
+            PermissionEntry(
+                "process:close_app",
+                "Close External Application",
+                "Politely close a running third-party program",
+                SENSITIVE,
+                POLICY_ASK,
+                "computer_control",
+            ),
+            PermissionEntry(
+                "process:kill",
+                "Terminate Process",
+                "Forcefully terminate a process",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "computer_control",
+            ),
             # File operations
-            PermissionEntry("file:read", "Read / Search Files", "Read file contents, inspect directories, search disk", READ_ONLY, POLICY_ALLOW, "file_controller"),
-            PermissionEntry("file:create_write", "Create / Write File", "Write new files or edit files on disk", SENSITIVE, POLICY_ASK, "file_controller"),
-            PermissionEntry("file:move_rename", "Move / Rename File", "Move or rename files and directories", SENSITIVE, POLICY_ASK, "file_controller"),
-            PermissionEntry("file:delete", "Delete File / Folder", "Delete files or directories permanently", DESTRUCTIVE, POLICY_ASK, "file_controller"),
-            PermissionEntry("file:empty_recycle_bin", "Empty Recycle Bin", "Permanently delete contents of Windows Recycle Bin", DESTRUCTIVE, POLICY_ASK, "file_controller"),
+            PermissionEntry(
+                "file:read",
+                "Read / Search Files",
+                "Read file contents, inspect directories, search disk",
+                READ_ONLY,
+                POLICY_ALLOW,
+                "file_controller",
+            ),
+            PermissionEntry(
+                "file:create_write",
+                "Create / Write File",
+                "Write new files or edit files on disk",
+                SENSITIVE,
+                POLICY_ASK,
+                "file_controller",
+            ),
+            PermissionEntry(
+                "file:move_rename",
+                "Move / Rename File",
+                "Move or rename files and directories",
+                SENSITIVE,
+                POLICY_ASK,
+                "file_controller",
+            ),
+            PermissionEntry(
+                "file:delete",
+                "Delete File / Folder",
+                "Delete files or directories permanently",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "file_controller",
+            ),
+            PermissionEntry(
+                "file:empty_recycle_bin",
+                "Empty Recycle Bin",
+                "Permanently delete contents of Windows Recycle Bin",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "file_controller",
+            ),
             # Communication
-            PermissionEntry("message:send", "Send Message", "Send message via WhatsApp or messaging tools", SENSITIVE, POLICY_ASK, "send_message"),
+            PermissionEntry(
+                "message:send",
+                "Send Message",
+                "Send message via WhatsApp or messaging tools",
+                SENSITIVE,
+                POLICY_ASK,
+                "send_message",
+            ),
             # Phone Link
-            PermissionEntry("phone_link:read", "Phone Link Read / Status", "Inspect Phone Link status, recent calls, messages, notifications, photos, or apps", READ_ONLY, POLICY_ALLOW, "phone_link"),
-            PermissionEntry("phone_link:normal", "Phone Link Controls", "Answer/decline/end calls, dismiss notifications, toggle DND/mute, copy/save photos, open apps", NORMAL, POLICY_ALLOW, "phone_link"),
-            PermissionEntry("phone_link:sensitive", "Phone Link Outbound Call / SMS", "Place phone calls, send SMS/MMS, or share photos via Phone Link", SENSITIVE, POLICY_ASK, "phone_link"),
-            PermissionEntry("phone_link:destructive", "Phone Link Delete Photo", "Delete photos on linked phone via Phone Link", DESTRUCTIVE, POLICY_ASK, "phone_link"),
-            PermissionEntry("message:read", "Read Messages", "Read received chat messages or notifications", READ_ONLY, POLICY_ALLOW, "notification_center"),
+            PermissionEntry(
+                "phone_link:read",
+                "Phone Link Read / Status",
+                "Inspect Phone Link status, recent calls, messages, notifications, photos, or apps",
+                READ_ONLY,
+                POLICY_ALLOW,
+                "phone_link",
+            ),
+            PermissionEntry(
+                "phone_link:normal",
+                "Phone Link Controls",
+                "Answer/decline/end calls, dismiss notifications, toggle DND/mute, copy/save photos, open apps",
+                NORMAL,
+                POLICY_ALLOW,
+                "phone_link",
+            ),
+            PermissionEntry(
+                "phone_link:sensitive",
+                "Phone Link Outbound Call / SMS",
+                "Place phone calls, send SMS/MMS, or share photos via Phone Link",
+                SENSITIVE,
+                POLICY_ASK,
+                "phone_link",
+            ),
+            PermissionEntry(
+                "phone_link:destructive",
+                "Phone Link Delete Photo",
+                "Delete photos on linked phone via Phone Link",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "phone_link",
+            ),
+            PermissionEntry(
+                "message:read",
+                "Read Messages",
+                "Read received chat messages or notifications",
+                READ_ONLY,
+                POLICY_ALLOW,
+                "notification_center",
+            ),
             # Browser
-            PermissionEntry("browser:navigate", "Browser Navigation & Clicks", "Navigate URLs, click elements, fill web forms", NORMAL, POLICY_ALLOW, "browser_control"),
-            PermissionEntry("browser:close_tab", "Close Browser Tab", "Close open browser tabs matching target", NORMAL, POLICY_ALLOW, "browser_control"),
-            PermissionEntry("browser:payment", "Payments & Checkout", "Interactions on payment, checkout, or banking pages", DESTRUCTIVE, POLICY_ASK, "browser_control"),
-            PermissionEntry("browser:download", "Download File", "Download files from web links to disk", SENSITIVE, POLICY_ASK, "browser_control"),
+            PermissionEntry(
+                "browser:navigate",
+                "Browser Navigation & Clicks",
+                "Navigate URLs, click elements, fill web forms",
+                NORMAL,
+                POLICY_ALLOW,
+                "browser_control",
+            ),
+            PermissionEntry(
+                "browser:close_tab",
+                "Close Browser Tab",
+                "Close open browser tabs matching target",
+                NORMAL,
+                POLICY_ALLOW,
+                "browser_control",
+            ),
+            PermissionEntry(
+                "browser:payment",
+                "Payments & Checkout",
+                "Interactions on payment, checkout, or banking pages",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "browser_control",
+            ),
+            PermissionEntry(
+                "browser:download",
+                "Download File",
+                "Download files from web links to disk",
+                SENSITIVE,
+                POLICY_ASK,
+                "browser_control",
+            ),
             # Coding & Terminal
-            PermissionEntry("code:execute_terminal", "Execute Terminal Command", "Run shell or terminal commands in project terminal", DESTRUCTIVE, POLICY_ASK, "antigravity_ide"),
-            PermissionEntry("code:agent_edit", "AI Agent Code Workspace Edits", "Autonomous agent modifying codebase files", SENSITIVE, POLICY_ASK, "dev_agent"),
-            PermissionEntry("git:commit", "Git Commit Changes", "Stage and commit changes to local repository", NORMAL, POLICY_ALLOW, "version_control"),
-            PermissionEntry("git:push", "Git Push to Remote", "Push commits to remote repository", SENSITIVE, POLICY_ASK, "version_control"),
+            PermissionEntry(
+                "code:execute_terminal",
+                "Execute Terminal Command",
+                "Run shell or terminal commands in project terminal",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "antigravity_ide",
+            ),
+            PermissionEntry(
+                "code:agent_edit",
+                "AI Agent Code Workspace Edits",
+                "Autonomous agent modifying codebase files",
+                SENSITIVE,
+                POLICY_ASK,
+                "dev_agent",
+            ),
+            PermissionEntry(
+                "git:commit",
+                "Git Commit Changes",
+                "Stage and commit changes to local repository",
+                NORMAL,
+                POLICY_ALLOW,
+                "version_control",
+            ),
+            PermissionEntry(
+                "git:push",
+                "Git Push to Remote",
+                "Push commits to remote repository",
+                SENSITIVE,
+                POLICY_ASK,
+                "version_control",
+            ),
             # Productivity & Assistants
-            PermissionEntry("productivity:task_write", "Manage Tasks & Habits", "Create, complete, update, or delete tasks/habits", NORMAL, POLICY_ALLOW, "productivity"),
-            PermissionEntry("reminders:manage", "Manage Reminders", "Create, snooze, edit, or delete reminders", NORMAL, POLICY_ALLOW, "reminder"),
-            PermissionEntry("routines:manage", "Manage Routines", "Configure scheduled routines and quiet hours", NORMAL, POLICY_ALLOW, "routines"),
-            PermissionEntry("jarvis:shutdown", "Shut Down JARVIS", "Completely close and exit the JARVIS assistant", DESTRUCTIVE, POLICY_ASK, "jarvis_control"),
-            PermissionEntry("jarvis:mute_sleep", "Standby / Mute Avatar", "Mute microphone/speaker or put JARVIS to sleep", NORMAL, POLICY_ALLOW, "jarvis_control"),
+            PermissionEntry(
+                "productivity:task_write",
+                "Manage Tasks & Habits",
+                "Create, complete, update, or delete tasks/habits",
+                NORMAL,
+                POLICY_ALLOW,
+                "productivity",
+            ),
+            PermissionEntry(
+                "reminders:manage",
+                "Manage Reminders",
+                "Create, snooze, edit, or delete reminders",
+                NORMAL,
+                POLICY_ALLOW,
+                "reminder",
+            ),
+            PermissionEntry(
+                "routines:manage",
+                "Manage Routines",
+                "Configure scheduled routines and quiet hours",
+                NORMAL,
+                POLICY_ALLOW,
+                "routines",
+            ),
+            PermissionEntry(
+                "jarvis:shutdown",
+                "Shut Down JARVIS",
+                "Completely close and exit the JARVIS assistant",
+                DESTRUCTIVE,
+                POLICY_ASK,
+                "jarvis_control",
+            ),
+            PermissionEntry(
+                "jarvis:mute_sleep",
+                "Standby / Mute Avatar",
+                "Mute microphone/speaker or put JARVIS to sleep",
+                NORMAL,
+                POLICY_ALLOW,
+                "jarvis_control",
+            ),
         ]
         for p in core_permissions:
             self.register(p)
@@ -347,10 +643,18 @@ class PermissionRegistry:
 
         if act == "phone_link":
             if sub_act in (
-                "status", "launch", "open_feature", "diagnose",
-                "recent_calls", "call_status", "list_conversations",
-                "read_conversation", "list_notifications", "list_recent_photos",
-                "list_apps", "watcher_status",
+                "status",
+                "launch",
+                "open_feature",
+                "diagnose",
+                "recent_calls",
+                "call_status",
+                "list_conversations",
+                "read_conversation",
+                "list_notifications",
+                "list_recent_photos",
+                "list_apps",
+                "watcher_status",
             ):
                 return self.get("phone_link:read")
             if sub_act == "delete_photo":
@@ -371,22 +675,55 @@ class PermissionRegistry:
             if "airplane" in sub_act:
                 return self.get("system:airplane_mode")
             if "wifi" in sub_act:
-                if any(k in sub_act for k in ("toggle", "wifi_on", "wifi_off", "enable_wifi", "disable_wifi", "set_wifi_enabled", "status", "list", "check", "get", "current", "available")):
+                if any(
+                    k in sub_act
+                    for k in (
+                        "toggle",
+                        "wifi_on",
+                        "wifi_off",
+                        "enable_wifi",
+                        "disable_wifi",
+                        "set_wifi_enabled",
+                        "status",
+                        "list",
+                        "check",
+                        "get",
+                        "current",
+                        "available",
+                    )
+                ):
                     return self.get("network:wifi_toggle")
                 if "forget" in sub_act:
                     return self.get("network:wifi_forget")
                 if any(k in sub_act for k in ("connect", "switch")):
                     return self.get("network:wifi_connect")
             if "bluetooth" in sub_act or "bt" in sub_act:
-                if any(k in sub_act for k in ("toggle", "bluetooth_on", "enable_bluetooth", "status", "list", "check", "get", "paired", "connected")):
+                if any(
+                    k in sub_act
+                    for k in (
+                        "toggle",
+                        "bluetooth_on",
+                        "enable_bluetooth",
+                        "status",
+                        "list",
+                        "check",
+                        "get",
+                        "paired",
+                        "connected",
+                    )
+                ):
                     return self.get("bluetooth:toggle")
                 if any(k in sub_act for k in ("pair", "unpair", "forget")):
                     return self.get("bluetooth:pair")
                 if any(k in sub_act for k in ("connect", "disconnect", "switch", "bluetooth_off", "disable_bluetooth")):
                     return self.get("bluetooth:connect")
-            if any(k in sub_act for k in ("volume", "mute", "unmute", "battery", "power_status", "cpu", "ram", "storage")):
+            if any(
+                k in sub_act for k in ("volume", "mute", "unmute", "battery", "power_status", "cpu", "ram", "storage")
+            ):
                 return self.get("audio:volume_set")
-            if any(k in sub_act for k in ("audio_device", "audio_input", "audio_output", "sound_device", "switch_audio")):
+            if any(
+                k in sub_act for k in ("audio_device", "audio_input", "audio_output", "sound_device", "switch_audio")
+            ):
                 return self.get("audio:device_switch")
             if any(k in sub_act for k in ("resolution", "display_mode")):
                 return self.get("display:config")
@@ -498,6 +835,7 @@ def _sync_config_cache():
     global _LAST_MTIME, _CACHED_OVERRIDES, _CACHED_TIMED_ALLOWS
     try:
         from memory.config_manager import CONFIG_FILE, ensure_config_dir
+
         ensure_config_dir()
         if not CONFIG_FILE.exists():
             return
@@ -555,7 +893,14 @@ def resolve_action_policy(action_name: str, parameters: dict | None = None) -> t
 
     # Forbidden drive format check -> strictly DENY
     if ActionPermissionManager.is_drive_format_attempt(act, params):
-        return POLICY_DENY, PermissionEntry("forbidden:drive_format", "Forbidden Drive Format", "Drive format is strictly prohibited", FORBIDDEN, POLICY_DENY, "security")
+        return POLICY_DENY, PermissionEntry(
+            "forbidden:drive_format",
+            "Forbidden Drive Format",
+            "Drive format is strictly prohibited",
+            FORBIDDEN,
+            POLICY_DENY,
+            "security",
+        )
 
     reg = get_permission_registry()
     entry = reg.find_by_action(act, params)
@@ -569,8 +914,10 @@ def resolve_action_policy(action_name: str, parameters: dict | None = None) -> t
         return pol, entry
 
     # Generic tool entry in ACTION_PERMISSIONS
-    tier = DESTRUCTIVE if risk_level == ActionRiskLevel.HIGH_IMPACT else (
-        SENSITIVE if risk_level == ActionRiskLevel.CONFIRMATION_REQUIRED else NORMAL
+    tier = (
+        DESTRUCTIVE
+        if risk_level == ActionRiskLevel.HIGH_IMPACT
+        else (SENSITIVE if risk_level == ActionRiskLevel.CONFIRMATION_REQUIRED else NORMAL)
     )
     synthetic_id = f"tool:{act}"
     default_pol = POLICY_ALLOW if risk_level == ActionRiskLevel.IMMEDIATE else POLICY_ASK
@@ -593,7 +940,9 @@ def set_permission_policy(
         raise SecurityViolationError("Untrusted context cannot alter permission settings.")
 
     if not from_ui and not request_token:
-        raise SecurityViolationError("Model or untrusted code cannot alter permission settings. Changes require UI confirmation.")
+        raise SecurityViolationError(
+            "Model or untrusted code cannot alter permission settings. Changes require UI confirmation."
+        )
 
     clean_id = str(permission_id or "").strip()
     clean_pol = str(policy or "").strip().upper()
@@ -601,6 +950,7 @@ def set_permission_policy(
         raise ValueError(f"Invalid policy '{policy}'. Must be ASK, ALLOW, or DENY.")
 
     from memory import config_manager
+
     config_manager.set_permission_policy_override(clean_id, clean_pol)
     _sync_config_cache()
 
@@ -616,12 +966,15 @@ def set_timed_allow(
         raise SecurityViolationError("Untrusted context cannot alter permission settings.")
 
     if not from_ui and not request_token:
-        raise SecurityViolationError("Model or untrusted code cannot set timed permissions. Changes require UI confirmation.")
+        raise SecurityViolationError(
+            "Model or untrusted code cannot set timed permissions. Changes require UI confirmation."
+        )
 
     clean_id = str(permission_id or "").strip()
     expiry = time.time() + (float(minutes) * 60.0)
 
     from memory import config_manager
+
     settings = dict(config_manager.get_permission_settings())
     timed = dict(settings.get("timed_allows", {}))
     timed[clean_id] = expiry
@@ -641,6 +994,7 @@ def get_timed_allows() -> dict[str, float]:
 def clear_timed_allow(permission_id: str) -> None:
     clean_id = str(permission_id or "").strip()
     from memory import config_manager
+
     settings = dict(config_manager.get_permission_settings())
     timed = dict(settings.get("timed_allows", {}))
     if clean_id in timed:
@@ -656,9 +1010,12 @@ def reset_permissions_to_defaults(from_ui: bool = False, request_token: Optional
         raise SecurityViolationError("Untrusted context cannot reset permission settings.")
 
     if not from_ui and not request_token:
-        raise SecurityViolationError("Model or untrusted code cannot reset permissions. Changes require UI confirmation.")
+        raise SecurityViolationError(
+            "Model or untrusted code cannot reset permissions. Changes require UI confirmation."
+        )
 
     from memory import config_manager
+
     config_manager.reset_permission_settings()
     _sync_config_cache()
 
@@ -709,7 +1066,6 @@ def get_recent_permission_decisions(limit: int = 50) -> list[dict]:
 def clear_recent_permission_decisions() -> None:
     with _decisions_lock:
         _recent_decisions.clear()
-
 
 
 # ── ActionPermissionManager ──────────────────────────────────────────────────
@@ -785,19 +1141,25 @@ class ActionPermissionManager:
         return False
 
     @classmethod
-    def get_risk_level(cls, action_name: str, parameters: dict | None = None, context: dict | None = None) -> ActionRiskLevel:
+    def get_risk_level(
+        cls, action_name: str, parameters: dict | None = None, context: dict | None = None
+    ) -> ActionRiskLevel:
         """Determine the exact risk level for an action according to the permission matrix."""
         act = str(action_name or "").lower().strip()
         params = parameters or {}
         sub_act = str(params.get("action") or "").lower().strip()
-        target = str(
-            params.get("target")
-            or params.get("device")
-            or params.get("name")
-            or params.get("ssid")
-            or params.get("path")
-            or ""
-        ).strip().lower()
+        target = (
+            str(
+                params.get("target")
+                or params.get("device")
+                or params.get("name")
+                or params.get("ssid")
+                or params.get("path")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
 
         # 0. Check FORBIDDEN (Drive Formatting)
         if cls.is_drive_format_attempt(act, params):
@@ -1141,13 +1503,23 @@ class ActionPermissionManager:
         # - Send email: IMMEDIATE
         # - Download file: CONFIRMATION REQUIRED
         # - Make payment, purchase: HIGH-IMPACT
-        if act in ("open_app", "computer_control", "browser_control", "action_executor", "web_search", "send_message", "whatsapp_send", "whatsapp"):
+        if act in (
+            "open_app",
+            "computer_control",
+            "browser_control",
+            "action_executor",
+            "web_search",
+            "send_message",
+            "whatsapp_send",
+            "whatsapp",
+        ):
             # Financial pages (payment and checkout) always require HIGH_IMPACT confirmation regardless of action type
             if act in ("browser_control", "action_executor"):
                 target_url = (params.get("url") or "").lower()
                 if not target_url:
                     try:
                         import importlib
+
                         bc = importlib.import_module("actions.browser_control")
                         target_url = (getattr(bc, "_get_active_url", lambda: "")() or "").lower()
                     except Exception:
@@ -1172,7 +1544,14 @@ class ActionPermissionManager:
                 if "mail.google.com" in target_url:
                     text_param = str(params.get("text") or params.get("description") or "").lower()
                     blocked_gmail = ("send", "reply", "forward", "delete", "archive", "move", "compose")
-                    if any(w in text_param for w in blocked_gmail) or sub_act in ("send", "reply", "forward", "delete", "archive", "move"):
+                    if any(w in text_param for w in blocked_gmail) or sub_act in (
+                        "send",
+                        "reply",
+                        "forward",
+                        "delete",
+                        "archive",
+                        "move",
+                    ):
                         return ActionRiskLevel.FORBIDDEN
 
             if act in ("whatsapp_send", "whatsapp"):
@@ -1276,13 +1655,36 @@ class ActionPermissionManager:
                 return ActionRiskLevel.CONFIRMATION_REQUIRED
             # Read-only or normal controls
             if sub_act in (
-                "status", "window_status", "panel_status", "list_models",
-                "open_folder", "open_file", "open_diff", "add_folder", "open_panel",
-                "select_model", "new_conversation", "stop_agent", "create_file",
-                "write_file", "create_folder", "save_file", "review_changes",
-                "close_all_files", "close_all_editors", "new_terminal", "open_terminal",
-                "run_terminal_command", "run_command", "terminal_command",
-                "git_commit", "commit", "git_status", "status_git", "git_pull", "pull",
+                "status",
+                "window_status",
+                "panel_status",
+                "list_models",
+                "open_folder",
+                "open_file",
+                "open_diff",
+                "add_folder",
+                "open_panel",
+                "select_model",
+                "new_conversation",
+                "stop_agent",
+                "create_file",
+                "write_file",
+                "create_folder",
+                "save_file",
+                "review_changes",
+                "close_all_files",
+                "close_all_editors",
+                "new_terminal",
+                "open_terminal",
+                "run_terminal_command",
+                "run_command",
+                "terminal_command",
+                "git_commit",
+                "commit",
+                "git_status",
+                "status_git",
+                "git_pull",
+                "pull",
             ):
                 return ActionRiskLevel.IMMEDIATE
 
@@ -1317,14 +1719,18 @@ class ActionPermissionManager:
         act = str(action_name or "").lower().strip()
         params = parameters or {}
         sub_act = str(params.get("action") or "").lower().strip()
-        target = str(
-            params.get("target")
-            or params.get("device")
-            or params.get("name")
-            or params.get("ssid")
-            or params.get("path")
-            or ""
-        ).strip().lower()
+        target = (
+            str(
+                params.get("target")
+                or params.get("device")
+                or params.get("name")
+                or params.get("ssid")
+                or params.get("path")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
         sub_act = str(params.get("action") or "").lower().strip()
         target = str(
             params.get("target")
@@ -1494,7 +1900,8 @@ class ActionPermissionManager:
 
         # WhatsApp & Messaging
         elif act in ("whatsapp_send", "whatsapp") or (
-            act == "send_message" and any(k in str(params.get("platform", "")).lower() for k in ("whatsapp", "wp", "wapp"))
+            act == "send_message"
+            and any(k in str(params.get("platform", "")).lower() for k in ("whatsapp", "wp", "wapp"))
         ):
             recip = params.get("contact") or params.get("receiver") or params.get("recipient") or target or "recipient"
             msg_text = params.get("text") or params.get("message") or params.get("message_text") or ""
@@ -1629,6 +2036,7 @@ class ActionExecutionGuard:
                 raw = _call_handler_safe(handler, clean_params, ctx)
                 dur = (time.monotonic() - start_time) * 1000
                 from core.domain.result import normalize_legacy_return
+
                 norm_res, is_legacy = normalize_legacy_return(raw, name)
                 if is_legacy:
                     _LEGACY_RETURN_COUNTS[name] = _LEGACY_RETURN_COUNTS.get(name, 0) + 1
@@ -1657,6 +2065,7 @@ class ActionExecutionGuard:
 
         # 2.5. Check active Task Approval Scope (multi-step tasks approved by user)
         from core.task_approval import TaskApprovalStore
+
         active_scope = TaskApprovalStore.get_active_scope()
         if active_scope and active_scope.matches_action(name, params, context=ctx):
             TaskApprovalStore.record_step()
@@ -1665,6 +2074,7 @@ class ActionExecutionGuard:
                 raw = _call_handler_safe(handler, clean_params, ctx)
                 dur = (time.monotonic() - start_time) * 1000
                 from core.domain.result import normalize_legacy_return
+
                 norm_res, is_legacy = normalize_legacy_return(raw, name)
                 if is_legacy:
                     _LEGACY_RETURN_COUNTS[name] = _LEGACY_RETURN_COUNTS.get(name, 0) + 1
@@ -1672,7 +2082,9 @@ class ActionExecutionGuard:
                 target = norm_res if LEGACY_RETURN_MODE == "strict" else raw
                 res = outcome.normalize_result(target, action_name=name, duration_ms=dur)
                 log_permission_decision(perm_id, name, "ALLOWED", f"task_scope_{active_scope.scope_id}")
-                log_action_audit(name, clean_params, f"task_scope_{active_scope.scope_id}", res.status, res.verified, res.error)
+                log_action_audit(
+                    name, clean_params, f"task_scope_{active_scope.scope_id}", res.status, res.verified, res.error
+                )
                 return res
             except Exception as e:
                 dur = (time.monotonic() - start_time) * 1000
@@ -1685,12 +2097,15 @@ class ActionExecutionGuard:
                     error=str(e),
                     duration_ms=dur,
                 )
-                log_action_audit(name, clean_params, f"task_scope_{active_scope.scope_id}", res.status, res.verified, res.error)
+                log_action_audit(
+                    name, clean_params, f"task_scope_{active_scope.scope_id}", res.status, res.verified, res.error
+                )
                 return res
 
         # 3. Check Risk Level from Authoritative Risk Matrix
         risk_level = ActionPermissionManager.get_risk_level(name, params, context=ctx)
         from core.risk_tiers import RiskTier, get_action_tier
+
         risk_tier = get_action_tier(name, params, context=ctx)
 
         # If policy is ALLOW, or if risk is IMMEDIATE (Level 1) and policy is not ASK:
@@ -1700,6 +2115,7 @@ class ActionExecutionGuard:
                 raw = _call_handler_safe(handler, clean_params, ctx)
                 dur = (time.monotonic() - start_time) * 1000
                 from core.domain.result import normalize_legacy_return
+
                 norm_res, is_legacy = normalize_legacy_return(raw, name)
                 if is_legacy:
                     _LEGACY_RETURN_COUNTS[name] = _LEGACY_RETURN_COUNTS.get(name, 0) + 1
@@ -2119,17 +2535,19 @@ def query_audit_log(
                     rows = cursor.fetchall()
                     results = []
                     for r in rows:
-                        results.append({
-                            "id": r[0],
-                            "timestamp": r[1],
-                            "action": r[2],
-                            "permission_level": r[3],
-                            "status": r[4],
-                            "verified": bool(r[5]),
-                            "parameters": r[6],
-                            "error": r[7],
-                            "task_id": r[8],
-                        })
+                        results.append(
+                            {
+                                "id": r[0],
+                                "timestamp": r[1],
+                                "action": r[2],
+                                "permission_level": r[3],
+                                "status": r[4],
+                                "verified": bool(r[5]),
+                                "parameters": r[6],
+                                "error": r[7],
+                                "task_id": r[8],
+                            }
+                        )
                     return results
                 finally:
                     conn.close()
@@ -2198,9 +2616,7 @@ def get_audit_summary(hours: int = 24) -> dict:
                 try:
                     _init_audit_db(conn)
                     # Status counts
-                    cursor = conn.execute(
-                        "SELECT status, count(*) FROM audit_trail GROUP BY status"
-                    )
+                    cursor = conn.execute("SELECT status, count(*) FROM audit_trail GROUP BY status")
                     for st, count in cursor.fetchall():
                         summary["status_counts"][st] = count
                         summary["total_actions"] += count
@@ -2235,4 +2651,3 @@ def get_audit_summary(hours: int = 24) -> dict:
             if st in ("failed", "blocked"):
                 summary["failed_count"] += 1
         return summary
-

@@ -18,15 +18,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from memory.config_manager import get_plugin_enabled, get_plugin_config
 from core.schema_utils import (
     _BEHAVIORS,
     _SCHEDULING,
-    _opt_upper,
-    _opt_tier,
     _opt_text,
+    _opt_tier,
+    _opt_upper,
     validate_parameters,
 )
+from memory.config_manager import get_plugin_config, get_plugin_enabled
 
 _NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 _DEFAULT_PARAMS = {"type": "OBJECT", "properties": {}}
@@ -368,14 +368,15 @@ def discover_plugins(
             # Auto-register plugin permissions with central PermissionRegistry
             try:
                 from core.permissions import (
-                    get_permission_registry,
-                    PermissionEntry,
+                    NORMAL,
                     POLICY_ALLOW,
                     POLICY_ASK,
                     READ_ONLY,
-                    NORMAL,
                     SENSITIVE,
+                    PermissionEntry,
+                    get_permission_registry,
                 )
+
                 preg = get_permission_registry()
                 if rec.permissions and isinstance(rec.permissions, list):
                     for p in rec.permissions:
@@ -391,7 +392,7 @@ def discover_plugins(
                         elif isinstance(p, PermissionEntry):
                             preg.register(p)
                 else:
-                    is_ro = (rec.tier == "read_only" or rec.name.endswith("_read"))
+                    is_ro = rec.tier == "read_only" or rec.name.endswith("_read")
                     p_tier = READ_ONLY if is_ro else SENSITIVE
                     p_pol = POLICY_ALLOW if is_ro else POLICY_ASK
                     preg.register(

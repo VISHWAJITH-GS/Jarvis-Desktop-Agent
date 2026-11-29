@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updated_at": "2026-11-28T13:59:01.291010",
+  "updated_at": "2026-11-29T10:52:47.776067",
   "skills": {
     "test_mock_123": {
       "id": "test_mock_123",
@@ -38,18 +38,6 @@
       "updated_at": "2026-11-22T18:08:30.733289",
       "last_validated_at": null
     },
-    "summarize_active_chat": {
-      "id": "summarize_active_chat",
-      "name": "Summarize Active Chat",
-      "category": "application",
-      "application": "Chrome",
-      "version": "1.0.0",
-      "status": "draft",
-      "permissions": "low",
-      "file": "skills/application_skills/summarize_active_chat.json",
-      "updated_at": "2026-11-22T18:40:01.568800",
-      "last_validated_at": null
-    },
     "delete_file_explorer_shortcuts": {
       "id": "delete_file_explorer_shortcuts",
       "name": "Delete File Explorer Shortcuts",
@@ -60,6 +48,18 @@
       "permissions": "destructive",
       "file": "skills/application_skills/delete_file_explorer_shortcuts.json",
       "updated_at": "2026-11-28T13:59:01.289133",
+      "last_validated_at": null
+    },
+    "summarize_active_chat": {
+      "id": "summarize_active_chat",
+      "name": "Summarize Active Chat",
+      "category": "application",
+      "application": "Chrome",
+      "version": "1.0.0",
+      "status": "draft",
+      "permissions": "low",
+      "file": "skills/application_skills/summarize_active_chat.json",
+      "updated_at": "2026-11-29T10:52:47.772277",
       "last_validated_at": null
     }
   }

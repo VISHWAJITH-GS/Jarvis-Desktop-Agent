@@ -19,14 +19,14 @@ def _check_source_stdlib_only(source: str, filename: str) -> None:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
-                assert top in stdlib or alias.name.startswith("core.domain"), (
-                    f"{filename} imports non-stdlib module: {alias.name}"
-                )
+                assert top in stdlib or alias.name.startswith(
+                    "core.domain"
+                ), f"{filename} imports non-stdlib module: {alias.name}"
         elif isinstance(node, ast.ImportFrom) and node.module:
             top = node.module.split(".")[0]
-            assert top in stdlib or node.module.startswith("core.domain"), (
-                f"{filename} imports non-stdlib module: {node.module}"
-            )
+            assert top in stdlib or node.module.startswith(
+                "core.domain"
+            ), f"{filename} imports non-stdlib module: {node.module}"
 
 
 def test_core_domain_imports_only_stdlib():

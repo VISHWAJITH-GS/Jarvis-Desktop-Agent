@@ -5,19 +5,21 @@ from __future__ import annotations
 import ast
 import os
 
-_PINNED_ALLOWLIST = frozenset({
-    "core/gemini.py",
-    "core/live_session.py",
-    "core/session_audio.py",
-    "core/tool_dispatcher.py",
-    # Temporary allowlist for action/dispatcher files pending migration:
-    "core/dispatcher.py",
-    "actions/code_helper.py",
-    "actions/computer_control.py",
-    "actions/flight_finder.py",
-    "actions/visual_verifier.py",
-    "actions/youtube_video.py",
-})
+_PINNED_ALLOWLIST = frozenset(
+    {
+        "core/gemini.py",
+        "core/live_session.py",
+        "core/session_audio.py",
+        "core/tool_dispatcher.py",
+        # Temporary allowlist for action/dispatcher files pending migration:
+        "core/dispatcher.py",
+        "actions/code_helper.py",
+        "actions/computer_control.py",
+        "actions/flight_finder.py",
+        "actions/visual_verifier.py",
+        "actions/youtube_video.py",
+    }
+)
 
 
 def _uses_google_genai(source: str) -> bool:
@@ -36,7 +38,9 @@ def _uses_google_genai(source: str) -> bool:
 def test_google_genai_import_boundary():
     violations = []
     for root, dirs, files in os.walk("."):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("__pycache__", "venv", ".venv", "tests", "scripts")]
+        dirs[:] = [
+            d for d in dirs if not d.startswith(".") and d not in ("__pycache__", "venv", ".venv", "tests", "scripts")
+        ]
         for f in sorted(files):
             if not f.endswith(".py"):
                 continue
@@ -50,16 +54,18 @@ def test_google_genai_import_boundary():
 
 
 def test_allowlist_is_exact_pinned_set():
-    expected = frozenset({
-        "core/gemini.py",
-        "core/live_session.py",
-        "core/session_audio.py",
-        "core/tool_dispatcher.py",
-        "core/dispatcher.py",
-        "actions/code_helper.py",
-        "actions/computer_control.py",
-        "actions/flight_finder.py",
-        "actions/visual_verifier.py",
-        "actions/youtube_video.py",
-    })
+    expected = frozenset(
+        {
+            "core/gemini.py",
+            "core/live_session.py",
+            "core/session_audio.py",
+            "core/tool_dispatcher.py",
+            "core/dispatcher.py",
+            "actions/code_helper.py",
+            "actions/computer_control.py",
+            "actions/flight_finder.py",
+            "actions/visual_verifier.py",
+            "actions/youtube_video.py",
+        }
+    )
     assert _PINNED_ALLOWLIST == expected

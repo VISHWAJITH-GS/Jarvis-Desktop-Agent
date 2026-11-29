@@ -1,0 +1,79 @@
+{
+  "id": "summarize_active_chat",
+  "name": "Summarize Active Chat",
+  "description": "Copy the active chat from the Chrome browser and save it to a file on desktop named chat.txt",
+  "category": "application",
+  "application": "Chrome",
+  "version": "1.0.0",
+  "intent_examples": [
+    "Summarize Active Chat",
+    "save current chat to desktop",
+    "copy chat from browser to chat.txt on desktop"
+  ],
+  "parameters": [
+    {
+      "name": "filename",
+      "type": "string",
+      "description": "The name of the file to save.",
+      "required": true,
+      "default": "chat.txt",
+      "example": null,
+      "is_credential": false
+    },
+    {
+      "name": "folder",
+      "type": "string",
+      "description": "The folder where the file will be saved.",
+      "required": true,
+      "default": "Desktop",
+      "example": null,
+      "is_credential": false
+    }
+  ],
+  "preconditions": [
+    "Chrome browser is open with the active chat visible."
+  ],
+  "steps": [
+    {
+      "step_id": 1,
+      "thought": "Execute page_to_file",
+      "tool": "page_to_file",
+      "parameters": {
+        "source": "active_tab",
+        "filename": "{filename}",
+        "folder": "{folder}",
+        "format": "txt"
+      },
+      "selector": null,
+      "verification": null,
+      "recovery": {
+        "retry_count": 2,
+        "delay_between_retries": 1.2,
+        "reobserve_window": true
+      },
+      "expected_outcome": "Chat content is extracted and saved as chat.txt on the desktop.",
+      "is_sensitive": false
+    }
+  ],
+  "postconditions": [
+    "A file named chat.txt containing the chat summary is created on the desktop."
+  ],
+  "tool_dependencies": [
+    "page_to_file"
+  ],
+  "permissions": "low",
+  "status": "draft",
+  "created_at": "2026-11-29T10:52:47.747373",
+  "last_validated_at": null,
+  "last_used_at": null,
+  "author": "user_description",
+  "source": "demonstration",
+  "risk_tier": "LOW",
+  "usage_count": 0,
+  "success_count": 0,
+  "failure_count": 0,
+  "failure_history": [],
+  "consecutive_failures": 0,
+  "needs_relearning": false,
+  "success_rate": 1.0
+}

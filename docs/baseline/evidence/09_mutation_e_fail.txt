@@ -4,10 +4,9 @@ _______________ test_normalize_legacy_return_never_infers_done ________________
 tests\test_legacy_return_ratchet.py:17: in test_normalize_legacy_return_never_infers_done
     assert res.status == "unverified"
 E   AssertionError: assert 'done' == 'unverified'
-E     
+E
 E     - unverified
 E     + done
 =========================== short test summary info ===========================
 FAILED tests/test_legacy_return_ratchet.py::test_normalize_legacy_return_never_infers_done
 1 failed, 1 passed in 0.11s
-
