@@ -249,6 +249,13 @@ class AudioManager:
             self._routing_mode = config_manager.get_audio_routing_mode()
         self._notify_status()
 
+    def set_wake_microphone(self, mic_name: str) -> None:
+        """Update configured wake-word microphone name."""
+        with self._state_lock:
+            self._wake_mic_name = (mic_name or "").strip()
+            self._builtin_mic_name = self._wake_mic_name
+        self._notify_status()
+
     # ── Structured Logging & Status Snapshot ─────────────────────────────────
 
     def _log_ui(self, msg: str) -> None:
@@ -327,6 +334,7 @@ class AudioManager:
                 "transition_state": self._transition_state,
                 "builtin_microphone": self._builtin_mic_name,
                 "bluetooth_microphone": self._bluetooth_mic_name,
+                "active_wake_mic": self._wake_mic_name or self._builtin_mic_name or self._active_input_name,
                 "a2dp_restored": self._a2dp_restored,
                 "recent_events": [e.to_dict() for e in list(self._events)[-10:]],
             }
@@ -541,8 +549,10 @@ class AudioManager:
             if cb is None:
                 return
             try:
-                if hw_rate != self._target_in_rate:
-                    resampled = audio_devices.resample_pcm_int16(indata, hw_rate, self._target_in_rate)
+                # Query actual running stream rate if available to handle driver mismatch
+                curr_rate = int(getattr(self._in_stream, "samplerate", hw_rate) or hw_rate)
+                if curr_rate != self._target_in_rate:
+                    resampled = audio_devices.resample_pcm_int16(indata, curr_rate, self._target_in_rate)
                     cb(resampled, len(resampled), time_info, status)
                 else:
                     cb(indata, frames, time_info, status)
@@ -594,10 +604,12 @@ class AudioManager:
         self._in_stream = stream_or_none
         audio_devices.register_active_stream(+1)
 
+        actual_rate = int(getattr(stream_or_none, "samplerate", hw_rate) or hw_rate)
+
         with self._state_lock:
             self._active_input_idx = target_idx
             self._active_input_name = chosen_label
-            self._hw_input_rate = hw_rate
+            self._hw_input_rate = actual_rate
             if using_fallback or is_default_req:
                 self._input_status = STATUS_SYSTEM_DEFAULT if using_fallback else STATUS_CONNECTED
             else:
@@ -1007,54 +1019,70 @@ class AudioManager:
 
     def switch_to_sleep_input(self, target_builtin_mic: Optional[str] = None) -> Tuple[bool, str]:
         """
-        Transition input stream to the laptop built-in microphone for wake-word listening.
-        Releases the Bluetooth microphone so Windows restores A2DP stereo music playback.
+        Transition input stream to the configured wake-word microphone (or laptop built-in mic).
+        If the wake mic is not Bluetooth, releases the Bluetooth microphone so Windows restores
+        A2DP stereo music playback. If the wake mic is Bluetooth (headset-only setup), keeps it open.
         """
         with self._transition_lock:
             with self._state_lock:
+                target_req = target_builtin_mic or self._wake_mic_name or self._builtin_mic_name
+                matched_target = audio_devices.match_device_name(target_req, "input", refresh=False) if target_req else None
                 if (
-                    self._active_input_role == "builtin"
-                    and self._in_stream is not None
+                    self._in_stream is not None
                     and getattr(self._in_stream, "active", False)
+                    and (matched_target is None or self._active_input_name == matched_target)
+                    and not target_builtin_mic
                 ):
                     return True, self._active_input_name
                 self._transition_state = "switching_to_sleep"
-                self._switching_status = "Releasing Bluetooth mic..."
+                self._switching_status = "Configuring wake-word mic..."
             self._notify_status()
 
             try:
                 with self._switch_lock:
-                    # 1. Safely close Bluetooth microphone stream (drops HFP call mode!)
-                    self._close_input_locked()
-
-                    # 2. Bounded wait for Windows Bluetooth to tear down HFP and restore A2DP
-                    self.wait_for_bluetooth_hfp_release(timeout_s=1.5)
-
-                    # 3. Verify/recover output stream if profile switch shifted it
-                    self.verify_and_recover_output(reason="hybrid_sleep")
-
-                    # 4. Resolve wake-word microphone (falls back to built-in mic)
+                    # 1. Resolve wake-word microphone (respects configured wake mic, falls back to built-in mic or default)
+                    req_wake = target_builtin_mic or self._wake_mic_name or self._builtin_mic_name
                     builtin_dev = (
-                        audio_devices.find_builtin_microphone(
-                            target_builtin_mic or self._wake_mic_name or self._builtin_mic_name
-                        )
+                        audio_devices.find_builtin_microphone(req_wake)
+                        or (audio_devices.match_device_name(req_wake, "input", refresh=False) if req_wake else None)
                         or audio_devices.DEFAULT_LABEL
                     )
+                    is_wake_bt = audio_devices.is_bluetooth_device(builtin_dev) if builtin_dev else False
 
-                    # 5. Open laptop built-in microphone stream
+                    # If wake mic is NOT Bluetooth, release Bluetooth mic to restore A2DP stereo music
+                    if not is_wake_bt:
+                        self._close_input_locked()
+                        self.wait_for_bluetooth_hfp_release(timeout_s=1.5)
+                        self.verify_and_recover_output(reason="hybrid_sleep")
+                    elif (
+                        self._in_stream is not None
+                        and self._active_input_name == builtin_dev
+                        and getattr(self._in_stream, "active", False)
+                    ):
+                        with self._state_lock:
+                            self._active_input_role = "bluetooth"
+                            self._transition_state = "idle"
+                            self._switching_status = "Idle"
+                        self._notify_status()
+                        return True, self._active_input_name
+
+                    # 2. Open microphone stream for wake-word
                     ok = self._open_input_locked(builtin_dev, reason="hybrid_sleep")
                     self.validate_input_active(timeout_s=0.6)
 
                     with self._state_lock:
-                        self._active_input_role = "builtin"
+                        self._active_input_role = "bluetooth" if is_wake_bt else "builtin"
                         self._transition_state = "idle"
                         self._switching_status = "Idle"
                     self._notify_status()
 
-                    print(
+                    status_msg = (
                         f"[AudioManager] 😴 Sleep mode active: Bluetooth mic released (stereo music restored). "
                         f"Wake-word listening on '{self._active_input_name}'"
+                        if not is_wake_bt
+                        else f"[AudioManager] 😴 Sleep mode active: Wake-word listening on Bluetooth mic '{self._active_input_name}'"
                     )
+                    print(status_msg)
                     return ok, self._active_input_name
             finally:
                 with self._state_lock:
