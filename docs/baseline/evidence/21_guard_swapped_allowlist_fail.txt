@@ -1,0 +1,22 @@
+FF                                                                       [100%]
+================================== FAILURES ===================================
+______________________ test_google_genai_import_boundary ______________________
+tests\test_gemini_isolation.py:53: in test_google_genai_import_boundary
+    assert not violations, f"Unauthorized google.genai usage in: {violations}"
+E   AssertionError: Unauthorized google.genai usage in: ['actions/youtube_video.py']
+E   assert not ['actions/youtube_video.py']
+_____________________ test_allowlist_is_exact_pinned_set ______________________
+tests\test_gemini_isolation.py:71: in test_allowlist_is_exact_pinned_set
+    assert _PINNED_ALLOWLIST == expected
+E   AssertionError: assert frozenset({'a...her.py', ...}) == frozenset({'a...her.py', ...})
+E     
+E     Extra items in the left set:
+E     'actions/fake_swap.py'
+E     Extra items in the right set:
+E     'actions/youtube_video.py'
+E     Use -v to get more diff
+=========================== short test summary info ===========================
+FAILED tests/test_gemini_isolation.py::test_google_genai_import_boundary - As...
+FAILED tests/test_gemini_isolation.py::test_allowlist_is_exact_pinned_set - A...
+2 failed in 1.23s
+

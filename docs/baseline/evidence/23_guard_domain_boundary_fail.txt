@@ -1,0 +1,16 @@
+F..                                                                      [100%]
+================================== FAILURES ===================================
+____________________ test_core_domain_imports_only_stdlib _____________________
+tests\test_domain_boundaries.py:35: in test_core_domain_imports_only_stdlib
+    _check_source_stdlib_only(py_file.read_text(encoding="utf-8"), py_file.name)
+tests\test_domain_boundaries.py:22: in _check_source_stdlib_only
+    assert top in stdlib or alias.name.startswith(
+E   AssertionError: _throwaway_bad.py imports non-stdlib module: requests
+E   assert ('requests' in frozenset({'__future__', '_abc', '_aix_support', '_android_support', '_apple_support', '_ast', ...}) or False)
+E    +  where False = <built-in method startswith of str object at 0x000001E798273370>('core.domain')
+E    +    where <built-in method startswith of str object at 0x000001E798273370> = 'requests'.startswith
+E    +      where 'requests' = <ast.alias object at 0x000001E798196C90>.name
+=========================== short test summary info ===========================
+FAILED tests/test_domain_boundaries.py::test_core_domain_imports_only_stdlib
+1 failed, 2 passed in 0.11s
+

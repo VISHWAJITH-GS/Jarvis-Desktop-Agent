@@ -1,0 +1,11 @@
+F.                                                                       [100%]
+================================== FAILURES ===================================
+______________________ test_google_genai_import_boundary ______________________
+tests\test_gemini_isolation.py:53: in test_google_genai_import_boundary
+    assert not violations, f"Unauthorized google.genai usage in: {violations}"
+E   AssertionError: Unauthorized google.genai usage in: ['plugins/_throwaway_tpl.py']
+E   assert not ['plugins/_throwaway_tpl.py']
+=========================== short test summary info ===========================
+FAILED tests/test_gemini_isolation.py::test_google_genai_import_boundary - As...
+1 failed, 1 passed in 1.21s
+

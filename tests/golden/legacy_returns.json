@@ -1,0 +1,86 @@
+{
+  "plain_success": {
+    "status": "done",
+    "success": true,
+    "verified": true,
+    "message": "Opened WhatsApp.",
+    "speech": "Opened WhatsApp."
+  },
+  "err_failed_to": {
+    "status": "failed",
+    "success": false,
+    "verified": false,
+    "message": "Failed to open app.",
+    "speech": "Failed to open app."
+  },
+  "err_could_not": {
+    "status": "done",
+    "success": true,
+    "verified": true,
+    "message": "Could not connect to WiFi.",
+    "speech": "Could not connect to WiFi."
+  },
+  "err_unable_to": {
+    "status": "done",
+    "success": true,
+    "verified": true,
+    "message": "unable to set volume",
+    "speech": "unable to set volume"
+  },
+  "err_not_found": {
+    "status": "done",
+    "success": true,
+    "verified": true,
+    "message": "File not found",
+    "speech": "File not found"
+  },
+  "err_mixed_case": {
+    "status": "failed",
+    "success": false,
+    "verified": false,
+    "message": "ERROR: Access Denied",
+    "speech": "ERROR: Access Denied"
+  },
+  "dict_with_keys": {
+    "status": "failed",
+    "success": false,
+    "verified": false,
+    "message": "",
+    "speech": "Action 'web_search' failed: unknown failure."
+  },
+  "dict_empty": {
+    "status": "failed",
+    "success": false,
+    "verified": false,
+    "message": "",
+    "speech": "Action 'web_search' failed: unknown failure."
+  },
+  "empty_str": {
+    "status": "done",
+    "success": true,
+    "verified": true,
+    "message": "Done.",
+    "speech": "Done."
+  },
+  "none": {
+    "status": "done",
+    "success": true,
+    "verified": true,
+    "message": "Done.",
+    "speech": "Done."
+  },
+  "whitespace": {
+    "status": "done",
+    "success": true,
+    "verified": true,
+    "message": "Done.",
+    "speech": "Done."
+  },
+  "long_str": {
+    "status": "done",
+    "success": true,
+    "verified": true,
+    "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "speech": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+}
