@@ -1,0 +1,11 @@
+....F......                                                              [100%]
+================================== FAILURES ===================================
+________________ test_confirm_token_cannot_be_forged_by_model _________________
+tests\test_characterization_safety.py:71: in test_confirm_token_cannot_be_forged_by_model
+    assert "open whatsapp" not in confirm.CONFIRM_WORDS
+E   AssertionError: assert 'open whatsapp' not in {'aam', 'adelante', 'allez-y', 'alright', 'anupu', 'anupunga', ...}
+E    +  where {'aam', 'adelante', 'allez-y', 'alright', 'anupu', 'anupunga', ...} = confirm.CONFIRM_WORDS
+=========================== short test summary info ===========================
+FAILED tests/test_characterization_safety.py::test_confirm_token_cannot_be_forged_by_model
+1 failed, 10 passed in 0.17s
+
