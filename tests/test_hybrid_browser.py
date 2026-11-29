@@ -262,5 +262,48 @@ class TestHybridBrowserArchitecture(unittest.TestCase):
         self.assertIn("health", d)
 
 
+    # ── 18. Strict Two-Browser Policy (Ego or Chrome, Not Edge) ───────────────
+    def test_18_edge_disabled_and_rejected(self):
+        """Verify Edge is strictly rejected across browser_control and provider_manager."""
+        res_ctrl = browser_control.browser_control({"action": "navigate", "url": "https://example.com", "provider": "edge"})
+        self.assertIn("status=failed", res_ctrl)
+        self.assertIn("Microsoft Edge is disabled", res_ctrl)
+
+        msg = self.mgr.set_provider("edge")
+        self.assertIn("Microsoft Edge is disabled", msg)
+
+        with self.assertRaises(RuntimeError):
+            self.mgr.get_provider("edge")
+
+    def test_19_browser_routing_rules(self):
+        """Verify routing: chrome specified -> Chrome, nothing specified -> background Ego, ego mentioned -> foreground Ego."""
+        # 1. If chrome is specified: open/execute in Chrome
+        with patch.object(CDPProvider, "check_health", return_value=(True, "Chrome online")):
+            with patch.object(CDPProvider, "navigate", return_value="Navigated in Chrome") as mock_nav:
+                res = browser_control.browser_control({"action": "navigate", "url": "https://example.com", "provider": "chrome"})
+                self.assertIn("status=done", res)
+                self.assertIn("engine=chrome_cdp", res)
+
+        # 2. If nothing is specified: do task in background in Ego
+        with patch.object(EgoLiteProvider, "check_health", return_value=(True, "Ego online")):
+            with patch.object(EgoLiteProvider, "navigate", return_value="Navigated in Ego"):
+                with patch.object(EgoLiteProvider, "bring_to_foreground") as mock_fg:
+                    res = browser_control.browser_control({"action": "navigate", "url": "https://example.com"})
+                    self.assertIn("status=done", res)
+                    self.assertIn("engine=ego", res)
+                    # foreground must not be called when nothing is specified (runs in background)
+                    mock_fg.assert_not_called()
+
+        # 3. If ego is mentioned: do task in foreground in Ego
+        with patch.object(EgoLiteProvider, "check_health", return_value=(True, "Ego online")):
+            with patch.object(EgoLiteProvider, "navigate", return_value="Navigated in Ego"):
+                with patch.object(EgoLiteProvider, "bring_to_foreground") as mock_fg:
+                    res = browser_control.browser_control({"action": "navigate", "url": "https://example.com", "provider": "ego"})
+                    self.assertIn("status=done", res)
+                    self.assertIn("engine=ego", res)
+                    # foreground must be called when ego is explicitly mentioned
+                    mock_fg.assert_called()
+
+
 if __name__ == "__main__":
     unittest.main()

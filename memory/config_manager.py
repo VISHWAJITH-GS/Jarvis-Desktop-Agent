@@ -1496,11 +1496,11 @@ def save_providers(
 
 # ── Browser Engine & Dedicated Profile Directory ──────────────────────────────
 DEFAULT_BROWSER_ENGINE = "chrome"
-VALID_BROWSER_ENGINES = ("chrome", "edge")
+VALID_BROWSER_ENGINES = ("chrome",)
 
 
 def get_browser_engine() -> str:
-    """Return the configured browser engine: 'chrome' or 'edge' (default: 'chrome')."""
+    """Return the configured browser engine (always 'chrome', Edge is disallowed)."""
     val = load_api_keys().get("browser_engine")
     if isinstance(val, str):
         v = val.strip().lower()
@@ -1510,23 +1510,23 @@ def get_browser_engine() -> str:
 
 
 def save_browser_engine(engine: str) -> None:
-    """Persist browser engine selection ('chrome' | 'edge')."""
+    """Persist browser engine selection ('chrome'). Edge is disabled."""
     e = str(engine or "").strip().lower()
     _save_flag("browser_engine", e if e in VALID_BROWSER_ENGINES else DEFAULT_BROWSER_ENGINE)
 
 
-# ── Hybrid Browser Provider Configuration (Ego Lite + CDP) ───────────────────
+# ── Hybrid Browser Provider Configuration (Ego Lite + Chrome) ─────────────────
 DEFAULT_BROWSER_PROVIDER = "ego"
-DEFAULT_BROWSER_FALLBACK = "cdp"
-VALID_BROWSER_PROVIDERS = ("ego", "chrome", "edge", "cdp")
+DEFAULT_BROWSER_FALLBACK = "chrome"
+VALID_BROWSER_PROVIDERS = ("ego", "chrome", "cdp")
 VALID_BROWSER_MODES = ("auto", "manual")
 
 
 def get_browser_provider_config() -> dict[str, Any]:
     """
     Return browser provider configuration:
-      preferred: 'ego' | 'chrome' | 'edge' | 'cdp' (default: 'ego')
-      fallback: 'cdp' | 'chrome' | 'edge' (default: 'cdp')
+      preferred: 'ego' | 'chrome' | 'cdp' (default: 'ego')
+      fallback: 'chrome' | 'cdp' (default: 'chrome')
       auto_fallback: bool (default: True)
       mode: 'auto' | 'manual' (default: 'auto')
     """

@@ -60,7 +60,9 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
     if action in ("switch_provider", "select_provider", "set_provider"):
         target_prov = str(params.get("provider", params.get("name", ""))).strip().lower()
         if not target_prov:
-            return outcome.failed("browser_control", "A 'provider' parameter is required (e.g. 'ego', 'chrome', 'edge', 'auto').")
+            return outcome.failed("browser_control", "A 'provider' parameter is required (e.g. 'ego', 'chrome', 'auto').")
+        if target_prov in ("edge", "msedge"):
+            return outcome.failed("browser_control", "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome.")
         msg = prov_mgr.set_provider(target_prov)
         return outcome.done("browser_control", message=msg, action="switch_provider", provider=target_prov)
 
@@ -74,13 +76,41 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
         )
         return outcome.done("browser_control", message=summary, action="list_providers", providers=health_map)
 
-    # Resolve active browser engine (honoring explicit provider='ego'|'chrome'|'edge'|'cdp')
-    target_prov = str(params.get("provider", params.get("browser", ""))).strip().lower()
-    if target_prov in ("ego", "chrome", "edge", "cdp"):
-        prov_mgr.set_provider(target_prov)
-        provider = prov_mgr.get_provider(target_prov)
+    # Resolve active browser engine (honoring explicit provider='ego'|'chrome')
+    raw_prov = str(params.get("provider", params.get("browser", ""))).strip().lower()
+    if raw_prov in ("edge", "msedge"):
+        return outcome.failed("browser_control", "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome.")
+
+    is_ego_explicit = raw_prov == "ego" or "ego" in str(params.get("notes", "")).lower()
+
+    # Determine foreground vs background:
+    # 1. If chrome is specified: open in Chrome.
+    # 2. If ego is explicitly mentioned: foreground in Ego.
+    # 3. If nothing is specified: background in Ego.
+    # (Explicit 'foreground' parameter overrides default)
+    if "foreground" in params:
+        foreground = bool(params.get("foreground"))
+    elif is_ego_explicit:
+        foreground = True
+    elif raw_prov in ("chrome", "cdp"):
+        foreground = True
     else:
-        provider = prov_mgr.get_active_provider()
+        # Default when nothing is specified: do task in background in ego
+        foreground = False
+
+    if raw_prov in ("chrome", "cdp"):
+        provider = prov_mgr.get_provider("chrome")
+    elif raw_prov == "ego":
+        provider = prov_mgr.get_provider("ego")
+    else:
+        # If nothing is specified, default strictly to ego
+        provider = prov_mgr.get_provider("ego")
+
+    if getattr(provider, "name", "") == "ego":
+        if hasattr(provider, "is_foreground"):
+            provider.is_foreground = foreground
+        if foreground and hasattr(provider, "bring_to_foreground"):
+            provider.bring_to_foreground(url=params.get("url"))
 
     session_mgr = getattr(provider, "session_mgr", None) or get_browser_session_manager()
     executor = getattr(provider, "executor", None) or get_action_executor()
@@ -103,12 +133,12 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
             if not ok:
                 # If in auto mode and preferred (ego) failed, check fallback
                 if prov_mgr._mode == "auto":
-                    fallback_prov = prov_mgr.get_provider("cdp")
+                    fallback_prov = prov_mgr.get_provider("chrome")
                     fb_ok, _ = fallback_prov.check_health(timeout=1.0)
                     if fb_ok:
                         provider = fallback_prov
                         ok = True
-            elif hasattr(provider, "open_browser"):
+            elif foreground and hasattr(provider, "open_browser"):
                 if provider.open_browser(headed=True):
                     ok, _ = provider.check_health(timeout=2.0)
 
@@ -477,21 +507,22 @@ TOOL = {
     "name": "browser_control",
     "permission": "normal",
     "description": (
-        "Controls browser automation using the chosen engine (Ego Lite by default, or Chrome/Edge CDP when requested). "
-        "Supports isolated task Spaces, semantic DOM observation, and reliable interactions. "
-        "BROWSER RULE: Only pass provider='chrome' when the user explicitly instructs to use Chrome. "
-        "For all other browsing, URL opening, or web searches where no browser is named, proceed directly with provider='ego' without asking. "
+        "Controls browser automation using Ego Lite or Google Chrome. Microsoft Edge is NOT supported. "
+        "BROWSER USAGE RULES: "
+        "1. If Chrome is specified, open and execute the task in Chrome (provider='chrome'). "
+        "2. If nothing is specified, execute the task in the background in Ego (provider='ego', foreground=False). "
+        "3. If Ego is mentioned, execute the task in the foreground in Ego (provider='ego', foreground=True). "
         "Operates in a strict Observe -> Think -> Act loop: "
         "Use action='observe' to view open tabs and indexed interactive elements ([1], [2], [3]...). "
         "Use action='click' with index=N to click an element. "
         "Use action='type' with index=N and text='...' to type into an input. "
-        "Use action='navigate' with url='...' and provider='ego'|'chrome' to open pages. "
+        "Use action='navigate' with url='...' to open pages. "
         "Use action='scroll' with direction='up'|'down' to reveal content. "
         "Use action='status' to view the active engine and connection state. "
         "Use action='create_space' / 'switch_space' / 'close_space' for isolated tasks. "
-        "Use action='switch_provider' with provider='ego'|'chrome'|'edge'|'auto' to choose engines."
+        "Use action='switch_provider' with provider='ego'|'chrome'|'auto' to choose engines."
     ),
-    "brief": "Unified browser control (Ego Lite & Chrome): observe, click, type, navigate, spaces, status.",
+    "brief": "Unified browser control (Ego Lite & Google Chrome): observe, click, type, navigate, spaces, status.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
@@ -512,7 +543,8 @@ TOOL = {
             "tab_index": {"type": "INTEGER", "description": "Tab index for switch_tab or close_tab."},
             "space_id": {"type": "STRING", "description": "Target task space identifier for space operations."},
             "name": {"type": "STRING", "description": "Name for new space creation."},
-            "provider": {"type": "STRING", "description": "Target engine name: 'ego' | 'chrome' | 'edge' | 'cdp' | 'auto'. Ask user if not specified."},
+            "provider": {"type": "STRING", "description": "Target engine name: 'ego' | 'chrome' | 'auto'. Note: Microsoft Edge is not supported."},
+            "foreground": {"type": "BOOLEAN", "description": "Whether to perform the task in the foreground (True) or background (False). Defaults to False (background in Ego) unless Ego is explicitly mentioned."},
             "enable_som": {"type": "BOOLEAN", "description": "Whether to inject Set-of-Mark numbered visual overlays."},
         },
         "required": ["action"],

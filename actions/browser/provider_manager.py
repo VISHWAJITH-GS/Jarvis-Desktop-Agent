@@ -47,35 +47,29 @@ class BrowserProviderManager:
             return cls._instance
 
     def _init_providers(self) -> None:
-        """Initialize provider registry based on system and config."""
+        """Initialize provider registry based on system and config (Ego and Chrome strictly, no Edge)."""
         # 1. Ego(lite) provider
         try:
             self._providers["ego"] = EgoLiteProvider()
         except Exception as e:
             logger.warning(f"Failed to instantiate EgoLiteProvider: {e}")
 
-        # 2. CDP providers (Chrome & Edge)
-        configured_engine = config_manager.get_browser_engine() or "chrome"
+        # 2. Chrome CDP provider (Edge is disallowed per strict browser policy)
         try:
             self._providers["chrome"] = CDPProvider(engine="chrome")
         except Exception as e:
             logger.warning(f"Failed to instantiate Chrome CDPProvider: {e}")
 
-        try:
-            self._providers["edge"] = CDPProvider(engine="edge")
-        except Exception as e:
-            logger.warning(f"Failed to instantiate Edge CDPProvider: {e}")
-
-        # Default alias 'cdp' maps to configured engine
-        if configured_engine in self._providers:
-            self._providers["cdp"] = self._providers[configured_engine]
-        elif "chrome" in self._providers:
+        # Default alias 'cdp' strictly maps to chrome
+        if "chrome" in self._providers:
             self._providers["cdp"] = self._providers["chrome"]
 
         # Read config
         cfg = config_manager.get_browser_provider_config()
         self._mode = cfg.get("mode", "auto").lower()
         preferred = cfg.get("preferred", "ego").lower()
+        if preferred in ("edge", "msedge"):
+            preferred = "ego"
         self._active_provider_name = preferred
 
     # ── Provider Resolution & Selection ───────────────────────────────────────
@@ -83,6 +77,17 @@ class BrowserProviderManager:
     def get_provider(self, name: Optional[str] = None) -> BrowserProvider:
         """Retrieve a specific provider by name."""
         target = (name or self._active_provider_name or "ego").lower()
+        if target in ("edge", "msedge"):
+            raise RuntimeError("Microsoft Edge is disabled. Jarvis is restricted to only Ego and Chrome.")
+        if target in self._providers:
+            return self._providers[target]
+        if "ego" in self._providers:
+            return self._providers["ego"]
+        if "chrome" in self._providers:
+            return self._providers["chrome"]
+        if "cdp" in self._providers:
+            return self._providers["cdp"]
+        raise RuntimeError(f"No valid browser provider registered for '{target}'.")
         if target in self._providers:
             return self._providers[target]
         if "ego" in self._providers:
@@ -154,8 +159,10 @@ class BrowserProviderManager:
     def set_provider(self, name: str) -> str:
         """Explicitly switch active browser provider (sets manual mode)."""
         clean = name.strip().lower()
-        if clean not in self._providers and clean not in ("auto", "ego", "chrome", "edge", "cdp"):
-            return f"Invalid provider '{name}'. Available: auto, ego, chrome, edge, cdp."
+        if clean in ("edge", "msedge"):
+            return "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome."
+        if clean not in self._providers and clean not in ("auto", "ego", "chrome", "cdp"):
+            return f"Invalid provider '{name}'. Available: auto, ego, chrome."
 
         with self._lock:
             if clean == "auto":

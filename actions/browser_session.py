@@ -41,56 +41,38 @@ def get_default_cdp_url(engine: str = "chrome") -> str:
 
 
 def locate_browser_executable(engine: str = "chrome") -> str:
-    """Locate Chrome or Edge executable per operating system, raising a clear error if not installed."""
+    """Locate Chrome executable per operating system, raising a clear error if not installed."""
     import platform
     import shutil
     from pathlib import Path
 
     eng = (engine or "chrome").lower().strip()
+    if eng in ("edge", "msedge"):
+        raise RuntimeError("Microsoft Edge is disabled. Jarvis is restricted to only Google Chrome and Ego.")
+
     sys_name = platform.system()
 
     candidates: list[str] = []
-    if eng == "edge":
-        if sys_name == "Windows":
-            candidates = [
-                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-                os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
-            ]
-        elif sys_name == "Darwin":
-            candidates = [
-                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            ]
-        else:
-            candidates = [
-                "/usr/bin/microsoft-edge",
-                "/usr/bin/microsoft-edge-stable",
-                "/usr/bin/microsoft-edge-dev",
-            ]
-        which_path = shutil.which("msedge") or shutil.which("microsoft-edge")
-        if which_path:
-            candidates.insert(0, which_path)
-    else:  # chrome
-        if sys_name == "Windows":
-            candidates = [
-                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-                os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
-            ]
-        elif sys_name == "Darwin":
-            candidates = [
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            ]
-        else:
-            candidates = [
-                "/usr/bin/google-chrome",
-                "/usr/bin/google-chrome-stable",
-                "/usr/bin/chromium-browser",
-                "/usr/bin/chromium",
-            ]
-        which_path = shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
-        if which_path:
-            candidates.insert(0, which_path)
+    if sys_name == "Windows":
+        candidates = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+        ]
+    elif sys_name == "Darwin":
+        candidates = [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ]
+    else:
+        candidates = [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/chromium",
+        ]
+    which_path = shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
+    if which_path:
+        candidates.insert(0, which_path)
 
     for p in candidates:
         if p and os.path.isfile(p):
@@ -98,7 +80,7 @@ def locate_browser_executable(engine: str = "chrome") -> str:
 
     raise RuntimeError(
         f"Could not locate executable for browser engine '{eng}'. "
-        f"Please verify that Google Chrome (or Microsoft Edge) is installed on this machine, "
+        f"Please verify that Google Chrome is installed on this machine, "
         f"or update 'browser_engine' in your configuration."
     )
 

@@ -30,16 +30,23 @@ class TestBrowserAndAppLaunching(unittest.TestCase):
             self.assertIn("--remote-debugging-port=9222", extra_args)
             self.assertTrue(any("--user-data-dir=" in arg for arg in extra_args))
 
-    def test_edge_resolution_and_cdp_flags(self):
-        """Requesting 'edge' or 'msedge' must resolve to Edge executable with CDP port 9222."""
-        with patch("os.path.exists") as mock_exists:
-            mock_exists.side_effect = lambda p: "Microsoft\\Edge" in p or "User Data" in p
+    def test_edge_resolution_disabled(self):
+        """Requesting 'edge' or 'msedge' must NOT resolve because Edge is disabled (only Ego or Chrome allowed)."""
+        cmd, extra_args = _resolve_windows_known_app("msedge")
+        self.assertIsNone(cmd)
+        self.assertEqual(extra_args, [])
 
-            cmd, extra_args = _resolve_windows_known_app("msedge")
-            self.assertIsNotNone(cmd)
-            self.assertTrue(any("msedge.exe" in part.lower() for part in cmd))
-            self.assertFalse(any("chrome.exe" in part.lower() for part in cmd))
-            self.assertIn("--remote-debugging-port=9222", extra_args)
+        from actions.open_app import open_app
+        res = open_app(parameters={"app_name": "msedge"})
+        self.assertIn("Microsoft Edge is disabled", res)
+
+    def test_ego_resolution_and_launch(self):
+        """Requesting 'ego' resolves to Ego GUI executable."""
+        with patch("actions.browser.ego_provider.locate_ego_gui_executable", return_value=r"C:\Program Files\Citro Labs\ego lite\Application\ego.exe"):
+            with patch("os.path.exists", return_value=True):
+                cmd, extra_args = _resolve_windows_known_app("ego")
+                self.assertIsNotNone(cmd)
+                self.assertTrue(any("ego.exe" in part.lower() for part in cmd))
 
     def test_idle_resolution(self):
         """Requesting 'idle' must resolve to pythonw -m idlelib."""

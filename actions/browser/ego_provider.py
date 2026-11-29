@@ -36,6 +36,7 @@ def locate_ego_executable() -> Optional[str]:
         candidates = [
             Path(os.environ.get("LOCALAPPDATA", "")) / ".." / ".local" / "share" / "ego" / "active_version_dir" / "ego-browser.exe",
             Path.home() / ".local" / "share" / "ego" / "active_version_dir" / "ego-browser.exe",
+            Path(os.environ.get("PROGRAMFILES", "C:\\Program Files")) / "Citro Labs" / "ego lite" / "Application" / "0.6.4.22" / "ego-browser.exe",
             Path(os.environ.get("PROGRAMFILES", "C:\\Program Files")) / "Ego" / "ego-browser.exe",
             Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "ego" / "ego-browser.exe",
         ]
@@ -50,6 +51,45 @@ def locate_ego_executable() -> Optional[str]:
     return None
 
 
+def locate_ego_gui_executable() -> Optional[str]:
+    """Find ego.exe (Ego Lite GUI browser application) on the system."""
+    which_path = shutil.which("ego")
+    if which_path:
+        return str(Path(which_path).resolve())
+
+    # Check next to ego-browser executable
+    cli_exe = locate_ego_executable()
+    if cli_exe:
+        cli_p = Path(cli_exe)
+        candidates_near = [
+            cli_p.parent / "ego.exe",
+            cli_p.parent.parent / "ego.exe",
+            cli_p.parent.parent.parent / "ego.exe",
+        ]
+        for c in candidates_near:
+            try:
+                if c.is_file():
+                    return str(c.resolve())
+            except Exception:
+                pass
+
+    if platform.system() == "Windows":
+        candidates = [
+            Path(os.environ.get("PROGRAMFILES", "C:\\Program Files")) / "Citro Labs" / "ego lite" / "Application" / "ego.exe",
+            Path(os.environ.get("PROGRAMFILES(X86)", "C:\\Program Files (x86)")) / "Citro Labs" / "ego lite" / "Application" / "ego.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "ego" / "ego.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Citro Labs" / "ego lite" / "Application" / "ego.exe",
+        ]
+        for c in candidates:
+            try:
+                if c.is_file():
+                    return str(c.resolve())
+            except Exception:
+                continue
+
+    return None
+
+
 class EgoLiteProvider(BrowserProvider):
     """
     Ego(lite) Browser Automation Engine.
@@ -58,6 +98,8 @@ class EgoLiteProvider(BrowserProvider):
 
     def __init__(self, executable_path: Optional[str] = None):
         self._exe = executable_path or locate_ego_executable()
+        self._gui_exe: Optional[str] = locate_ego_gui_executable()
+        self._is_foreground: bool = False
         self._active_space_id: Optional[int | str] = None
         self._active_space_name: str = "JARVIS Workspace"
         self._active_page_label: str = "p1"
@@ -75,6 +117,16 @@ class EgoLiteProvider(BrowserProvider):
     @property
     def executable(self) -> Optional[str]:
         return self._exe
+
+    @property
+    def is_foreground(self) -> bool:
+        return self._is_foreground
+
+    @is_foreground.setter
+    def is_foreground(self, val: bool) -> None:
+        self._is_foreground = bool(val)
+        if self._is_foreground:
+            self.bring_to_foreground()
 
     @property
     def is_connected(self) -> bool:
@@ -412,6 +464,9 @@ console.log("===EGO_OBS_END===");
         if not url_clean.startswith(("http://", "https://", "about:", "file://")):
             url_clean = f"https://{url_clean}"
 
+        if self._is_foreground:
+            self.bring_to_foreground(url=url_clean)
+
         url_repr = json.dumps(url_clean)
         script = f"""
 {self._build_space_preamble()}
@@ -728,8 +783,52 @@ console.log("WAITED");
         self._run_script(script, timeout=sec + 5.0)
         return f"Waited {sec:.1f}s in Ego Space #{self._active_space_id}."
 
+    def bring_to_foreground(self, url: Optional[str] = None) -> bool:
+        """Launch or bring the Ego Lite browser GUI window to the foreground."""
+        self._is_foreground = True
+        if not self._gui_exe:
+            self._gui_exe = locate_ego_gui_executable()
+
+        # Try bringing existing Ego window to front if available
+        try:
+            import win32gui, win32con
+            found_hwnds = []
+
+            def _enum_cb(hwnd, _):
+                if win32gui.IsWindowVisible(hwnd):
+                    text = win32gui.GetWindowText(hwnd).lower()
+                    if "ego" in text or "citro" in text:
+                        found_hwnds.append(hwnd)
+                return True
+
+            win32gui.EnumWindows(_enum_cb, None)
+            if found_hwnds:
+                h = found_hwnds[0]
+                win32gui.ShowWindow(h, win32con.SW_RESTORE)
+                win32gui.SetForegroundWindow(h)
+                return True
+        except Exception as e:
+            logger.debug(f"Could not focus existing Ego window: {e}")
+
+        # If not already running as visible window, launch GUI
+        if self._gui_exe and Path(self._gui_exe).is_file():
+            try:
+                cmd = [self._gui_exe]
+                if url:
+                    cmd.append(url)
+                subprocess.Popen(cmd, shell=False)
+                return True
+            except Exception as e:
+                logger.error(f"Failed to launch Ego GUI executable: {e}")
+
+        # Fallback to waking background app if GUI not directly found
+        return self.open_browser(headed=False)
+
     def open_browser(self, headed: bool = True) -> bool:
         """Launch or wake Ego Lite app."""
+        if headed:
+            return self.bring_to_foreground()
+
         if not self._exe:
             self._exe = locate_ego_executable()
         if not self._exe:

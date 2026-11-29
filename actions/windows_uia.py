@@ -1080,6 +1080,31 @@ def _get_chrome_window() -> Optional[Any]:
     return None
 
 
+def _get_ego_window() -> Optional[Any]:
+    """Find active or top Ego Lite browser window."""
+    if not is_available():
+        return None
+    desktop = get_desktop()
+    if not desktop:
+        return None
+    try:
+        active = get_active_window()
+        if active.get("status") == "success":
+            proc = active.get("process_name", "").lower()
+            if "ego" in proc:
+                return active.get("wrapper")
+        windows = desktop.windows(process_name="ego.exe", visible_only=True)
+        if windows:
+            return windows[0]
+        for w in desktop.windows(visible_only=True):
+            txt = w.window_text().lower()
+            if "ego" in txt or "citro" in txt:
+                return w
+    except Exception:
+        pass
+    return None
+
+
 def find_window_by_name(name: str) -> Optional[Any]:
     """Find a top-level window by title or process substring."""
     if not is_available():

@@ -114,21 +114,17 @@ def _resolve_windows_known_app(app_name: str) -> tuple[list[str] | None, list[st
                 cmd = build_browser_launch_command(path, profile_dir, port, engine="chrome")
                 return [path], cmd[1:]
 
-    # 2. Microsoft Edge
-    if clean in ("msedge", "edge", "microsoft edge"):
-        from memory import config_manager
-        from actions.browser_session import build_browser_launch_command, get_default_cdp_port
+    # 2. Ego Browser (Citro Labs Ego Lite GUI)
+    if clean in ("ego", "ego browser", "ego lite", "egobrowser"):
+        from actions.browser.ego_provider import locate_ego_gui_executable
 
-        for path in (
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        ):
-            if os.path.exists(path):
-                profile_dir = config_manager.get_default_browser_profile_dir("edge")
-                os.makedirs(profile_dir, exist_ok=True)
-                port = 9222
-                cmd = build_browser_launch_command(path, profile_dir, port, engine="edge")
-                return [path], cmd[1:]
+        gui_path = locate_ego_gui_executable()
+        if gui_path and os.path.exists(gui_path):
+            return [gui_path], []
+
+    # 3. Microsoft Edge (Disabled per strict policy: only Ego and Chrome allowed)
+    if clean in ("msedge", "edge", "microsoft edge"):
+        return None, []
 
     # 3. Python IDLE
     if clean in ("idle", "python idle", "idle python", "idle3"):
@@ -193,7 +189,7 @@ def _launch_windows(app_name: str) -> bool:
     resolved = shutil.which(app_name)
     extra_args = []
     if "msedge" in app_name.lower() or (resolved and "msedge" in resolved.lower()):
-        extra_args = ["--remote-debugging-port=9222"]
+        return False
     elif "chrome" in app_name.lower() or (resolved and "chrome" in resolved.lower()):
         extra_args = ["--remote-debugging-port=9222", "--remote-allow-origins=*"]
 
@@ -397,6 +393,27 @@ def open_app(parameters=None, response=None, player=None, session_memory=None) -
         )
 
     clean_spoken = spoken.lower().strip()
+    if clean_spoken in ("msedge", "edge", "microsoft edge", "microsoft-edge"):
+        return outcome.failed("open_app", "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome.")
+
+    if clean_spoken in ("ego", "ego browser", "ego lite", "egobrowser"):
+        try:
+            from actions.browser import get_browser_provider_manager
+
+            mgr = get_browser_provider_manager()
+            ego_prov = mgr.get_provider("ego")
+            if hasattr(ego_prov, "bring_to_foreground"):
+                ego_prov.bring_to_foreground()
+            _log(player, "JARVIS: Ego browser opened in foreground.")
+            return outcome.done(
+                "open_app",
+                "Ego browser opened in foreground.",
+                app="Ego",
+                verified=True,
+            )
+        except Exception as e:
+            logger.debug(f"[open_app] Ego launch error: {e}")
+
     if clean_spoken in ("whatsapp", "whatsapp web", "whatsapp desktop", "whatsappweb", "wapp", "wp"):
         try:
             from plugins import _whatsapp_web

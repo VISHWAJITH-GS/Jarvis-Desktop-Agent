@@ -90,28 +90,11 @@ def hide_window_by_pid(pid: int) -> int:
     return hidden_count
 
 
-def locate_worker_browser_executable(preferred_engine: str = "edge") -> str:
-    """Locate Microsoft Edge or Chrome executable for background worker."""
+def locate_worker_browser_executable(preferred_engine: str = "chrome") -> str:
+    """Locate Google Chrome executable for background worker (Edge is disabled)."""
     sys_name = platform.system()
     candidates: List[str] = []
 
-    if preferred_engine.lower() == "edge":
-        if sys_name == "Windows":
-            candidates = [
-                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-                os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
-            ]
-        elif sys_name == "Darwin":
-            candidates = ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
-        else:
-            candidates = ["/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"]
-
-        w = shutil.which("msedge") or shutil.which("microsoft-edge")
-        if w:
-            candidates.insert(0, w)
-
-    # Fallback to Chrome
     if sys_name == "Windows":
         candidates.extend([
             r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -132,7 +115,7 @@ def locate_worker_browser_executable(preferred_engine: str = "edge") -> str:
             return str(Path(p).resolve())
 
     # Return first plausible name as fallback
-    return "msedge.exe" if sys_name == "Windows" else "google-chrome"
+    return "chrome.exe" if sys_name == "Windows" else "google-chrome"
 
 
 # ── Detached Background Browser Manager ──────────────────────────────────────
