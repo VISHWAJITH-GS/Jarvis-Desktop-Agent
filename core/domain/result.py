@@ -110,7 +110,11 @@ class ActionResult:
         return cls(status=STATUS_BLOCKED, action=action, success=False, verified=False, message=message, data=data or {})
 
     def to_speech_text(self) -> str:
-        return self.message or self.error or self.status
+        if self.message:
+            return self.message
+        if self.status == STATUS_FAILED:
+            return f"Action '{self.action}' failed: {self.error or 'unknown failure.'}"
+        return self.error or self.status
 
 
 def normalize_legacy_return(raw: Any, action: str) -> tuple[ActionResult, bool]:

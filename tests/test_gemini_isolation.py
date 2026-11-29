@@ -49,5 +49,17 @@ def test_google_genai_import_boundary():
     assert not violations, f"Unauthorized google.genai usage in: {violations}"
 
 
-def test_allowlist_can_only_shrink():
-    assert len(_PINNED_ALLOWLIST) <= 10
+def test_allowlist_is_exact_pinned_set():
+    expected = frozenset({
+        "core/gemini.py",
+        "core/live_session.py",
+        "core/session_audio.py",
+        "core/tool_dispatcher.py",
+        "core/dispatcher.py",
+        "actions/code_helper.py",
+        "actions/computer_control.py",
+        "actions/flight_finder.py",
+        "actions/visual_verifier.py",
+        "actions/youtube_video.py",
+    })
+    assert _PINNED_ALLOWLIST == expected
