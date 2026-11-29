@@ -28,6 +28,13 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from threading import Lock
+
+_LEGACY_RETURN_COUNTS: dict[str, int] = {}
+
+
+def get_legacy_return_counts() -> dict[str, int]:
+    """Return per-tool counts of legacy raw str/dict returns."""
+    return dict(_LEGACY_RETURN_COUNTS)
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from core import outcome
@@ -1620,7 +1627,12 @@ class ActionExecutionGuard:
             try:
                 raw = _call_handler_safe(handler, clean_params, ctx)
                 dur = (time.monotonic() - start_time) * 1000
-                res = outcome.normalize_result(raw, action_name=name, duration_ms=dur)
+                from core.domain.result import normalize_legacy_return
+                norm_res, is_legacy = normalize_legacy_return(raw, name)
+                if is_legacy:
+                    _LEGACY_RETURN_COUNTS[name] = _LEGACY_RETURN_COUNTS.get(name, 0) + 1
+                    _log(f"[LegacyReturn] tool={name} count={_LEGACY_RETURN_COUNTS[name]}")
+                res = outcome.normalize_result(norm_res, action_name=name, duration_ms=dur)
                 log_permission_decision(perm_id, name, "ALLOWED", "Human confirmed execution")
                 log_action_audit(name, clean_params, "authorized", res.status, res.verified, res.error)
                 return res
@@ -1650,7 +1662,12 @@ class ActionExecutionGuard:
             try:
                 raw = _call_handler_safe(handler, clean_params, ctx)
                 dur = (time.monotonic() - start_time) * 1000
-                res = outcome.normalize_result(raw, action_name=name, duration_ms=dur)
+                from core.domain.result import normalize_legacy_return
+                norm_res, is_legacy = normalize_legacy_return(raw, name)
+                if is_legacy:
+                    _LEGACY_RETURN_COUNTS[name] = _LEGACY_RETURN_COUNTS.get(name, 0) + 1
+                    _log(f"[LegacyReturn] tool={name} count={_LEGACY_RETURN_COUNTS[name]}")
+                res = outcome.normalize_result(norm_res, action_name=name, duration_ms=dur)
                 log_permission_decision(perm_id, name, "ALLOWED", f"task_scope_{active_scope.scope_id}")
                 log_action_audit(name, clean_params, f"task_scope_{active_scope.scope_id}", res.status, res.verified, res.error)
                 return res
@@ -1679,7 +1696,12 @@ class ActionExecutionGuard:
             try:
                 raw = _call_handler_safe(handler, clean_params, ctx)
                 dur = (time.monotonic() - start_time) * 1000
-                res = outcome.normalize_result(raw, action_name=name, duration_ms=dur)
+                from core.domain.result import normalize_legacy_return
+                norm_res, is_legacy = normalize_legacy_return(raw, name)
+                if is_legacy:
+                    _LEGACY_RETURN_COUNTS[name] = _LEGACY_RETURN_COUNTS.get(name, 0) + 1
+                    _log(f"[LegacyReturn] tool={name} count={_LEGACY_RETURN_COUNTS[name]}")
+                res = outcome.normalize_result(norm_res, action_name=name, duration_ms=dur)
                 log_permission_decision(perm_id, name, "ALLOWED", "Policy ALLOW or Immediate action")
                 log_action_audit(name, clean_params, str(risk_tier.value), res.status, res.verified, res.error)
                 return res
