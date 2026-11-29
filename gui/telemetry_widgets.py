@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import (
     QEasingCurve,
+    QModelIndex,
     QPoint,
     QPointF,
     QPropertyAnimation,
@@ -54,7 +55,9 @@ from PyQt6.QtGui import (
     QRadialGradient,
 )
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QFrame,
+    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -64,6 +67,8 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSplitter,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -77,75 +82,69 @@ from core.telemetry_service import TelemetryEventBus, get_event_bus
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Design System & Palette Constants
+# Design System, Palette & Temperature Thresholds (JARVIS Red Identity)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Dark glassmorphic palette
-BG_COLOR = "#07090f"
-CARD_BG = "rgba(255, 255, 255, 0.04)"
-CARD_BORDER = "rgba(255, 255, 255, 0.08)"
-CARD_BORDER_COLOR = QColor(255, 255, 255, 20)
-CARD_BG_COLOR = QColor(13, 17, 28, 210)
+BG_COLOR = "#0a0508"
+CARD_BG = "rgba(255, 255, 255, 0.03)"
+CARD_BORDER = "rgba(255, 40, 70, 0.35)"
+CARD_BORDER_COLOR = QColor(255, 40, 70, 90)
+CARD_BG_COLOR = QColor(20, 8, 12, 220)
 CARD_RADIUS = 14
 
-# Neon accents (Restrained palette: cyan, violet, amber. Red reserved ONLY for critical/warning)
-ACCENT_CYAN = QColor(34, 211, 238)      # #22d3ee (Normal load 0-60%)
-ACCENT_VIOLET = QColor(167, 139, 250)   # #a78bfa (Memory / upload accent)
-ACCENT_AMBER = QColor(251, 191, 36)     # #fbbf24 (Elevated load 60-85%)
-ACCENT_RED = QColor(244, 63, 94)        # #f43f5e (Critical load 85-100% only)
-ACCENT_GREEN = QColor(16, 185, 129)     # #10b981 (Success / online)
+# Brand Red Palette
+ACCENT_RED_BRAND = QColor("#ff2d55")   # Primary brand red
+ACCENT_RED_DARK = QColor("#7f1d2d")    # Dark red for gradients
+ACCENT_YELLOW = QColor("#fbbf24")      # Memory chart series & WARM state
+ACCENT_BLUE = QColor("#3b82f6")        # GPU chart series
+ACCENT_GREEN = QColor("#22c55e")       # COOL temperature & success
+ACCENT_RED = QColor("#ef4444")         # HOT temperature & critical warning
 
 TEXT_PRIMARY = "#f8fafc"
-TEXT_MUTED = "#94a3b8"
-TEXT_DIM = "#64748b"
+TEXT_MUTED = "#ff2d55"
+TEXT_DIM = "#c48b97"
+
+# Editable temperature thresholds (°C) with hysteresis (°C)
+TEMP_THRESHOLDS: Dict[str, Any] = {
+    "cpu": {"warm": 60.0, "hot": 80.0, "hysteresis": 2.0},
+    "gpu": {"warm": 60.0, "hot": 78.0, "hysteresis": 2.0},
+    "colors": {
+        "cool": QColor("#22c55e"),
+        "warm": QColor("#fbbf24"),
+        "hot": QColor("#ef4444"),
+    },
+}
 
 
-def sans_font(size: float | int, bold: bool = False, letter_spacing: float = 0.0) -> QFont:
-    """Clean geometric sans font for labels and titles (Segoe UI / Inter)."""
+def sans_font(px_size: float | int, bold: bool = False, letter_spacing: float = 0.0) -> QFont:
+    """Clean geometric sans font using exact pixel sizes (minimum 12 px)."""
     f = QFont("Segoe UI")
-    if isinstance(size, float):
-        f.setPointSizeF(size)
-    else:
-        f.setPointSize(int(size))
+    f.setPixelSize(max(12, int(round(px_size))))
     f.setBold(bold)
     if letter_spacing > 0.0:
         f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, letter_spacing)
     return f
 
 
-def mono_font(size: float | int, bold: bool = False) -> QFont:
-    """Clean monospace font for numbers and metrics (Consolas / JetBrains Mono)."""
+def mono_font(px_size: float | int, bold: bool = False) -> QFont:
+    """Clean monospace font using exact pixel sizes (minimum 12 px)."""
     f = QFont("Consolas")
-    if isinstance(size, float):
-        f.setPointSizeF(size)
-    else:
-        f.setPointSize(int(size))
+    f.setPixelSize(max(12, int(round(px_size))))
     f.setBold(bold)
     return f
 
 
 def load_color(pct: float) -> QColor:
     """
-    Smoothly interpolate color based on load percentage:
-      0  - 60%: Cyan (#22d3ee)
-      60 - 85%: Cyan blending into Amber (#fbbf24)
-      85 - 100%: Amber blending into Warning Red (#f43f5e)
+    Smoothly interpolate across JARVIS red gradient based on load percentage:
+      0% -> Dark Red (#7f1d2d)
+      100% -> Bright Red (#ff2d55)
     """
-    val = max(0.0, min(100.0, float(pct)))
-    if val <= 60.0:
-        return ACCENT_CYAN
-    elif val <= 85.0:
-        t = (val - 60.0) / 25.0
-        r = int(ACCENT_CYAN.red() + t * (ACCENT_AMBER.red() - ACCENT_CYAN.red()))
-        g = int(ACCENT_CYAN.green() + t * (ACCENT_AMBER.green() - ACCENT_CYAN.green()))
-        b = int(ACCENT_CYAN.blue() + t * (ACCENT_AMBER.blue() - ACCENT_CYAN.blue()))
-        return QColor(r, g, b)
-    else:
-        t = (val - 85.0) / 15.0
-        r = int(ACCENT_AMBER.red() + t * (ACCENT_RED.red() - ACCENT_AMBER.red()))
-        g = int(ACCENT_AMBER.green() + t * (ACCENT_RED.green() - ACCENT_AMBER.green()))
-        b = int(ACCENT_AMBER.blue() + t * (ACCENT_RED.blue() - ACCENT_AMBER.blue()))
-        return QColor(r, g, b)
+    t = max(0.0, min(1.0, float(pct) / 100.0))
+    r = int(ACCENT_RED_DARK.red() + t * (ACCENT_RED_BRAND.red() - ACCENT_RED_DARK.red()))
+    g = int(ACCENT_RED_DARK.green() + t * (ACCENT_RED_BRAND.green() - ACCENT_RED_DARK.green()))
+    b = int(ACCENT_RED_DARK.blue() + t * (ACCENT_RED_BRAND.blue() - ACCENT_RED_DARK.blue()))
+    return QColor(r, g, b)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -154,9 +153,7 @@ def load_color(pct: float) -> QColor:
 
 class StatCard(QFrame):
     """
-    Dark glassmorphic container with rounded corners (14-16px),
-    rgba(255,255,255,0.04) fill, 1px border rgba(255,255,255,0.08),
-    and soft glow/shadow.
+    Dark glassmorphic container with JARVIS red border.
     """
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -177,15 +174,11 @@ class StatCard(QFrame):
 class RadialGauge(QWidget):
     """
     Circular (radial) gauge with smooth QPainter rendering:
-    - Large bold percentage in the center
-    - Muted uppercase label at the top
-    - Small detail text (GHz, GB, °C) underneath
-    - Smooth color interpolation (cyan -> amber -> red)
-    - Animated value changes using QPropertyAnimation (easing, never jumping)
-    - Soft glow around the value arc
-    - Optional mini thermometer / colored chip for temperatures
-    - Optional mini-core load bars for multi-core CPU
-    - Graceful fallback for missing data (shows 'N/A')
+    - Large bold percentage in the center (30 px)
+    - Uppercase title at the top (15 px bold)
+    - Sub-label underneath (14 px: MHz, GB)
+    - Temperature readout (20 px bold) + COOL/WARM/HOT chip (12 px) on CPU & GPU cards
+    - Smooth QPropertyAnimation for both value arc and temperature-driven card color
     """
 
     def __init__(
@@ -194,6 +187,7 @@ class RadialGauge(QWidget):
         sub_text: str = "--",
         parent: Optional[QWidget] = None,
         show_temp_chip: bool = False,
+        temp_role: Optional[str] = None,
     ):
         super().__init__(parent)
         self._title = title.upper()
@@ -202,17 +196,25 @@ class RadialGauge(QWidget):
         self._anim_value = 0.0
         self._is_na = False
         self._show_temp_chip = show_temp_chip
+        self._temp_role = temp_role or (title.lower() if title.lower() in ("cpu", "gpu") and show_temp_chip else None)
         self._temp_c = -1.0
+        self._temp_state = "neutral"  # "neutral" | "cool" | "warm" | "hot"
         self._mini_bars: List[float] = []
 
-        self.setMinimumSize(110, 125)
+        self._card_color = QColor(ACCENT_RED_BRAND)
+        self.setMinimumSize(155, 225 if show_temp_chip else 185)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.setStyleSheet("background: transparent;")
 
-        # Property animation for smooth transitions
+        # Property animation for smooth value transitions
         self._anim = QPropertyAnimation(self, b"animated_value", self)
         self._anim.setDuration(350)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        # Property animation for smooth temperature card color transitions
+        self._color_anim = QPropertyAnimation(self, b"card_color", self)
+        self._color_anim.setDuration(450)
+        self._color_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
     @pyqtProperty(float)
     def animated_value(self) -> float:
@@ -221,6 +223,17 @@ class RadialGauge(QWidget):
     @animated_value.setter
     def animated_value(self, val: float):
         self._anim_value = max(0.0, min(100.0, float(val)))
+        self.update()
+
+    @pyqtProperty(QColor)
+    def card_color(self) -> QColor:
+        return self._card_color
+
+    @card_color.setter
+    def card_color(self, col: QColor):
+        self._card_color = QColor(col)
+        if hasattr(self, "_glow_fx") and self._glow_fx is not None:
+            self._glow_fx.setColor(QColor(self._card_color.red(), self._card_color.green(), self._card_color.blue(), 80))
         self.update()
 
     def set_value(self, val: float, sub_text: Optional[str] = None, is_na: bool = False):
@@ -247,9 +260,47 @@ class RadialGauge(QWidget):
         else:
             self.update()
 
+    def _resolve_temp_state(self, temp_c: float) -> str:
+        if temp_c < 0 or self._temp_role not in TEMP_THRESHOLDS:
+            return "neutral"
+        cfg = TEMP_THRESHOLDS[self._temp_role]
+        warm_t = float(cfg["warm"])
+        hot_t = float(cfg["hot"])
+        hyst = float(cfg.get("hysteresis", 2.0))
+        cur = self._temp_state
+
+        if cur == "hot":
+            if temp_c < (hot_t - hyst):
+                return "cool" if temp_c < (warm_t - hyst) else "warm"
+            return "hot"
+        elif cur == "warm":
+            if temp_c >= hot_t:
+                return "hot"
+            if temp_c < (warm_t - hyst):
+                return "cool"
+            return "warm"
+        else:  # "cool" or "neutral"
+            if temp_c >= hot_t:
+                return "hot"
+            if temp_c >= warm_t:
+                return "warm"
+            return "cool"
+
     def set_temp(self, temp_c: float):
-        self._temp_c = temp_c
-        self.update()
+        self._temp_c = float(temp_c)
+        new_state = self._resolve_temp_state(self._temp_c)
+        if new_state != self._temp_state:
+            self._temp_state = new_state
+            if new_state in TEMP_THRESHOLDS["colors"]:
+                target_col = QColor(TEMP_THRESHOLDS["colors"][new_state])
+            else:
+                target_col = QColor(ACCENT_RED_BRAND)
+            self._color_anim.stop()
+            self._color_anim.setStartValue(self._card_color)
+            self._color_anim.setEndValue(target_col)
+            self._color_anim.start()
+        else:
+            self.update()
 
     def set_mini_bars(self, bars: List[float]):
         self._mini_bars = list(bars)
@@ -263,41 +314,57 @@ class RadialGauge(QWidget):
         w = self.width()
         h = self.height()
 
-        # Glass card background
+        # Card background & border (temperature-driven on CPU/GPU, neutral red on RAM/VRAM)
         card_rect = QRectF(0, 0, w, h)
-        painter.setBrush(QBrush(CARD_BG_COLOR))
-        painter.setPen(QPen(CARD_BORDER_COLOR, 1))
-        painter.drawRoundedRect(card_rect.adjusted(0.5, 0.5, -0.5, -0.5), CARD_RADIUS, CARD_RADIUS)
+        is_temp_active = self._show_temp_chip and self._temp_state in ("cool", "warm", "hot")
+        if is_temp_active:
+            c = self._card_color
+            # Blend ~10% of state color into dark base (#0a0508)
+            bg_col = QColor(
+                int(10 * 0.90 + c.red() * 0.10),
+                int(5 * 0.90 + c.green() * 0.10),
+                int(8 * 0.90 + c.blue() * 0.10),
+                235,
+            )
+            border_pen = QPen(c, 1.5)
+            title_col = c
+        else:
+            bg_col = CARD_BG_COLOR
+            border_pen = QPen(CARD_BORDER_COLOR, 1.0)
+            title_col = ACCENT_RED_BRAND
 
-        # 1. Section Title (small, uppercase, letter-spaced)
-        painter.setFont(sans_font(7, bold=True, letter_spacing=1.2))
-        painter.setPen(QColor(TEXT_MUTED))
-        painter.drawText(QRectF(8, 8, w - 16, 16), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self._title)
+        painter.setBrush(QBrush(bg_col))
+        painter.setPen(border_pen)
+        painter.drawRoundedRect(card_rect.adjusted(1.0, 1.0, -1.0, -1.0), CARD_RADIUS, CARD_RADIUS)
+
+        # 1. Gauge Title (15 px bold)
+        painter.setFont(sans_font(15, bold=True, letter_spacing=1.2))
+        painter.setPen(title_col)
+        painter.drawText(QRectF(12, 12, w - 24, 20), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self._title)
 
         # 2. Radial Arc Dimensions
         cx = w / 2.0
-        cy = 58.0
-        radius = min(36.0, (w - 28) / 2.0)
-        track_width = 5.5
+        cy = 82.0
+        radius = min(46.0, (w - 36) / 2.0)
+        track_width = 6.5
         arc_rect = QRectF(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
 
-        # 240° sweep arc: starts at 210° (bottom-left) and sweeps -240° clockwise to -30° (bottom-right)
         start_angle = 210 * 16
         total_span = -240 * 16
 
-        # Draw background track arc
-        track_pen = QPen(QColor(255, 255, 255, 18), track_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        # Background track arc
+        track_pen = QPen(QColor(255, 255, 255, 20), track_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(track_pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawArc(arc_rect, start_angle, total_span)
 
         if not self._is_na and self._anim_value > 0.0:
-            val_col = load_color(self._anim_value)
+            val_col = self._card_color if is_temp_active else load_color(self._anim_value)
             value_span = int(total_span * (self._anim_value / 100.0))
 
             # Soft glow under-arc
-            glow_col = QColor(val_col.red(), val_col.green(), val_col.blue(), 40)
-            glow_pen = QPen(glow_col, track_width + 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            glow_col = QColor(val_col.red(), val_col.green(), val_col.blue(), 45)
+            glow_pen = QPen(glow_col, track_width + 5.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             painter.setPen(glow_pen)
             painter.drawArc(arc_rect, start_angle, value_span)
 
@@ -306,67 +373,50 @@ class RadialGauge(QWidget):
             painter.setPen(val_pen)
             painter.drawArc(arc_rect, start_angle, value_span)
 
-        # 3. Big Value Text in Center
-        painter.setFont(mono_font(13, bold=True))
+        # 3. Big Value Text in Center (30 px bold)
+        painter.setFont(mono_font(30, bold=True))
         if self._is_na:
             painter.setPen(QColor(TEXT_DIM))
             val_text = "N/A"
         else:
             painter.setPen(QColor(TEXT_PRIMARY))
             val_text = f"{int(round(self._anim_value))}%"
-        painter.drawText(QRectF(cx - 38, cy - 13, 76, 26), Qt.AlignmentFlag.AlignCenter, val_text)
+        painter.drawText(QRectF(cx - 54, cy - 20, 108, 40), Qt.AlignmentFlag.AlignCenter, val_text)
 
-        # 4. Detail Sub-Text underneath center
-        painter.setFont(sans_font(7, bold=False))
-        painter.setPen(QColor(TEXT_MUTED))
+        # 4. Detail Sub-Text underneath center (14 px)
+        painter.setFont(sans_font(14, bold=False))
+        painter.setPen(QColor(TEXT_DIM))
         sub_y = cy + radius - 2.0
-        painter.drawText(QRectF(6, sub_y, w - 12, 16), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self._sub_text)
+        painter.drawText(QRectF(8, sub_y, w - 16, 20), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self._sub_text)
 
-        # 5. Optional Temperature Chip or Mini-Bars
-        bottom_y = sub_y + 17.0
-        if self._show_temp_chip and self._temp_c > 0:
-            chip_t = int(self._temp_c)
-            if chip_t < 60:
-                c_lbl = "COOL"
-                c_col = ACCENT_CYAN
-            elif chip_t < 80:
-                c_lbl = "WARM"
-                c_col = ACCENT_AMBER
+        # 5. Temperature Readout (20 px bold) + State Chip (12 px) on CPU & GPU
+        bottom_y = sub_y + 24.0
+        if self._show_temp_chip:
+            if self._temp_c > 0:
+                temp_str = f"{int(round(self._temp_c))} °C"
+                c_col = self._card_color if is_temp_active else ACCENT_RED_BRAND
+                c_lbl = self._temp_state.upper() if self._temp_state in ("cool", "warm", "hot") else "TEMP"
             else:
-                c_lbl = "HOT"
-                c_col = ACCENT_RED
+                temp_str = "N/A"
+                c_col = ACCENT_RED_BRAND
+                c_lbl = "NO SENSOR"
 
-            # Small thermometer pill
-            pill_text = f"{chip_t}°C · {c_lbl}"
-            painter.setFont(mono_font(6, bold=True))
-            pill_w = 64
-            pill_h = 14
+            painter.setFont(mono_font(20, bold=True))
+            painter.setPen(QColor(TEXT_PRIMARY) if self._temp_c > 0 else QColor(TEXT_DIM))
+            painter.drawText(QRectF(8, bottom_y, w - 16, 24), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, temp_str)
+
+            # State chip below temperature
+            chip_y = bottom_y + 26.0
+            painter.setFont(sans_font(12, bold=True))
+            pill_w = 82 if self._temp_c > 0 else 96
+            pill_h = 20
             pill_x = cx - (pill_w / 2.0)
-            pill_rect = QRectF(pill_x, bottom_y, pill_w, pill_h)
-            painter.setBrush(QBrush(QColor(c_col.red(), c_col.green(), c_col.blue(), 25)))
-            painter.setPen(QPen(QColor(c_col.red(), c_col.green(), c_col.blue(), 90), 1))
-            painter.drawRoundedRect(pill_rect, 3, 3)
+            pill_rect = QRectF(pill_x, chip_y, pill_w, pill_h)
+            painter.setBrush(QBrush(QColor(c_col.red(), c_col.green(), c_col.blue(), 32)))
+            painter.setPen(QPen(QColor(c_col.red(), c_col.green(), c_col.blue(), 130), 1))
+            painter.drawRoundedRect(pill_rect, 4, 4)
             painter.setPen(c_col)
-            painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, pill_text)
-
-        elif self._mini_bars and len(self._mini_bars) > 1:
-            # Draw optional per-core mini bars
-            nbars = min(16, len(self._mini_bars))
-            bar_w = max(2.5, min(4.5, (w - 30) / nbars))
-            bar_gap = 1.5
-            total_bars_w = (nbars * bar_w) + ((nbars - 1) * bar_gap)
-            start_bx = cx - (total_bars_w / 2.0)
-            max_bh = 10.0
-
-            for i in range(nbars):
-                c_val = max(0.0, min(100.0, self._mini_bars[i]))
-                bh = max(1.5, (c_val / 100.0) * max_bh)
-                bx = start_bx + i * (bar_w + bar_gap)
-                by = bottom_y + (max_bh - bh)
-                bcol = load_color(c_val)
-                painter.setBrush(QBrush(bcol))
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.drawRoundedRect(QRectF(bx, by, bar_w, bh), 1, 1)
+            painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, c_lbl)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -375,8 +425,8 @@ class RadialGauge(QWidget):
 
 class DriveBar(QWidget):
     """
-    Slim horizontal progress bar for storage drives with load-based color,
-    mount label on the left, and free space formatted on the right.
+    Slim horizontal progress bar for storage drives with JARVIS red gradient,
+    mount label on the left (14 px), and free space formatted on the right (14 px).
     """
 
     def __init__(self, mount_label: str = "C:", parent: Optional[QWidget] = None):
@@ -384,7 +434,7 @@ class DriveBar(QWidget):
         self._mount = mount_label
         self._free_str = "-- GB free"
         self._pct = 0.0
-        self.setFixedHeight(24)
+        self.setFixedHeight(34)
         self.setStyleSheet("background: transparent;")
 
     def set_data(self, mount_label: str, pct: float, free_str: str):
@@ -399,33 +449,34 @@ class DriveBar(QWidget):
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
         w = self.width()
-        h = self.height()
 
-        # Labels row: Left Drive name, Right free space
-        painter.setFont(sans_font(7, bold=True))
+        # Labels row: Left Drive name, Right free space (14 px)
+        painter.setFont(sans_font(14, bold=True))
         painter.setPen(QColor(TEXT_PRIMARY))
-        painter.drawText(0, 9, f"DRIVE {self._mount}")
+        painter.drawText(QRectF(0, 0, w * 0.45, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"DRIVE {self._mount}")
 
-        painter.setFont(mono_font(7))
-        painter.setPen(QColor(TEXT_MUTED))
-        painter.drawText(QRectF(0, 0, w, 12), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop, f"{self._free_str} ({int(self._pct)}%)")
+        painter.setFont(mono_font(14))
+        painter.setPen(QColor(TEXT_DIM))
+        painter.drawText(QRectF(0, 0, w, 20), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{self._free_str} ({int(self._pct)}%)")
 
         # Slim progress track
-        bar_y = 15.0
-        bar_h = 5.0
+        bar_y = 24.0
+        bar_h = 6.0
         bar_w = float(w)
 
         # Track background
-        painter.setBrush(QBrush(QColor(255, 255, 255, 15)))
+        painter.setBrush(QBrush(QColor(255, 45, 85, 25)))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(QRectF(0, bar_y, bar_w, bar_h), 2.5, 2.5)
+        painter.drawRoundedRect(QRectF(0, bar_y, bar_w, bar_h), 3.0, 3.0)
 
-        # Filled progress chunk with load color
+        # Filled progress chunk with red gradient
         if self._pct > 0.0:
-            fill_w = max(4.0, (self._pct / 100.0) * bar_w)
-            col = load_color(self._pct)
-            painter.setBrush(QBrush(col))
-            painter.drawRoundedRect(QRectF(0, bar_y, fill_w, bar_h), 2.5, 2.5)
+            fill_w = max(6.0, (self._pct / 100.0) * bar_w)
+            grad = QLinearGradient(0, 0, fill_w, 0)
+            grad.setColorAt(0.0, ACCENT_RED_DARK)
+            grad.setColorAt(1.0, ACCENT_RED_BRAND)
+            painter.setBrush(QBrush(grad))
+            painter.drawRoundedRect(QRectF(0, bar_y, fill_w, bar_h), 3.0, 3.0)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -435,7 +486,7 @@ class DriveBar(QWidget):
 class BatteryWidget(QWidget):
     """
     Battery-shaped icon that fills proportionally, with a lightning bolt
-    when plugged in, big bold percentage, and AC/battery status chip.
+    when plugged in, 22 px bold percentage, and 13 px AC/battery status chip.
     """
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -443,7 +494,7 @@ class BatteryWidget(QWidget):
         self._pct = 100.0
         self._plugged = True
         self._is_na = False
-        self.setFixedHeight(28)
+        self.setFixedHeight(40)
         self.setStyleSheet("background: transparent;")
 
     def set_battery(self, pct: Optional[float], plugged: Optional[bool]):
@@ -462,70 +513,67 @@ class BatteryWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
-        w = self.width()
-
         # 1. Proportional Battery Icon
         b_x = 0.0
-        b_y = 6.0
-        b_w = 26.0
-        b_h = 14.0
+        b_y = 8.0
+        b_w = 34.0
+        b_h = 20.0
 
         # Battery outer casing
-        painter.setPen(QPen(QColor(255, 255, 255, 70), 1.2))
-        painter.setBrush(QBrush(QColor(10, 14, 24, 180)))
-        painter.drawRoundedRect(QRectF(b_x, b_y, b_w, b_h), 3, 3)
+        painter.setPen(QPen(QColor(255, 45, 85, 130), 1.4))
+        painter.setBrush(QBrush(QColor(20, 8, 12, 200)))
+        painter.drawRoundedRect(QRectF(b_x, b_y, b_w, b_h), 3.5, 3.5)
 
         # Battery positive terminal bump
-        painter.setBrush(QBrush(QColor(255, 255, 255, 70)))
+        painter.setBrush(QBrush(QColor(255, 45, 85, 130)))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(QRectF(b_x + b_w + 1.0, b_y + 4.0, 2.0, 6.0), 1, 1)
+        painter.drawRoundedRect(QRectF(b_x + b_w + 1.5, b_y + 6.0, 3.0, 8.0), 1, 1)
 
         # Fill level inside battery
         if not self._is_na and self._pct > 0.0:
             inner_w = (b_w - 4.0) * (self._pct / 100.0)
-            # Low battery turns amber/red, high is cyan
-            bcol = load_color(100.0 - self._pct) if not self._plugged else ACCENT_CYAN
+            bcol = ACCENT_RED_BRAND if self._plugged else (ACCENT_YELLOW if self._pct > 20 else ACCENT_RED)
             painter.setBrush(QBrush(bcol))
-            painter.drawRoundedRect(QRectF(b_x + 2.0, b_y + 2.0, inner_w, b_h - 4.0), 1.5, 1.5)
+            painter.drawRoundedRect(QRectF(b_x + 2.0, b_y + 2.0, inner_w, b_h - 4.0), 2.0, 2.0)
 
         # Lightning bolt when plugged in
         if self._plugged:
             bolt_path = QPainterPath()
             lx = b_x + (b_w / 2.0)
-            ly = b_y + 2.0
-            bolt_path.moveTo(lx + 1.0, ly)
-            bolt_path.lineTo(lx - 2.5, ly + 5.5)
-            bolt_path.lineTo(lx, ly + 5.5)
-            bolt_path.lineTo(lx - 1.0, ly + 10.0)
-            bolt_path.lineTo(lx + 2.5, ly + 4.5)
-            bolt_path.lineTo(lx, ly + 4.5)
+            ly = b_y + 3.0
+            bolt_path.moveTo(lx + 1.5, ly)
+            bolt_path.lineTo(lx - 3.5, ly + 7.5)
+            bolt_path.lineTo(lx, ly + 7.5)
+            bolt_path.lineTo(lx - 1.5, ly + 14.0)
+            bolt_path.lineTo(lx + 3.5, ly + 6.5)
+            bolt_path.lineTo(lx, ly + 6.5)
             bolt_path.closeSubpath()
             painter.setBrush(QBrush(QColor("#ffffff")))
             painter.setPen(QPen(QColor("#000000"), 0.5))
             painter.drawPath(bolt_path)
 
-        # 2. Battery Percentage
-        painter.setFont(mono_font(9, bold=True))
+        # 2. Battery Percentage (22 px bold)
+        painter.setFont(mono_font(22, bold=True))
         painter.setPen(QColor(TEXT_PRIMARY))
         pct_text = "N/A" if self._is_na else f"{int(self._pct)}%"
-        painter.drawText(QRectF(36, 4, 45, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, pct_text)
+        painter.drawText(QRectF(46, 2, 68, 34), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, pct_text)
 
-        # 3. Status chip
-        chip_x = 86
-        chip_w = 64
-        chip_h = 16
-        chip_rect = QRectF(chip_x, 6, chip_w, chip_h)
+        # 3. Status chip (13 px bold)
+        chip_x = 118
+        chip_w = 104
+        chip_h = 24
+        chip_rect = QRectF(chip_x, 7, chip_w, chip_h)
         if self._plugged:
             c_text = "AC POWER"
-            c_col = ACCENT_CYAN
+            c_col = ACCENT_RED_BRAND
         else:
             c_text = "ON BATTERY"
-            c_col = ACCENT_AMBER
+            c_col = ACCENT_YELLOW
 
-        painter.setBrush(QBrush(QColor(c_col.red(), c_col.green(), c_col.blue(), 20)))
-        painter.setPen(QPen(QColor(c_col.red(), c_col.green(), c_col.blue(), 80), 1))
-        painter.drawRoundedRect(chip_rect, 3, 3)
-        painter.setFont(sans_font(6, bold=True))
+        painter.setBrush(QBrush(QColor(c_col.red(), c_col.green(), c_col.blue(), 28)))
+        painter.setPen(QPen(QColor(c_col.red(), c_col.green(), c_col.blue(), 110), 1))
+        painter.drawRoundedRect(chip_rect, 4, 4)
+        painter.setFont(sans_font(13, bold=True))
         painter.setPen(c_col)
         painter.drawText(chip_rect, Qt.AlignmentFlag.AlignCenter, c_text)
 
@@ -555,10 +603,10 @@ class SystemVitalsWidget(QWidget):
         # ── 1. Top Row: 4 Radial Gauges in a Responsive Grid ──
         self.gauges_grid = QGridLayout()
         self.gauges_grid.setContentsMargins(0, 0, 0, 0)
-        self.gauges_grid.setSpacing(8)
+        self.gauges_grid.setSpacing(14)
 
         # CPU Radial Gauge
-        self.gauge_cpu = RadialGauge(title="CPU", sub_text="0 MHz")
+        self.gauge_cpu = RadialGauge(title="CPU", sub_text="0 MHz", show_temp_chip=False)
         self.gauges_grid.addWidget(self.gauge_cpu, 0, 0)
 
         # RAM Radial Gauge
@@ -566,10 +614,10 @@ class SystemVitalsWidget(QWidget):
         self.gauges_grid.addWidget(self.gauge_ram, 0, 1)
 
         # GPU Radial Gauge
-        self.gauge_gpu = RadialGauge(title="GPU", sub_text="-- °C", show_temp_chip=True)
+        self.gauge_gpu = RadialGauge(title="GPU", sub_text="GPU", show_temp_chip=False)
         self.gauges_grid.addWidget(self.gauge_gpu, 0, 2)
 
-        # Dedicated VRAM Radial Gauge
+        # Dedicated VRAM Radial Gauge (neutral red theme)
         self.gauge_vram = RadialGauge(title="VRAM", sub_text="0.0 / 0.0 GB")
         self.gauges_grid.addWidget(self.gauge_vram, 0, 3)
 
@@ -578,16 +626,16 @@ class SystemVitalsWidget(QWidget):
         # ── 2. Bottom Row: Storage Drives + Internet Speed (swapped with Battery) ──
         sub_row = QHBoxLayout()
         sub_row.setContentsMargins(0, 0, 0, 0)
-        sub_row.setSpacing(8)
+        sub_row.setSpacing(14)
 
         # Storage Drives Card
         self.card_storage = StatCard()
         v_st = QVBoxLayout(self.card_storage)
-        v_st.setContentsMargins(12, 10, 12, 10)
-        v_st.setSpacing(6)
+        v_st.setContentsMargins(18, 16, 18, 16)
+        v_st.setSpacing(10)
 
         lbl_st_title = QLabel("STORAGE DRIVES")
-        lbl_st_title.setFont(sans_font(7, bold=True, letter_spacing=1.2))
+        lbl_st_title.setFont(sans_font(14, bold=True, letter_spacing=1.2))
         lbl_st_title.setStyleSheet(f"color: {TEXT_MUTED}; background: transparent; border: none;")
         v_st.addWidget(lbl_st_title)
 
@@ -629,14 +677,12 @@ class SystemVitalsWidget(QWidget):
     def update_vitals(self, snap: Dict[str, Any]):
         # 1. CPU
         if "cpu_pct" in snap:
-            cpu_p = snap.get("cpu_pct", 0.0)
+            cpu_p = min(100.0, max(0.0, float(snap.get("cpu_pct", 0.0))))
             cpu_freq = snap.get("cpu_freq_mhz", 0.0)
             cpu_percore = snap.get("cpu_percore", [])
             freq_str = f"{int(cpu_freq)} MHz" if cpu_freq > 0 else self.gauge_cpu._sub_text
 
             self.gauge_cpu.set_value(cpu_p, sub_text=freq_str)
-            if cpu_percore:
-                self.gauge_cpu.set_mini_bars(cpu_percore)
 
             self.lbl_cpu_val.setText(f"{cpu_p:.1f} %")
             if cpu_freq > 0:
@@ -657,16 +703,16 @@ class SystemVitalsWidget(QWidget):
             self.lbl_ram_val.setText(f"{mem_str} ({int(mem_p)}%)")
             self.bar_ram.setValue(int(mem_p))
 
-        # 3. GPU & Temperature
+        # 3. GPU
         if "gpu_pct" in snap:
-            gpu_p = snap.get("gpu_pct", -1.0)
-            gpu_t = snap.get("gpu_temp_c", -1.0)
+            gpu_p = min(100.0, max(-1.0, float(snap.get("gpu_pct", -1.0))))
             if gpu_p >= 0:
-                temp_str = f"{int(gpu_t)} °C" if gpu_t > 0 else "--"
-                self.gauge_gpu.set_value(gpu_p, sub_text=temp_str)
-                self.gauge_gpu.set_temp(gpu_t)
+                gpu_sub = str(snap.get("gpu_name") or "ACTIVE")
+                if len(gpu_sub) > 18:
+                    gpu_sub = gpu_sub[:16] + ".."
+                self.gauge_gpu.set_value(gpu_p, sub_text=gpu_sub)
                 self.lbl_gpu_val.setText(f"{int(gpu_p)} %")
-                self.lbl_gpu_temp.setText(temp_str)
+                self.lbl_gpu_temp.setText("")
                 self.bar_gpu.setValue(int(gpu_p))
             else:
                 self.gauge_gpu.set_value(0, sub_text="N/A", is_na=True)
@@ -727,7 +773,7 @@ class GlowLineChart(QWidget):
     """
     Wide, smooth, anti-aliased multi-series line chart:
     - Catmull-Rom spline smoothing (smooth curves, never stepped)
-    - Three series: CPU (#22d3ee), Memory (#a78bfa), GPU (#fbbf24)
+    - Three series: CPU (#ff2d55), Memory (#fbbf24), GPU (#3b82f6)
     - Soft glowing lines with subtle fading vertical gradient fill
     - Faint horizontal gridlines at 25%, 50%, 75%, 100% with subtle labels
     - 60s -> now time axis
@@ -739,7 +785,7 @@ class GlowLineChart(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setMinimumHeight(175)
+        self.setMinimumHeight(225)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.setStyleSheet("background: transparent;")
         self.setMouseTracking(True)
@@ -775,30 +821,30 @@ class GlowLineChart(QWidget):
         w = self.width()
         h = self.height()
 
-        # 1. Dark Glass Card Background
+        # 1. Dark Glass Card Background with red border
         card_rect = QRectF(0, 0, w, h)
         painter.setBrush(QBrush(CARD_BG_COLOR))
         painter.setPen(QPen(CARD_BORDER_COLOR, 1))
         painter.drawRoundedRect(card_rect.adjusted(0.5, 0.5, -0.5, -0.5), CARD_RADIUS, CARD_RADIUS)
 
-        # 2. Header & Live Legend Chips
-        painter.setFont(sans_font(7, bold=True, letter_spacing=1.2))
+        # 2. Header & Live Legend Chips (14 px title, 13 px chips)
+        painter.setFont(sans_font(14, bold=True, letter_spacing=1.2))
         painter.setPen(QColor(TEXT_MUTED))
-        painter.drawText(14, 18, "LOAD, LAST 60 SECONDS")
+        painter.drawText(18, 26, "LOAD, LAST 60 SECONDS")
 
-        # Draw Live Legend Chips on Top-Right
-        chip_x = w - 245
-        chip_y = 7
-        self._draw_legend_chip(painter, chip_x, chip_y, "CPU", f"{int(self._latest_cpu)}%", ACCENT_CYAN)
-        chip_x += 76
-        self._draw_legend_chip(painter, chip_x, chip_y, "MEM", f"{int(self._latest_mem)}%", ACCENT_VIOLET)
-        chip_x += 76
-        self._draw_legend_chip(painter, chip_x, chip_y, "GPU", f"{int(self._latest_gpu)}%", ACCENT_AMBER)
+        # Draw Live Legend Chips on Top-Right: CPU (Red), MEM (Yellow), GPU (Blue)
+        chip_x = max(210, w - 315)
+        chip_y = 11
+        self._draw_legend_chip(painter, chip_x, chip_y, "CPU", f"{int(self._latest_cpu)}%", ACCENT_RED_BRAND)
+        chip_x += 102
+        self._draw_legend_chip(painter, chip_x, chip_y, "MEM", f"{int(self._latest_mem)}%", ACCENT_YELLOW)
+        chip_x += 102
+        self._draw_legend_chip(painter, chip_x, chip_y, "GPU", f"{int(self._latest_gpu)}%", ACCENT_BLUE)
 
         # 3. Plot Area Geometry
-        top_y = 30.0
-        bot_y = h - 22.0
-        left_x = 34.0
+        top_y = 44.0
+        bot_y = h - 28.0
+        left_x = 44.0
         right_x = w - 24.0
         plot_w = right_x - left_x
         plot_h = bot_y - top_y
@@ -806,26 +852,26 @@ class GlowLineChart(QWidget):
         if plot_w <= 20 or plot_h <= 20:
             return
 
-        # 4. Faint Horizontal Gridlines & Y-Axis Labels (25%, 50%, 75%, 100%)
-        painter.setFont(mono_font(6))
+        # 4. Faint Horizontal Gridlines & Y-Axis Labels (12 px)
+        painter.setFont(mono_font(12))
         painter.setPen(QColor(TEXT_DIM))
-        grid_pen = QPen(QColor(255, 255, 255, 14), 1, Qt.PenStyle.DashLine)
+        grid_pen = QPen(QColor(255, 45, 85, 22), 1, Qt.PenStyle.DashLine)
 
         for pct in (0.25, 0.50, 0.75, 1.0):
             gy = bot_y - (plot_h * pct)
             painter.setPen(grid_pen)
             painter.drawLine(QPointF(left_x, gy), QPointF(right_x, gy))
             painter.setPen(QColor(TEXT_DIM))
-            painter.drawText(QRectF(4, gy - 6, 26, 12), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{int(pct * 100)}")
+            painter.drawText(QRectF(4, gy - 8, 34, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{int(pct * 100)}")
 
-        # 5. Time Axis (-60s, -45s, -30s, -15s, NOW)
-        painter.setFont(sans_font(6))
+        # 5. Time Axis (-60s, -45s, -30s, -15s, NOW) (12 px)
+        painter.setFont(sans_font(12))
         painter.setPen(QColor(TEXT_DIM))
         time_labels = [("-60s", 0.0), ("-45s", 0.25), ("-30s", 0.50), ("-15s", 0.75), ("NOW", 1.0)]
         for lbl, frac in time_labels:
             tx = left_x + (frac * plot_w)
             align = Qt.AlignmentFlag.AlignLeft if frac == 0 else (Qt.AlignmentFlag.AlignRight if frac == 1.0 else Qt.AlignmentFlag.AlignHCenter)
-            painter.drawText(QRectF(tx - 15, bot_y + 4, 30, 14), align | Qt.AlignmentFlag.AlignTop, lbl)
+            painter.drawText(QRectF(tx - 22, bot_y + 5, 44, 18), align | Qt.AlignmentFlag.AlignTop, lbl)
 
         if len(self._history) < 2:
             return
@@ -850,77 +896,71 @@ class GlowLineChart(QWidget):
             gpu_pts.append(QPointF(px, bot_y - (gpu_val / 100.0 * plot_h)))
 
         # 7. Draw Series with Catmull-Rom Spline Smoothing + Vertical Gradient Fill
-        # Series order: GPU (amber), Memory (violet), CPU (cyan)
-        self._draw_spline_series(painter, gpu_pts, ACCENT_AMBER, bot_y, top_y, f"{int(self._latest_gpu)}%")
-        self._draw_spline_series(painter, mem_pts, ACCENT_VIOLET, bot_y, top_y, f"{int(self._latest_mem)}%")
-        self._draw_spline_series(painter, cpu_pts, ACCENT_CYAN, bot_y, top_y, f"{int(self._latest_cpu)}%")
+        # Series order: GPU (blue), Memory (yellow), CPU (red)
+        self._draw_spline_series(painter, gpu_pts, ACCENT_BLUE, bot_y, top_y, f"{int(self._latest_gpu)}%")
+        self._draw_spline_series(painter, mem_pts, ACCENT_YELLOW, bot_y, top_y, f"{int(self._latest_mem)}%")
+        self._draw_spline_series(painter, cpu_pts, ACCENT_RED_BRAND, bot_y, top_y, f"{int(self._latest_cpu)}%")
 
         # 8. Interactive Hover Crosshair & Tooltip
         if self._hover_pt and left_x <= self._hover_pt.x() <= right_x and top_y <= self._hover_pt.y() <= bot_y:
             hx = self._hover_pt.x()
-            # Find nearest index
             nearest_idx = min(n - 1, max(0, int(round((hx - start_x) / max(0.1, step_x)))))
             if 0 <= nearest_idx < n:
                 snap_x = cpu_pts[nearest_idx].x()
 
-                # Draw vertical subtle dashed crosshair line
                 cross_pen = QPen(QColor(255, 255, 255, 60), 1, Qt.PenStyle.DashLine)
                 painter.setPen(cross_pen)
                 painter.drawLine(QPointF(snap_x, top_y), QPointF(snap_x, bot_y))
 
-                # Highlight dots at crosshair
-                for pt, col in [(cpu_pts[nearest_idx], ACCENT_CYAN), (mem_pts[nearest_idx], ACCENT_VIOLET), (gpu_pts[nearest_idx], ACCENT_AMBER)]:
+                for pt, col in [(cpu_pts[nearest_idx], ACCENT_RED_BRAND), (mem_pts[nearest_idx], ACCENT_YELLOW), (gpu_pts[nearest_idx], ACCENT_BLUE)]:
                     painter.setBrush(QBrush(col))
-                    painter.setPen(QPen(QColor("#ffffff"), 1))
-                    painter.drawEllipse(pt, 3.5, 3.5)
+                    painter.setPen(QPen(QColor("#ffffff"), 1.2))
+                    painter.drawEllipse(pt, 4.0, 4.0)
 
-                # Floating glass tooltip
                 item = self._history[nearest_idx]
                 c_val = int(item[1])
                 m_val = int(item[2])
                 g_val = int(item[3])
 
-                tip_w = 98.0
-                tip_h = 56.0
-                tip_x = snap_x + 10.0
+                tip_w = 112.0
+                tip_h = 84.0
+                tip_x = snap_x + 12.0
                 if tip_x + tip_w > right_x:
-                    tip_x = snap_x - tip_w - 10.0
+                    tip_x = snap_x - tip_w - 12.0
                 tip_y = max(top_y, min(bot_y - tip_h, self._hover_pt.y() - (tip_h / 2.0)))
 
                 tip_rect = QRectF(tip_x, tip_y, tip_w, tip_h)
-                painter.setBrush(QBrush(QColor(10, 14, 24, 235)))
-                painter.setPen(QPen(QColor(255, 255, 255, 35), 1))
+                painter.setBrush(QBrush(QColor(14, 6, 9, 240)))
+                painter.setPen(QPen(QColor(255, 40, 70, 120), 1))
                 painter.drawRoundedRect(tip_rect, 6, 6)
 
-                painter.setFont(mono_font(6.5))
-                painter.setPen(QColor(TEXT_MUTED))
+                painter.setFont(mono_font(12))
+                painter.setPen(QColor(TEXT_DIM))
                 secs_ago = int((n - 1 - nearest_idx) * (60.0 / max(1, n - 1)))
-                painter.drawText(QRectF(tip_x + 6, tip_y + 4, tip_w - 12, 12), Qt.AlignmentFlag.AlignLeft, f"-{secs_ago}s ago")
+                painter.drawText(QRectF(tip_x + 8, tip_y + 6, tip_w - 16, 16), Qt.AlignmentFlag.AlignLeft, f"-{secs_ago}s ago")
 
-                painter.setPen(ACCENT_CYAN)
-                painter.drawText(QRectF(tip_x + 6, tip_y + 17, tip_w - 12, 11), Qt.AlignmentFlag.AlignLeft, f"CPU: {c_val}%")
+                painter.setPen(ACCENT_RED_BRAND)
+                painter.drawText(QRectF(tip_x + 8, tip_y + 24, tip_w - 16, 16), Qt.AlignmentFlag.AlignLeft, f"CPU: {c_val}%")
 
-                painter.setPen(ACCENT_VIOLET)
-                painter.drawText(QRectF(tip_x + 6, tip_y + 29, tip_w - 12, 11), Qt.AlignmentFlag.AlignLeft, f"MEM: {m_val}%")
+                painter.setPen(ACCENT_YELLOW)
+                painter.drawText(QRectF(tip_x + 8, tip_y + 42, tip_w - 16, 16), Qt.AlignmentFlag.AlignLeft, f"MEM: {m_val}%")
 
-                painter.setPen(ACCENT_AMBER)
-                painter.drawText(QRectF(tip_x + 6, tip_y + 41, tip_w - 12, 11), Qt.AlignmentFlag.AlignLeft, f"GPU: {g_val}%")
+                painter.setPen(ACCENT_BLUE)
+                painter.drawText(QRectF(tip_x + 8, tip_y + 60, tip_w - 16, 16), Qt.AlignmentFlag.AlignLeft, f"GPU: {g_val}%")
 
     def _draw_legend_chip(self, painter: QPainter, x: float, y: float, label: str, val: str, color: QColor):
-        chip_rect = QRectF(x, y, 70, 18)
-        painter.setBrush(QBrush(QColor(color.red(), color.green(), color.blue(), 18)))
-        painter.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 60), 1))
-        painter.drawRoundedRect(chip_rect, 4, 4)
+        chip_rect = QRectF(x, y, 94, 24)
+        painter.setBrush(QBrush(QColor(color.red(), color.green(), color.blue(), 22)))
+        painter.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 90), 1))
+        painter.drawRoundedRect(chip_rect, 5, 5)
 
-        # Dot
         painter.setBrush(QBrush(color))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(QPointF(x + 7, y + 9), 2.5, 2.5)
+        painter.drawEllipse(QPointF(x + 10, y + 12), 3.5, 3.5)
 
-        # Text
-        painter.setFont(sans_font(6.5, bold=True))
+        painter.setFont(sans_font(13, bold=True))
         painter.setPen(color)
-        painter.drawText(QRectF(x + 13, y, 54, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{label} {val}")
+        painter.drawText(QRectF(x + 18, y, 72, 24), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{label} {val}")
 
     def _draw_spline_series(
         self,
@@ -964,13 +1004,13 @@ class GlowLineChart(QWidget):
         painter.drawPath(fill_path)
 
         # 3. Soft Glowing Line (wide translucent stroke behind)
-        glow_pen = QPen(QColor(color.red(), color.green(), color.blue(), 38), 5.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        glow_pen = QPen(QColor(color.red(), color.green(), color.blue(), 45), 6.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
         painter.setPen(glow_pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(path)
 
-        # 4. Crisp Foreground Line
-        line_pen = QPen(color, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        # 4. Crisp Foreground Line (2.8 px)
+        line_pen = QPen(color, 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
         painter.setPen(line_pen)
         painter.drawPath(path)
 
@@ -991,26 +1031,63 @@ RollingLoadChartWidget = GlowLineChart
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 7. Process Table Widget (Processes: Clean Table, No Radar)
+# 7. Process Table Widget (Real QTableWidget with Inline Red Gradient Bars)
 # ─────────────────────────────────────────────────────────────────────────────
+
+class _ProcessCellDelegate(QStyledItemDelegate):
+    """Paints an inline red-gradient magnitude bar behind/under Memory and CPU % cells."""
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # Draw selection / hover / zebra background
+        super().paint(painter, option, index)
+
+        col = index.column()
+        if col in (1, 2):
+            frac = index.data(Qt.ItemDataRole.UserRole)
+            if isinstance(frac, (int, float)) and frac > 0:
+                pct = max(0.0, min(100.0, float(frac)))
+                r = option.rect
+                bar_h = 4.0
+                bar_y = float(r.bottom() - 5)
+                bar_x = float(r.left() + 8)
+                max_w = max(10.0, float(r.width() - 16))
+                fill_w = max(4.0, (pct / 100.0) * max_w)
+
+                # Track
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(255, 45, 85, 22)))
+                painter.drawRoundedRect(QRectF(bar_x, bar_y, max_w, bar_h), 2.0, 2.0)
+
+                # Red gradient intensity proportional to usage
+                grad = QLinearGradient(bar_x, 0, bar_x + fill_w, 0)
+                grad.setColorAt(0.0, ACCENT_RED_DARK)
+                grad.setColorAt(1.0, ACCENT_RED if (col == 2 and pct > 50.0) else ACCENT_RED_BRAND)
+                painter.setBrush(QBrush(grad))
+                painter.drawRoundedRect(QRectF(bar_x, bar_y, fill_w, bar_h), 2.0, 2.0)
+
+        painter.restore()
+
 
 class ProcessTable(QWidget):
     """
-    Clean table of top consumers (replaces the radar graphic):
-    - Process name (grouped with instance count like 'python.exe ×5')
-    - RAM formatted with inline magnitude bar
-    - CPU % with inline magnitude bar
-    - Sortable by RAM or CPU descending
-    - Up to top 8 rows
-    - Zebra striping with subtle hover highlight
-    - Right-aligned monospace numbers
-    - Smooth in-place updates without flicker or jumping
+    Real QTableWidget of top consumers:
+    - Single continuous header row: PROCESS | MEMORY | CPU %
+    - PROCESS stretches, MEMORY and CPU % have fixed widths
+    - Right-aligned monospace numbers (14 px) with inline red-gradient bars
+    - Fixed 36 px rows, zebra striping, gridlines, hover & selection highlights
+    - Clickable headers + synced RAM/CPU sort toggle chips
+    - In-place cell updates without clearing or rebuilding rows
+    - Highlights CPU > 50% in bright red and bold
     """
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setStyleSheet("background: transparent;")
         self._sort_by = "ram"  # "ram" or "cpu"
+        self._sort_desc = True
         self._raw_procs: List[Dict[str, Any]] = []
         self._max_rows = 8
         self._build_ui()
@@ -1018,167 +1095,169 @@ class ProcessTable(QWidget):
     def _build_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(6)
+        root.setSpacing(8)
 
-        # Container StatCard
         card = StatCard()
         c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(12, 10, 12, 10)
-        c_lay.setSpacing(6)
+        c_lay.setContentsMargins(18, 16, 18, 16)
+        c_lay.setSpacing(12)
 
-        # Card Header with interactive sort toggles
+        # Card Header with synced sort toggles
         hdr = QHBoxLayout()
         hdr.setContentsMargins(0, 0, 0, 0)
-        hdr.setSpacing(6)
+        hdr.setSpacing(8)
 
         title = QLabel("TOP PROCESS CONSUMERS")
-        title.setFont(sans_font(7, bold=True, letter_spacing=1.2))
+        title.setFont(sans_font(14, bold=True, letter_spacing=1.2))
         title.setStyleSheet(f"color: {TEXT_MUTED}; background: transparent; border: none;")
         hdr.addWidget(title)
         hdr.addStretch()
 
-        # Sort Buttons
         self.btn_sort_ram = QPushButton("RAM ↓")
-        self.btn_sort_ram.setFont(mono_font(6.5, bold=True))
+        self.btn_sort_ram.setFont(mono_font(12, bold=True))
         self.btn_sort_ram.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_sort_ram.clicked.connect(lambda: self._set_sort("ram"))
         hdr.addWidget(self.btn_sort_ram)
 
         self.btn_sort_cpu = QPushButton("CPU ↓")
-        self.btn_sort_cpu.setFont(mono_font(6.5, bold=True))
+        self.btn_sort_cpu.setFont(mono_font(12, bold=True))
         self.btn_sort_cpu.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_sort_cpu.clicked.connect(lambda: self._set_sort("cpu"))
         hdr.addWidget(self.btn_sort_cpu)
 
-        self._update_sort_btn_styles()
         c_lay.addLayout(hdr)
 
-        # Table Column Header
-        col_hdr = QHBoxLayout()
-        col_hdr.setContentsMargins(4, 2, 4, 2)
-        h_name = QLabel("PROCESS NAME")
-        h_name.setFont(sans_font(6.5, bold=True))
-        h_name.setStyleSheet(f"color: {TEXT_DIM};")
-        col_hdr.addWidget(h_name, stretch=4)
+        # Real QTableWidget
+        self.table = QTableWidget(self._max_rows, 3, card)
+        self.table.setHorizontalHeaderLabels(["PROCESS", "MEMORY", "CPU %"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.table.setShowGrid(True)
+        self.table.setAlternatingRowColors(True)
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table.setItemDelegate(_ProcessCellDelegate(self.table))
 
-        h_ram = QLabel("MEMORY")
-        h_ram.setFont(sans_font(6.5, bold=True))
-        h_ram.setStyleSheet(f"color: {TEXT_DIM};")
-        col_hdr.addWidget(h_ram, stretch=3)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(1, 140)
+        self.table.setColumnWidth(2, 110)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.sectionClicked.connect(self._on_header_clicked)
 
-        h_cpu = QLabel("CPU %")
-        h_cpu.setFont(sans_font(6.5, bold=True))
-        h_cpu.setStyleSheet(f"color: {TEXT_DIM};")
-        col_hdr.addWidget(h_cpu, stretch=2)
-        c_lay.addLayout(col_hdr)
+        for r in range(self._max_rows):
+            self.table.setRowHeight(r, 36)
 
-        # Process Rows Container (pre-allocated 8 rows for flicker-free in-place text updates)
-        self.rows_box = QVBoxLayout()
-        self.rows_box.setSpacing(2)
+        self.table.setFixedHeight(36 * self._max_rows + 34)
+        self.table.setStyleSheet("""
+            QTableWidget {
+                background-color: rgba(12, 4, 7, 180);
+                alternate-background-color: rgba(255, 45, 85, 0.04);
+                color: #f8fafc;
+                gridline-color: rgba(255, 45, 85, 0.15);
+                border: 1px solid rgba(255, 40, 70, 0.30);
+                border-radius: 8px;
+                selection-background-color: rgba(255, 45, 85, 0.22);
+                selection-color: #ffffff;
+            }
+            QTableWidget::item {
+                padding: 4px 10px 8px 10px;
+                border-bottom: 1px solid rgba(255, 45, 85, 0.15);
+            }
+            QTableWidget::item:hover {
+                background-color: rgba(255, 45, 85, 0.12);
+            }
+            QHeaderView::section {
+                background-color: #1c080e;
+                color: #ff2d55;
+                font-family: 'Segoe UI';
+                font-size: 13px;
+                font-weight: bold;
+                padding: 6px 10px;
+                border: none;
+                border-bottom: 2px solid rgba(255, 45, 85, 0.55);
+            }
+        """)
 
-        self._row_widgets = []
-        self.proc_rows = []  # Compatibility list of (lbl_name, lbl_ram, lbl_cpu) tuples
+        # Pre-allocate 8x3 items for zero-flicker in-place updates
+        self.proc_rows = []
+        body_sans = sans_font(14, bold=True)
+        body_mono = mono_font(14, bold=True)
+        for r in range(self._max_rows):
+            it_name = QTableWidgetItem("--")
+            it_name.setFont(body_sans)
+            it_name.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
-        for i in range(self._max_rows):
-            rw = QFrame()
-            rw.setFixedHeight(22)
-            bg = "rgba(255, 255, 255, 0.02)" if i % 2 == 1 else "transparent"
-            rw.setStyleSheet(f"""
-                QFrame {{
-                    background: {bg};
-                    border-radius: 4px;
-                    border: none;
-                }}
-                QFrame:hover {{
-                    background: rgba(34, 211, 238, 0.06);
-                }}
-            """)
-            rl = QHBoxLayout(rw)
-            rl.setContentsMargins(6, 0, 6, 0)
-            rl.setSpacing(6)
+            it_ram = QTableWidgetItem("--")
+            it_ram.setFont(body_mono)
+            it_ram.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-            # Icon + Name
-            nl = QLabel("--")
-            nl.setFont(sans_font(7, bold=True))
-            nl.setStyleSheet(f"color: {TEXT_PRIMARY}; background: transparent;")
-            rl.addWidget(nl, stretch=4)
+            it_cpu = QTableWidgetItem("--")
+            it_cpu.setFont(body_mono)
+            it_cpu.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-            # RAM readout with inline magnitude bar
-            ram_cont = QWidget()
-            ram_lay = QHBoxLayout(ram_cont)
-            ram_lay.setContentsMargins(0, 0, 0, 0)
-            ram_lay.setSpacing(4)
-            ml = QLabel("--")
-            ml.setFont(mono_font(7, bold=True))
-            ml.setStyleSheet(f"color: {ACCENT_VIOLET.name()}; background: transparent;")
-            ml.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            ram_bar = QProgressBar()
-            ram_bar.setRange(0, 100)
-            ram_bar.setValue(0)
-            ram_bar.setFixedHeight(3)
-            ram_bar.setTextVisible(False)
-            ram_bar.setStyleSheet(f"""
-                QProgressBar {{ background: rgba(255, 255, 255, 0.08); border: none; border-radius: 1px; }}
-                QProgressBar::chunk {{ background: {ACCENT_VIOLET.name()}; border-radius: 1px; }}
-            """)
-            ram_lay.addWidget(ml, stretch=3)
-            ram_lay.addWidget(ram_bar, stretch=2)
-            rl.addWidget(ram_cont, stretch=3)
+            self.table.setItem(r, 0, it_name)
+            self.table.setItem(r, 1, it_ram)
+            self.table.setItem(r, 2, it_cpu)
+            self.proc_rows.append((it_name, it_ram, it_cpu))
 
-            # CPU % readout with inline magnitude bar
-            cpu_cont = QWidget()
-            cpu_lay = QHBoxLayout(cpu_cont)
-            cpu_lay.setContentsMargins(0, 0, 0, 0)
-            cpu_lay.setSpacing(4)
-            cl = QLabel("--")
-            cl.setFont(mono_font(7, bold=True))
-            cl.setStyleSheet(f"color: {ACCENT_CYAN.name()}; background: transparent;")
-            cl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            cpu_bar = QProgressBar()
-            cpu_bar.setRange(0, 100)
-            cpu_bar.setValue(0)
-            cpu_bar.setFixedHeight(3)
-            cpu_bar.setTextVisible(False)
-            cpu_bar.setStyleSheet(f"""
-                QProgressBar {{ background: rgba(255, 255, 255, 0.08); border: none; border-radius: 1px; }}
-                QProgressBar::chunk {{ background: {ACCENT_CYAN.name()}; border-radius: 1px; }}
-            """)
-            cpu_lay.addWidget(cl, stretch=2)
-            cpu_lay.addWidget(cpu_bar, stretch=2)
-            rl.addWidget(cpu_cont, stretch=2)
-
-            self.rows_box.addWidget(rw)
-            self._row_widgets.append((rw, nl, ml, ram_bar, cl, cpu_bar))
-            self.proc_rows.append((nl, ml, cl))
-
-        c_lay.addLayout(self.rows_box)
+        c_lay.addWidget(self.table)
         root.addWidget(card)
 
+        self._sync_sort_ui()
+
+    def _on_header_clicked(self, logical_idx: int):
+        if logical_idx == 1:
+            self._set_sort("ram")
+        elif logical_idx == 2:
+            self._set_sort("cpu")
+
     def _set_sort(self, mode: str):
-        self._sort_by = mode
-        self._update_sort_btn_styles()
+        if self._sort_by == mode:
+            self._sort_desc = not self._sort_desc
+        else:
+            self._sort_by = mode
+            self._sort_desc = True
+        self._sync_sort_ui()
         self._refresh_table()
 
+    def _sync_sort_ui(self):
+        arrow = "↓" if self._sort_desc else "↑"
+        self.btn_sort_ram.setText(f"RAM {arrow}" if self._sort_by == "ram" else "RAM")
+        self.btn_sort_cpu.setText(f"CPU {arrow}" if self._sort_by == "cpu" else "CPU")
+
+        col_idx = 1 if self._sort_by == "ram" else 2
+        order = Qt.SortOrder.DescendingOrder if self._sort_desc else Qt.SortOrder.AscendingOrder
+        self.table.horizontalHeader().setSortIndicator(col_idx, order)
+        self._update_sort_btn_styles()
+
     def _update_sort_btn_styles(self):
-        active_style = f"""
-            QPushButton {{
+        active_style = """
+            QPushButton {
                 color: #ffffff;
-                background: rgba(34, 211, 238, 0.25);
-                border: 1px solid {ACCENT_CYAN.name()};
-                border-radius: 3px;
-                padding: 1px 6px;
-            }}
+                background: rgba(255, 45, 85, 0.25);
+                border: 1px solid #ff2d55;
+                border-radius: 4px;
+                padding: 3px 10px;
+            }
         """
         inactive_style = f"""
             QPushButton {{
-                color: {TEXT_MUTED};
-                background: rgba(255, 255, 255, 0.04);
-                border: 1px solid rgba(255, 255, 255, 0.12);
-                border-radius: 3px;
-                padding: 1px 6px;
+                color: {TEXT_DIM};
+                background: rgba(255, 255, 255, 0.03);
+                border: 1px solid rgba(255, 40, 70, 0.25);
+                border-radius: 4px;
+                padding: 3px 10px;
             }}
             QPushButton:hover {{
-                background: rgba(255, 255, 255, 0.08);
+                background: rgba(255, 45, 85, 0.14);
                 color: #ffffff;
             }}
         """
@@ -1191,53 +1270,53 @@ class ProcessTable(QWidget):
 
     def _refresh_table(self):
         if not self._raw_procs:
-            for rw, nl, ml, rb, cl, cb in self._row_widgets:
-                nl.setText("--")
-                ml.setText("--")
-                cl.setText("--")
-                rb.setValue(0)
-                cb.setValue(0)
+            for it_name, it_ram, it_cpu in self.proc_rows:
+                it_name.setText("--")
+                it_ram.setText("--")
+                it_ram.setData(Qt.ItemDataRole.UserRole, 0)
+                it_cpu.setText("--")
+                it_cpu.setData(Qt.ItemDataRole.UserRole, 0)
             return
 
-        # Sort by active criteria descending
         if self._sort_by == "cpu":
-            sorted_procs = sorted(self._raw_procs, key=lambda x: x.get("cpu_pct", 0.0), reverse=True)
+            sorted_procs = sorted(self._raw_procs, key=lambda x: x.get("cpu_pct", 0.0), reverse=self._sort_desc)
         else:
-            sorted_procs = sorted(self._raw_procs, key=lambda x: x.get("ram_bytes", 0), reverse=True)
+            sorted_procs = sorted(self._raw_procs, key=lambda x: x.get("ram_bytes", 0), reverse=self._sort_desc)
 
-        # Find max RAM for normalized inline magnitude bar
         max_ram = max(1.0, max((p.get("ram_bytes", 0) for p in sorted_procs), default=1.0))
 
         for idx in range(self._max_rows):
-            rw, nl, ml, rb, cl, cb = self._row_widgets[idx]
+            it_name, it_ram, it_cpu = self.proc_rows[idx]
             if idx < len(sorted_procs):
                 p = sorted_procs[idx]
                 name = p.get("name", "unknown")
                 cnt = p.get("count", 1)
                 cnt_str = f" ×{cnt}" if cnt > 1 else ""
-                short_name = name if len(name) <= 18 else name[:16] + ".."
-                nl.setText(f"{short_name}{cnt_str}")
-                nl.setToolTip(f"{name} ({cnt} instance{'s' if cnt > 1 else ''})")
+                it_name.setText(f"{name}{cnt_str}")
+                it_name.setToolTip(f"{name} ({cnt} instance{'s' if cnt > 1 else ''})")
 
-                # RAM
                 ram_str = p.get("ram_formatted", "--")
-                ml.setText(ram_str)
                 ram_frac = min(100, int((p.get("ram_bytes", 0) / max_ram) * 100))
-                rb.setValue(ram_frac)
+                it_ram.setText(ram_str)
+                it_ram.setData(Qt.ItemDataRole.UserRole, ram_frac)
+                it_ram.setForeground(QBrush(QColor(TEXT_PRIMARY)))
 
-                # CPU
-                cpu_val = p.get("cpu_pct", 0.0)
-                cl.setText(f"{cpu_val:.1f}%")
-                cb.setValue(min(100, int(cpu_val)))
-                rw.setVisible(True)
+                cpu_val = min(100.0, max(0.0, float(p.get("cpu_pct", 0.0))))
+                it_cpu.setText(f"{cpu_val:.1f}%")
+                it_cpu.setData(Qt.ItemDataRole.UserRole, min(100.0, cpu_val))
+                if cpu_val > 50.0:
+                    it_cpu.setForeground(QBrush(ACCENT_RED))
+                    f_bold = mono_font(14, bold=True)
+                    it_cpu.setFont(f_bold)
+                else:
+                    it_cpu.setForeground(QBrush(QColor(TEXT_PRIMARY)))
+                    it_cpu.setFont(mono_font(14, bold=False))
             else:
-                nl.setText("--")
-                ml.setText("--")
-                cl.setText("--")
-                rb.setValue(0)
-                cb.setValue(0)
-                if idx >= 4:
-                    rw.setVisible(False)
+                it_name.setText("--")
+                it_ram.setText("--")
+                it_ram.setData(Qt.ItemDataRole.UserRole, 0)
+                it_cpu.setText("--")
+                it_cpu.setData(Qt.ItemDataRole.UserRole, 0)
 
 
 # Backward compatibility alias
@@ -1266,24 +1345,24 @@ class SpeedStat(QWidget):
     def _build_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(6)
+        root.setSpacing(8)
 
         card = StatCard()
         c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(12, 10, 12, 10)
-        c_lay.setSpacing(6)
+        c_lay.setContentsMargins(18, 16, 18, 16)
+        c_lay.setSpacing(10)
 
         # Card Title
         hdr = QHBoxLayout()
         hdr.setContentsMargins(0, 0, 0, 0)
         title = QLabel("INTERNET SPEED")
-        title.setFont(sans_font(7, bold=True, letter_spacing=1.2))
+        title.setFont(sans_font(14, bold=True, letter_spacing=1.2))
         title.setStyleSheet(f"color: {TEXT_MUTED}; background: transparent; border: none;")
         hdr.addWidget(title)
         hdr.addStretch()
 
         self.lbl_conn = QLabel("WI-FI / ETHERNET")
-        self.lbl_conn.setFont(sans_font(6.5, bold=True))
+        self.lbl_conn.setFont(sans_font(12, bold=True))
         self.lbl_conn.setStyleSheet(f"color: {TEXT_DIM}; background: transparent; border: none;")
         hdr.addWidget(self.lbl_conn)
         c_lay.addLayout(hdr)
@@ -1291,31 +1370,31 @@ class SpeedStat(QWidget):
         # 2 Large Stat Blocks (Download & Upload)
         stats_row = QHBoxLayout()
         stats_row.setContentsMargins(0, 4, 0, 4)
-        stats_row.setSpacing(10)
+        stats_row.setSpacing(12)
 
         # Block 1: Download
         b_dl = QFrame()
-        b_dl.setStyleSheet("background: rgba(255, 255, 255, 0.02); border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.06);")
+        b_dl.setStyleSheet("background: rgba(255, 255, 255, 0.03); border-radius: 10px; border: 1px solid rgba(255, 40, 70, 0.25);")
         v_dl = QVBoxLayout(b_dl)
-        v_dl.setContentsMargins(10, 8, 10, 8)
-        v_dl.setSpacing(2)
+        v_dl.setContentsMargins(14, 12, 14, 12)
+        v_dl.setSpacing(4)
 
         lbl_dl_tag = QLabel("↓ DOWNLOAD")
-        lbl_dl_tag.setFont(sans_font(6.5, bold=True))
-        lbl_dl_tag.setStyleSheet(f"color: {ACCENT_CYAN.name()}; background: transparent; border: none;")
+        lbl_dl_tag.setFont(sans_font(13, bold=True))
+        lbl_dl_tag.setStyleSheet(f"color: {ACCENT_RED_BRAND.name()}; background: transparent; border: none;")
         v_dl.addWidget(lbl_dl_tag)
 
         h_dl_val = QHBoxLayout()
         h_dl_val.setContentsMargins(0, 0, 0, 0)
-        h_dl_val.setSpacing(4)
+        h_dl_val.setSpacing(6)
         self.lbl_dl_num = QLabel("0.0")
-        self.lbl_dl_num.setFont(mono_font(18, bold=True))
+        self.lbl_dl_num.setFont(mono_font(40, bold=True))
         self.lbl_dl_num.setStyleSheet(f"color: {TEXT_PRIMARY}; background: transparent; border: none;")
         h_dl_val.addWidget(self.lbl_dl_num)
 
         self.lbl_dl_unit = QLabel("kb/s")
-        self.lbl_dl_unit.setFont(sans_font(8, bold=True))
-        self.lbl_dl_unit.setStyleSheet(f"color: {ACCENT_CYAN.name()}; background: transparent; border: none; padding-bottom: 2px;")
+        self.lbl_dl_unit.setFont(sans_font(16, bold=True))
+        self.lbl_dl_unit.setStyleSheet(f"color: {ACCENT_RED_BRAND.name()}; background: transparent; border: none; padding-bottom: 6px;")
         h_dl_val.addWidget(self.lbl_dl_unit, alignment=Qt.AlignmentFlag.AlignBottom)
         h_dl_val.addStretch()
         v_dl.addLayout(h_dl_val)
@@ -1323,27 +1402,27 @@ class SpeedStat(QWidget):
 
         # Block 2: Upload
         b_ul = QFrame()
-        b_ul.setStyleSheet("background: rgba(255, 255, 255, 0.02); border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.06);")
+        b_ul.setStyleSheet("background: rgba(255, 255, 255, 0.03); border-radius: 10px; border: 1px solid rgba(255, 40, 70, 0.25);")
         v_ul = QVBoxLayout(b_ul)
-        v_ul.setContentsMargins(10, 8, 10, 8)
-        v_ul.setSpacing(2)
+        v_ul.setContentsMargins(14, 12, 14, 12)
+        v_ul.setSpacing(4)
 
         lbl_ul_tag = QLabel("↑ UPLOAD")
-        lbl_ul_tag.setFont(sans_font(6.5, bold=True))
-        lbl_ul_tag.setStyleSheet(f"color: {ACCENT_VIOLET.name()}; background: transparent; border: none;")
+        lbl_ul_tag.setFont(sans_font(13, bold=True))
+        lbl_ul_tag.setStyleSheet(f"color: {ACCENT_RED_BRAND.name()}; background: transparent; border: none;")
         v_ul.addWidget(lbl_ul_tag)
 
         h_ul_val = QHBoxLayout()
         h_ul_val.setContentsMargins(0, 0, 0, 0)
-        h_ul_val.setSpacing(4)
+        h_ul_val.setSpacing(6)
         self.lbl_ul_num = QLabel("0.0")
-        self.lbl_ul_num.setFont(mono_font(18, bold=True))
+        self.lbl_ul_num.setFont(mono_font(40, bold=True))
         self.lbl_ul_num.setStyleSheet(f"color: {TEXT_PRIMARY}; background: transparent; border: none;")
         h_ul_val.addWidget(self.lbl_ul_num)
 
         self.lbl_ul_unit = QLabel("kb/s")
-        self.lbl_ul_unit.setFont(sans_font(8, bold=True))
-        self.lbl_ul_unit.setStyleSheet(f"color: {ACCENT_VIOLET.name()}; background: transparent; border: none; padding-bottom: 2px;")
+        self.lbl_ul_unit.setFont(sans_font(16, bold=True))
+        self.lbl_ul_unit.setStyleSheet(f"color: {ACCENT_RED_BRAND.name()}; background: transparent; border: none; padding-bottom: 6px;")
         h_ul_val.addWidget(self.lbl_ul_unit, alignment=Qt.AlignmentFlag.AlignBottom)
         h_ul_val.addStretch()
         v_ul.addLayout(h_ul_val)
@@ -1381,7 +1460,7 @@ class SpeedStat(QWidget):
         dl_bps = net_info.get("dl_rate_bps", 0.0)
         ul_bps = net_info.get("ul_rate_bps", 0.0)
         if dl_bps > 500 * 1024.0 or ul_bps > 200 * 1024.0:
-            self.lbl_dl_num.setStyleSheet(f"color: {ACCENT_CYAN.name()}; background: transparent; border: none;")
+            self.lbl_dl_num.setStyleSheet(f"color: {ACCENT_RED_BRAND.name()}; background: transparent; border: none;")
         else:
             self.lbl_dl_num.setStyleSheet(f"color: {TEXT_PRIMARY}; background: transparent; border: none;")
 
@@ -1414,27 +1493,27 @@ class ActionsHistoryWidget(QWidget):
 
         card = StatCard()
         c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(12, 10, 12, 10)
-        c_lay.setSpacing(6)
+        c_lay.setContentsMargins(18, 16, 18, 16)
+        c_lay.setSpacing(10)
 
         # Header
         hdr = QHBoxLayout()
         hdr.setContentsMargins(0, 0, 0, 0)
         title = QLabel("ACTIONS HISTORY")
-        title.setFont(sans_font(7, bold=True, letter_spacing=1.2))
+        title.setFont(sans_font(14, bold=True, letter_spacing=1.2))
         title.setStyleSheet(f"color: {TEXT_MUTED}; background: transparent; border: none;")
         hdr.addWidget(title)
         hdr.addStretch()
 
         self.lbl_counter = QLabel("0 EXECUTED")
-        self.lbl_counter.setFont(mono_font(6.5, bold=True))
-        self.lbl_counter.setStyleSheet(f"color: {ACCENT_CYAN.name()}; background: transparent; border: none;")
+        self.lbl_counter.setFont(mono_font(13, bold=True))
+        self.lbl_counter.setStyleSheet(f"color: {ACCENT_RED_BRAND.name()}; background: transparent; border: none;")
         hdr.addWidget(self.lbl_counter)
         c_lay.addLayout(hdr)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setFixedHeight(140)
+        self.scroll.setFixedHeight(175)
         self.scroll.setStyleSheet("""
             QScrollArea { background: transparent; border: none; }
             QScrollBar:vertical {
@@ -1471,39 +1550,39 @@ class ActionsHistoryWidget(QWidget):
         succ = action.get("success", True)
 
         row = QFrame()
-        row.setFixedHeight(24)
+        row.setFixedHeight(32)
         row.setStyleSheet("""
             QFrame {
                 background: rgba(255, 255, 255, 0.02);
-                border: 1px solid rgba(255, 255, 255, 0.05);
-                border-radius: 4px;
+                border: 1px solid rgba(255, 40, 70, 0.16);
+                border-radius: 5px;
             }
             QFrame:hover {
-                background: rgba(255, 255, 255, 0.05);
+                background: rgba(255, 45, 85, 0.08);
             }
         """)
         h = QHBoxLayout(row)
-        h.setContentsMargins(8, 2, 8, 2)
-        h.setSpacing(6)
+        h.setContentsMargins(10, 3, 10, 3)
+        h.setSpacing(8)
 
         c_lbl = QLabel("✓" if succ else "✗")
-        c_lbl.setFont(sans_font(8, bold=True))
-        c_lbl.setStyleSheet(f"color: {ACCENT_GREEN.name()};" if succ else f"color: {ACCENT_RED.name()};")
+        c_lbl.setFont(sans_font(14, bold=True))
+        c_lbl.setStyleSheet(f"color: {ACCENT_GREEN.name()}; border: none;" if succ else f"color: {ACCENT_RED.name()}; border: none;")
         h.addWidget(c_lbl)
 
         cat_lbl = QLabel(f"[{cat}]")
-        cat_lbl.setFont(sans_font(6.5, bold=True))
-        cat_lbl.setStyleSheet(f"color: {TEXT_DIM};")
+        cat_lbl.setFont(sans_font(12, bold=True))
+        cat_lbl.setStyleSheet(f"color: {TEXT_DIM}; border: none;")
         h.addWidget(cat_lbl)
 
         txt_lbl = QLabel(lbl)
-        txt_lbl.setFont(sans_font(7))
-        txt_lbl.setStyleSheet(f"color: {TEXT_PRIMARY};")
+        txt_lbl.setFont(sans_font(14))
+        txt_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; border: none;")
         h.addWidget(txt_lbl, stretch=1)
 
         dur_lbl = QLabel(f"{dur} ms")
-        dur_lbl.setFont(mono_font(6.5, bold=True))
-        dur_lbl.setStyleSheet(f"color: {ACCENT_CYAN.name()}; background: rgba(34, 211, 238, 0.12); border-radius: 3px; padding: 1px 4px;")
+        dur_lbl.setFont(mono_font(12, bold=True))
+        dur_lbl.setStyleSheet(f"color: {ACCENT_RED_BRAND.name()}; background: rgba(255, 45, 85, 0.15); border: none; border-radius: 4px; padding: 2px 6px;")
         h.addWidget(dur_lbl)
 
         self.list_lay.insertWidget(0, row)
@@ -1650,10 +1729,10 @@ class MasterTelemetryPanel(QWidget):
         content = QWidget()
         content.setStyleSheet("background: transparent;")
         c_lay = QVBoxLayout(content)
-        c_lay.setContentsMargins(2, 2, 2, 2)
-        c_lay.setSpacing(10)
+        c_lay.setContentsMargins(10, 10, 10, 10)
+        c_lay.setSpacing(14)
 
-        # ── 1. System Vitals (Radial Gauges, Drives, Battery) ──
+        # ── 1. System Vitals (Radial Gauges, Drives, Internet Speed) ──
         self.vitals_widget = SystemVitalsWidget(content)
         c_lay.addWidget(self.vitals_widget)
 
@@ -1661,27 +1740,27 @@ class MasterTelemetryPanel(QWidget):
         self.load_chart = GlowLineChart(content)
         c_lay.addWidget(self.load_chart)
 
-        # ── 3. Bottom Grid: Processes Table (Left) + Internet Speed & Actions (Right) ──
+        # ── 3. Bottom Grid: Processes Table (Left) + Power & Battery + Actions (Right) ──
         bottom_row = QHBoxLayout()
         bottom_row.setContentsMargins(0, 0, 0, 0)
-        bottom_row.setSpacing(10)
+        bottom_row.setSpacing(14)
 
-        # Left Column: Processes Table (Top 8 Consumers, no radar)
+        # Left Column: Processes Table (Top 8 Consumers)
         self.process_table = ProcessTable(content)
         self.radar_widget = self.process_table  # Backwards compatibility alias
         bottom_row.addWidget(self.process_table, stretch=5)
 
-        # Right Column: Power & Battery (swapped from vitals) + Actions History
+        # Right Column: Power & Battery + Actions History
         col_right = QVBoxLayout()
         col_right.setContentsMargins(0, 0, 0, 0)
-        col_right.setSpacing(10)
+        col_right.setSpacing(14)
 
         self.card_battery = StatCard(content)
         v_bat = QVBoxLayout(self.card_battery)
-        v_bat.setContentsMargins(12, 10, 12, 10)
-        v_bat.setSpacing(6)
+        v_bat.setContentsMargins(18, 16, 18, 16)
+        v_bat.setSpacing(10)
         lbl_bat_title = QLabel("POWER & BATTERY")
-        lbl_bat_title.setFont(sans_font(7, bold=True, letter_spacing=1.2))
+        lbl_bat_title.setFont(sans_font(14, bold=True, letter_spacing=1.2))
         lbl_bat_title.setStyleSheet(f"color: {TEXT_MUTED}; background: transparent; border: none;")
         v_bat.addWidget(lbl_bat_title)
         self.battery_widget = BatteryWidget(self.card_battery)

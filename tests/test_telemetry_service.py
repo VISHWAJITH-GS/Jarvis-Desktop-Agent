@@ -227,24 +227,42 @@ def test_telemetry_redesigned_widgets(qapp):
     )
     from PyQt6.QtGui import QColor
 
-    # 1. Color interpolation
-    c_low = load_color(25.0)
-    assert c_low.name() == "#22d3ee"  # Cyan
-    c_mid = load_color(70.0)
-    assert c_mid != c_low  # Blended to amber
-    c_high = load_color(95.0)
-    assert c_high != c_mid  # Blended to red
+    # 1. Red gradient color interpolation (#7f1d2d -> #ff2d55)
+    c_low = load_color(0.0)
+    assert c_low.name() == "#7f1d2d"
+    c_mid = load_color(50.0)
+    assert c_mid != c_low
+    c_high = load_color(100.0)
+    assert c_high.name() == "#ff2d55"
 
-    # 2. RadialGauge
-    rg = RadialGauge(title="CPU", sub_text="3.2 GHz", show_temp_chip=True)
-    rg.resize(120, 130)
+    # 2. RadialGauge & Temperature-Driven Card States + Hysteresis
+    rg = RadialGauge(title="CPU", sub_text="3.2 GHz", show_temp_chip=True, temp_role="cpu")
+    rg.resize(165, 225)
     rg.set_value(45.0, sub_text="3200 MHz")
     assert rg._target_value == 45.0
     assert rg._sub_text == "3200 MHz"
-    rg.set_temp(55.0)
-    assert rg._temp_c == 55.0
-    rg.set_mini_bars([20.0, 50.0, 80.0, 30.0])
-    assert len(rg._mini_bars) == 4
+
+    # Cool (45 C -> green)
+    rg.set_temp(45.0)
+    assert rg._temp_c == 45.0
+    assert rg._temp_state == "cool"
+
+    # Warm (70 C -> yellow)
+    rg.set_temp(70.0)
+    assert rg._temp_state == "warm"
+
+    # Hysteresis check: 59 C stays warm (within 2 C hysteresis below 60 C)
+    rg.set_temp(59.0)
+    assert rg._temp_state == "warm"
+
+    # Hot (90 C -> red)
+    rg.set_temp(90.0)
+    assert rg._temp_state == "hot"
+
+    # Missing sensor (-1 C -> neutral)
+    rg.set_temp(-1.0)
+    assert rg._temp_state == "neutral"
+
     # Missing data / NA handling
     rg.set_value(-1.0, is_na=True)
     assert rg._is_na is True

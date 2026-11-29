@@ -285,6 +285,104 @@ class TelemetryWorker(QThread):
 
     # ── Collectors ────────────────────────────────────────────────────────────
 
+    def _read_cpu_temp_c(self) -> float:
+        """
+        Read CPU temperature in Celsius, trying in order:
+        1. psutil.sensors_temperatures()
+        2. LibreHardwareMonitor / OpenHardwareMonitor JSON endpoint (localhost:8085) or WMI
+        3. Windows WMI MSAcpi_ThermalZoneTemperature
+        Returns -1.0 if unavailable.
+        """
+        # 1. psutil.sensors_temperatures()
+        try:
+            if hasattr(psutil, "sensors_temperatures"):
+                temps = psutil.sensors_temperatures() or {}
+                for key in ("coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz"):
+                    if key in temps and temps[key]:
+                        vals = [float(t.current) for t in temps[key] if getattr(t, "current", None) is not None and 0 < t.current < 150]
+                        if vals:
+                            return max(vals)
+                for entries in temps.values():
+                    vals = [float(t.current) for t in entries if getattr(t, "current", None) is not None and 0 < t.current < 150]
+                    if vals:
+                        return max(vals)
+        except Exception:
+            pass
+
+        # 2. LibreHardwareMonitor / OpenHardwareMonitor JSON endpoint (port 8085)
+        try:
+            import urllib.request
+            import json as _json
+
+            req = urllib.request.Request("http://localhost:8085/data.json", method="GET")
+            with urllib.request.urlopen(req, timeout=0.35) as resp:
+                data = _json.loads(resp.read().decode("utf-8", errors="ignore"))
+
+            def _find_cpu_temp(node) -> Optional[float]:
+                if isinstance(node, dict):
+                    text = str(node.get("Text", "")).lower()
+                    val_str = str(node.get("Value", ""))
+                    if ("cpu" in text or "package" in text or "core" in text) and "°c" in val_str.lower():
+                        try:
+                            num = float(val_str.lower().replace("°c", "").strip().replace(",", "."))
+                            if 0 < num < 150:
+                                return num
+                        except Exception:
+                            pass
+                    for child in node.get("Children", []) or []:
+                        found = _find_cpu_temp(child)
+                        if found is not None:
+                            return found
+                elif isinstance(node, list):
+                    for item in node:
+                        found = _find_cpu_temp(item)
+                        if found is not None:
+                            return found
+                return None
+
+            t_val = _find_cpu_temp(data)
+            if t_val is not None:
+                return t_val
+        except Exception:
+            pass
+
+        # 2b / 3. Windows WMI (LibreHardwareMonitor / OpenHardwareMonitor / MSAcpi_ThermalZoneTemperature)
+        if os.name == "nt":
+            try:
+                import wmi  # type: ignore
+
+                for ns in ("root\\LibreHardwareMonitor", "root\\OpenHardwareMonitor"):
+                    try:
+                        w = wmi.WMI(namespace=ns)
+                        for sensor in w.Sensor():
+                            if str(getattr(sensor, "SensorType", "")).lower() == "temperature":
+                                name = str(getattr(sensor, "Name", "")).lower()
+                                if "cpu" in name or "package" in name or "core" in name:
+                                    val = float(sensor.Value)
+                                    if 0 < val < 150:
+                                        return val
+                    except Exception:
+                        pass
+
+                try:
+                    w = wmi.WMI(namespace="root\\WMI")
+                    zones = w.MSAcpi_ThermalZoneTemperature()
+                    vals = []
+                    for z in zones:
+                        raw = float(getattr(z, "CurrentTemperature", 0))
+                        # Tenths of Kelvin -> Celsius
+                        c = (raw / 10.0) - 273.15
+                        if 5.0 < c < 130.0:
+                            vals.append(c)
+                    if vals:
+                        return max(vals)
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+        return -1.0
+
     def _collect_vitals(self) -> Dict[str, Any]:
         """Collect CPU, RAM, GPU/VRAM, Storage drives, and Battery vitals."""
         # 1. CPU
@@ -297,6 +395,7 @@ class TelemetryWorker(QThread):
             cpu_pct = 0.0
             cpu_percore = []
             cpu_freq_mhz = 0.0
+        cpu_temp_c = self._read_cpu_temp_c()
 
         # 2. RAM
         try:
@@ -386,6 +485,7 @@ class TelemetryWorker(QThread):
             "cpu_pct": cpu_pct,
             "cpu_percore": cpu_percore,
             "cpu_freq_mhz": cpu_freq_mhz,
+            "cpu_temp_c": cpu_temp_c,
             "mem_used_gb": mem_used_gb,
             "mem_total_gb": mem_total_gb,
             "mem_pct": mem_pct,
@@ -474,11 +574,14 @@ class TelemetryWorker(QThread):
         """Query processes, aggregate multi-process instances, and sort top consumers by RSS."""
         from collections import defaultdict
         proc_map = defaultdict(lambda: {"rss": 0, "cpu": 0.0, "count": 0, "pids": []})
+        logical_cores = max(1, psutil.cpu_count(logical=True) or 1)
 
         for p in psutil.process_iter(["pid", "name", "memory_info", "cpu_percent"]):
             try:
                 info = p.info
                 name = info.get("name") or "unknown"
+                if name.lower() in ("system idle process", "idle"):
+                    continue
                 mem = info.get("memory_info")
                 rss = mem.rss if mem else 0
                 cpu = info.get("cpu_percent") or 0.0
@@ -502,7 +605,8 @@ class TelemetryWorker(QThread):
             rss_mb = rss_bytes / (1024**2)
             rss_gb = rss_bytes / (1024**3)
             ram_str = f"{rss_gb:.1f} GB" if rss_gb >= 1.0 else f"{int(rss_mb)} MB"
-            cpu_val = data["cpu"]
+            # Normalize per-core psutil cpu_percent to 0-100% of total system CPU
+            cpu_val = min(100.0, max(0.0, data["cpu"] / logical_cores))
 
             # Map radar coordinates (angle based on index, radius based on resource load)
             angle_rad = (idx / max(1, len(top_procs))) * 2.0 * math.pi
