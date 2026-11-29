@@ -85,3 +85,6 @@ scratch/*
 data/
 local_data/
 *.pyc
+trace.jsonl*
+memory/*.db-shm
+memory/*.db-wal
