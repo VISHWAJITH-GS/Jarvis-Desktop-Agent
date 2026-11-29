@@ -1033,9 +1033,11 @@ class AudioManager:
                     # 3. Verify/recover output stream if profile switch shifted it
                     self.verify_and_recover_output(reason="hybrid_sleep")
 
-                    # 4. Resolve laptop built-in microphone
+                    # 4. Resolve wake-word microphone (falls back to built-in mic)
                     builtin_dev = (
-                        audio_devices.find_builtin_microphone(target_builtin_mic or self._builtin_mic_name)
+                        audio_devices.find_builtin_microphone(
+                            target_builtin_mic or self._wake_mic_name or self._builtin_mic_name
+                        )
                         or audio_devices.DEFAULT_LABEL
                     )
 
