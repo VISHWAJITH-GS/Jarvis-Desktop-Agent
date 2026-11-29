@@ -1095,7 +1095,7 @@ def find_builtin_microphone(configured_name: Optional[str] = None) -> Optional[s
     """
     if configured_name:
         matched = match_device_name(configured_name, "input", refresh=False)
-        if matched and not is_bluetooth_device(matched):
+        if matched:
             return matched
 
     sel = select_best_input(requested_input="", output_name="bluetooth", input_mode="auto", allow_bluetooth_mic=False)
