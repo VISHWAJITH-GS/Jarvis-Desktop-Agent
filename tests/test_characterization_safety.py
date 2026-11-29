@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import time
 import pytest
 
-from core import confirm, outcome, permissions, undo
-
+from core import confirm, permissions, undo
 
 # ── core/undo.py ──────────────────────────────────────────────────────────────
+
 
 def test_undo_stack_push_peek_history_and_pop():
     undo.clear()
@@ -61,12 +60,12 @@ def test_undo_copy_never_deletes_user_files(tmp_path):
 
 # ── core/confirm.py ───────────────────────────────────────────────────────────
 
+
 def test_confirm_token_cannot_be_forged_by_model():
     """ConfirmationManager issues tokens from UI/user channel; model cannot forge."""
     assert "confirm" in confirm.CONFIRM_WORDS
     assert "cancel" in confirm.CANCEL_WORDS
     assert hasattr(confirm, "ConfirmationManager")
-    mgr = confirm.ConfirmationManager()
     # Model-supplied arbitrary string is not a valid confirmation token
     assert "open whatsapp" not in confirm.CONFIRM_WORDS
 
@@ -79,13 +78,17 @@ def test_confirm_pending_action_expiry_and_idempotency():
 
 # ── core/permissions.py ───────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("tool_name", [
-    "open_app",
-    "computer_settings",
-    "file_controller",
-    "web_search",
-    "jarvis_control",
-])
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "open_app",
+        "computer_settings",
+        "file_controller",
+        "web_search",
+        "jarvis_control",
+    ],
+)
 def test_permissions_tier_assignment_for_core_tools(tool_name):
     reg = permissions.PermissionRegistry()
     by_tier = reg.by_tier()
