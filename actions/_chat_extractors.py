@@ -170,8 +170,12 @@ async def extract_messages_from_page(page: Any, selector: Optional[str] = None) 
 
     # If selector explicitly provided:
     if selector:
-        raw = await page.evaluate(GENERIC_PAGE_EXTRACTOR_JS, selector)
-        return raw or []
+        try:
+            raw = await page.evaluate(GENERIC_PAGE_EXTRACTOR_JS, selector)
+            return raw or []
+        except Exception as err:
+            logger.warning(f"Selector extraction failed: {err}")
+            return []
 
     # Check if ChatGPT or page has chat structure
     is_chatgpt = "chatgpt.com" in url or "chat.openai.com" in url
@@ -183,23 +187,33 @@ async def extract_messages_from_page(page: Any, selector: Optional[str] = None) 
 
     if is_chatgpt or has_chat_roles:
         await scroll_to_stabilize(page, max_passes=6)
-        raw = await page.evaluate(CHATGPT_EXTRACTOR_JS)
-        if raw:
-            return raw
+        try:
+            raw = await page.evaluate(CHATGPT_EXTRACTOR_JS)
+            if raw:
+                return raw
+        except Exception as err:
+            logger.warning(f"ChatGPT DOM extraction failed: {err}")
 
     # Check if Claude
     if "claude.ai" in url:
         await scroll_to_stabilize(page, max_passes=4)
-        raw = await page.evaluate(CHATGPT_EXTRACTOR_JS)
-        if raw:
-            for item in raw:
-                if item.get("author") == "ChatGPT":
-                    item["author"] = "Claude"
-            return raw
+        try:
+            raw = await page.evaluate(CHATGPT_EXTRACTOR_JS)
+            if raw:
+                for item in raw:
+                    if item.get("author") == "ChatGPT":
+                        item["author"] = "Claude"
+                return raw
+        except Exception as err:
+            logger.warning(f"Claude DOM extraction failed: {err}")
 
     # Fallback: generic extraction
-    raw = await page.evaluate(GENERIC_PAGE_EXTRACTOR_JS, None)
-    return raw or []
+    try:
+        raw = await page.evaluate(GENERIC_PAGE_EXTRACTOR_JS, None)
+        return raw or []
+    except Exception as err:
+        logger.warning(f"Generic page extraction failed: {err}")
+        return []
 
 
 def format_conversation_text(messages: List[Dict[str, str]], title: str = "", format_type: str = "txt") -> str:
