@@ -383,6 +383,8 @@ class AudioManager:
             # Load saved preferences if not explicitly provided
             from memory.config_manager import (
                 get_input_device,
+                get_conversation_microphone,
+                get_wake_microphone,
                 get_output_device,
                 get_audio_routing_mode,
                 get_builtin_microphone,
@@ -390,7 +392,9 @@ class AudioManager:
             )
 
             self._routing_mode = get_audio_routing_mode()
-            self._preferred_input = (preferred_input if preferred_input is not None else get_input_device()).strip()
+            self._wake_mic_name = get_wake_microphone().strip()
+            conv_mic = get_conversation_microphone().strip() or get_input_device().strip()
+            self._preferred_input = (preferred_input if preferred_input is not None else conv_mic).strip()
             self._preferred_output = (preferred_output if preferred_output is not None else get_output_device()).strip()
 
             # Single discovery pass at startup
@@ -1268,10 +1272,17 @@ class AudioManager:
 
     def apply_saved_preferences(self) -> Dict[str, Any]:
         """Re-read config/api_keys.json preferences and hot-switch streams in-place."""
-        from memory.config_manager import get_input_device, get_output_device
+        from memory.config_manager import (
+            get_conversation_microphone,
+            get_input_device,
+            get_output_device,
+            get_wake_microphone,
+        )
 
+        self._wake_mic_name = get_wake_microphone().strip()
+        conv_mic = get_conversation_microphone().strip() or get_input_device().strip()
         return self.switch_devices(
-            input_query=get_input_device(),
+            input_query=conv_mic,
             output_query=get_output_device(),
             persist=False,
         )
