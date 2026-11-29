@@ -30,6 +30,7 @@ from pathlib import Path
 from threading import Lock
 
 _LEGACY_RETURN_COUNTS: dict[str, int] = {}
+LEGACY_RETURN_MODE: str = "compat"  # "compat" | "strict"
 
 
 def get_legacy_return_counts() -> dict[str, int]:
@@ -1632,7 +1633,8 @@ class ActionExecutionGuard:
                 if is_legacy:
                     _LEGACY_RETURN_COUNTS[name] = _LEGACY_RETURN_COUNTS.get(name, 0) + 1
                     _log(f"[LegacyReturn] tool={name} count={_LEGACY_RETURN_COUNTS[name]}")
-                res = outcome.normalize_result(norm_res, action_name=name, duration_ms=dur)
+                target = norm_res if LEGACY_RETURN_MODE == "strict" else raw
+                res = outcome.normalize_result(target, action_name=name, duration_ms=dur)
                 log_permission_decision(perm_id, name, "ALLOWED", "Human confirmed execution")
                 log_action_audit(name, clean_params, "authorized", res.status, res.verified, res.error)
                 return res
@@ -1667,7 +1669,8 @@ class ActionExecutionGuard:
                 if is_legacy:
                     _LEGACY_RETURN_COUNTS[name] = _LEGACY_RETURN_COUNTS.get(name, 0) + 1
                     _log(f"[LegacyReturn] tool={name} count={_LEGACY_RETURN_COUNTS[name]}")
-                res = outcome.normalize_result(norm_res, action_name=name, duration_ms=dur)
+                target = norm_res if LEGACY_RETURN_MODE == "strict" else raw
+                res = outcome.normalize_result(target, action_name=name, duration_ms=dur)
                 log_permission_decision(perm_id, name, "ALLOWED", f"task_scope_{active_scope.scope_id}")
                 log_action_audit(name, clean_params, f"task_scope_{active_scope.scope_id}", res.status, res.verified, res.error)
                 return res
@@ -1701,7 +1704,8 @@ class ActionExecutionGuard:
                 if is_legacy:
                     _LEGACY_RETURN_COUNTS[name] = _LEGACY_RETURN_COUNTS.get(name, 0) + 1
                     _log(f"[LegacyReturn] tool={name} count={_LEGACY_RETURN_COUNTS[name]}")
-                res = outcome.normalize_result(norm_res, action_name=name, duration_ms=dur)
+                target = norm_res if LEGACY_RETURN_MODE == "strict" else raw
+                res = outcome.normalize_result(target, action_name=name, duration_ms=dur)
                 log_permission_decision(perm_id, name, "ALLOWED", "Policy ALLOW or Immediate action")
                 log_action_audit(name, clean_params, str(risk_tier.value), res.status, res.verified, res.error)
                 return res
