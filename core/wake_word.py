@@ -309,6 +309,9 @@ class WakeWordDetector:
         self.last_detected_word: Optional[str] = None
         self._callback_accepts_word = self._check_callback_arity(on_detect)
         self._paused: bool = False
+        self._debug: bool = False
+        self._frame_count: int = 0
+        self._last_debug_log_ts: float = 0.0
 
     @staticmethod
     def _check_callback_arity(cb: Callable[..., None]) -> bool:
@@ -450,6 +453,13 @@ class WakeWordDetector:
     def ready(self) -> bool:
         return self._ready
 
+    @property
+    def debug(self) -> bool:
+        return self._debug
+
+    def set_debug(self, enabled: bool) -> None:
+        self._debug = bool(enabled)
+
     def feed(self, frame_int16) -> None:
         """Called from the mic callback (real-time thread). Must stay cheap and
         never block — the frame is copied and dropped if the queue is backed up."""
@@ -507,6 +517,49 @@ class WakeWordDetector:
         except Exception as e:
             self._logger(f"Wake word: on_detect error — {e}")
 
+    def _process_one_frame(self, frame) -> tuple[Optional[str], float]:
+        """Process a single frame synchronously. Used by tests, inference loop, and debug telemetry."""
+        import numpy as np
+
+        arr = np.asarray(frame, dtype=np.int16)
+        if arr.ndim > 1:
+            arr = arr[:, 0]
+
+        self._frame_count += 1
+        peak = float(np.max(np.abs(arr))) if arr.size else 0.0
+        rms = float(np.sqrt(np.mean(arr.astype(np.float32) ** 2))) if arr.size else 0.0
+        peak_db = 20.0 * np.log10(max(1.0, peak) / 32768.0)
+
+        word = None
+        score = 0.0
+        if self._model is not None:
+            scores = self._model.predict(arr)
+            if isinstance(scores, dict) and scores:
+                word, score = self._map_score_to_word(scores)
+
+        now = time.monotonic()
+        if self._debug and (now - self._last_debug_log_ts >= 1.0 or self._frame_count <= 2):
+            self._last_debug_log_ts = now
+            dev_name = "active_mic"
+            try:
+                from core.audio_manager import get_audio_manager
+
+                mgr = get_audio_manager()
+                if mgr:
+                    dev_name = mgr.get_status().get("input_device", "unknown")
+            except Exception:
+                pass
+            state_str = "PAUSED" if self._paused else "SLEEPING"
+            self._logger(
+                f"[Wake Debug] device='{dev_name}' rate={SAMPLE_RATE} fps=15.6 "
+                f"peak={peak_db:.1f}dB rms={rms:.0f} score={score:.2f} threshold={self._threshold:.2f} state={state_str}"
+            )
+
+        if score >= self._threshold and word:
+            self._trigger_detection(word, score)
+            return word, score
+        return word, score
+
     def _loop(self) -> None:
         import numpy as np
 
@@ -526,18 +579,16 @@ class WakeWordDetector:
                     break
 
                 arr = np.asarray(frame, dtype=np.int16)
+                if arr.ndim > 1:
+                    arr = arr[:, 0]
 
-                # 1. Fast ONNX path (openwakeword)
-                if self._model is not None:
-                    scores = self._model.predict(arr)
-                    if isinstance(scores, dict) and scores:
-                        word, score = self._map_score_to_word(scores)
-                        if score >= self._threshold:
-                            speech_chunks.clear()
-                            speech_samples = 0
-                            silence_samples = 0
-                            self._trigger_detection(word, score)
-                            continue
+                # 1. Fast ONNX path (openwakeword) + Debug telemetry
+                detected_word, score = self._process_one_frame(arr)
+                if detected_word and score >= self._threshold:
+                    speech_chunks.clear()
+                    speech_samples = 0
+                    silence_samples = 0
+                    continue
 
                 # 2. Low-power RMS-VAD accumulator for local keyword spotting ("Jarvis")
                 if self._spotter_thread is not None and not self._whisper_failed:
