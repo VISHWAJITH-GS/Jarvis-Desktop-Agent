@@ -66,6 +66,7 @@ class TelemetryEventBus(QObject):
     response_perf_updated = pyqtSignal(dict)
     event_logged = pyqtSignal(dict)
     model_bench_logged = pyqtSignal(dict)
+    api_keys_updated = pyqtSignal(dict)
     action_logged = pyqtSignal(dict)
     error_alert = pyqtSignal(str)
 
@@ -153,12 +154,26 @@ class TelemetryEventBus(QObject):
         latency_ms: float = 0.0,
         requests_inc: int = 1,
         tokens: int = 0,
+        key_role: str = "main",
     ):
-        """Emit response card performance header metadata."""
+        """Emit response card performance header metadata and per-key usage stats."""
         if model:
             self._current_model = model
         self._requests_counter += requests_inc
         self._tokens_counter += tokens
+
+        if not hasattr(self, "_api_key_stats"):
+            self._api_key_stats = {
+                "main": {"label": "MAIN KEY", "requests": 0, "model": "--"},
+                "worker_1": {"label": "WORKER 1", "requests": 0, "model": "--"},
+                "worker_2": {"label": "WORKER 2", "requests": 0, "model": "--"},
+            }
+        role = key_role if key_role in self._api_key_stats else "main"
+        self._api_key_stats[role]["requests"] += requests_inc
+        if model or self._current_model:
+            self._api_key_stats[role]["model"] = model or self._current_model
+        self.api_keys_updated.emit(self.get_api_key_stats())
+
         self.response_perf_updated.emit({
             "model": self._current_model,
             "latency_ms": int(latency_ms),
@@ -166,6 +181,15 @@ class TelemetryEventBus(QObject):
             "actions": self._actions_counter,
             "tokens": self._tokens_counter,
         })
+
+    def get_api_key_stats(self) -> Dict[str, Dict[str, Any]]:
+        if not hasattr(self, "_api_key_stats"):
+            self._api_key_stats = {
+                "main": {"label": "MAIN KEY", "requests": 0, "model": "--"},
+                "worker_1": {"label": "WORKER 1", "requests": 0, "model": "--"},
+                "worker_2": {"label": "WORKER 2", "requests": 0, "model": "--"},
+            }
+        return {k: dict(v) for k, v in self._api_key_stats.items()}
 
     def record_model_benchmark(self, model: str, latency_sec: float, passed: bool, tier: str = "FAST"):
         """Record model response benchmark."""

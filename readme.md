@@ -1,7 +1,5 @@
 # ⚙️ Jarvis-Desktop-Agent
-### The Ultimate Cross-Platform Personal AI Assistant — Based on Mark LVI by FatihMakes
-
-> 📺 **[Watch the full setup video on YouTube](https://www.youtube.com/@FatihMakes)**
+### The Ultimate Cross-Platform Personal AI Assistant
 
 A real-time voice AI that can hear, see, speak, and control your computer — on any OS. Supports Windows, macOS, and Linux. Built on the Gemini Live API for native audio streaming, delivering zero subscriptions and total digital autonomy.
 
@@ -9,7 +7,7 @@ A real-time voice AI that can hear, see, speak, and control your computer — on
 
 ## ✨ Overview
 
-**Jarvis-Desktop-Agent** (based on Mark LVI) transforms JARVIS into a verified, intelligent desktop AI assistant.
+**Jarvis-Desktop-Agent** transforms JARVIS into a verified, intelligent desktop AI assistant.
 
 Built with **Google Gemini API as the primary reasoning engine**, Jarvis-Desktop-Agent delivers native low-latency voice interaction via Gemini Live, robust multimodal vision reasoning, and a unified desktop execution architecture.
 
@@ -626,8 +624,8 @@ It is held in memory only, deliberately: writing it to disk would make a fresh l
 ## ⚡ Quick Start
 
 ```bash
-git clone https://github.com/FatihMakes/Mark-LVI.git
-cd Mark-LVI
+git clone https://github.com/vishwajith-gs/Jarvis-Desktop-Agent.git
+cd Jarvis-Desktop-Agent
 python setup.py        # installs deps for YOUR OS + the browser automation engine
 python main.py
 ```
@@ -778,7 +776,6 @@ Mark LVI/
 |---|---|---|
 | `core/face_model.obj` | [MediaPipe](https://github.com/google-ai-edge/mediapipe) canonical face model — 468 vertices of measured human face geometry | Apache License 2.0 |
 | Aviation weather reports | [AviationWeather.gov](https://aviationweather.gov/) public data API | Public data; no API key or account required |
-| Background Task Engine Design | [Mark LVII](https://github.com/FatihMakes/Mark-LVII) `core/tasks/` design reference | Creative Commons BY-NC 4.0 |
 
 ---
 
@@ -805,15 +802,3 @@ Your voice is streamed to Google's Gemini Live API while a session is open; that
 
 Personal and non-commercial use only.
 Licensed under **[Creative Commons BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)**.
-
----
-
-## 👤 Connect with the Creator
-
-Engineered by a developer building a real-world JARVIS-style assistant.
-⭐ **Star the repository to support the journey to Mark 100.**
-
-| Platform | Link |
-|---|---|
-| YouTube | [@FatihMakes](https://www.youtube.com/@FatihMakes) |
-| Instagram | [@fatihmakes](https://www.instagram.com/fatihmakes) |

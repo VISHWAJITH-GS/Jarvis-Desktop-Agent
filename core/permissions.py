@@ -82,6 +82,8 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "copy_page_text_to_clipboard": READ_ONLY,
     "notification_reader": READ_ONLY,
     "whatsapp_read": READ_ONLY,
+    "gmail_status": READ_ONLY,
+    "email_manager": READ_ONLY,
     "page_to_file": NORMAL,
     # Normal operational tools (Immediate)
     "open_app": NORMAL,
@@ -172,7 +174,7 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "notes_manager": NORMAL,
     "conversation_search": READ_ONLY,
     "timers_stopwatch": NORMAL,
-    "email_manager": SENSITIVE,
+
     "telegram_manager": SENSITIVE,
     "weather_travel": READ_ONLY,
     "dev_tools": NORMAL,

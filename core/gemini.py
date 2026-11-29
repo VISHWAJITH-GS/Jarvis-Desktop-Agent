@@ -545,6 +545,41 @@ async def _live_turn(parts: list, system: str, key: str, timeout_s: float) -> st
             pass
 
 
+_worker_rr_lock = threading.Lock()
+_worker_rr_idx = 0
+
+
+def get_worker_key() -> tuple[str, str]:
+    """Round-robin between worker_1 and worker_2 API keys for background tasks."""
+    global _worker_rr_idx
+    from memory.config_manager import get_gemini_worker_key_1, get_gemini_worker_key_2
+    with _worker_rr_lock:
+        idx = _worker_rr_idx % 2
+        _worker_rr_idx += 1
+    if idx == 0:
+        return "worker_1", get_gemini_worker_key_1()
+    return "worker_2", get_gemini_worker_key_2()
+
+
+def _resolve_key_role(resolved_key: Optional[str]) -> str:
+    """Map an API key string to 'main', 'worker_1', or 'worker_2'."""
+    if not resolved_key:
+        return "main"
+    try:
+        from memory.config_manager import get_gemini_key_pool
+        pool = get_gemini_key_pool()
+        k_main = pool.get("main", "")
+        k_w1 = pool.get("worker_1", "")
+        k_w2 = pool.get("worker_2", "")
+        if k_w1 and resolved_key == k_w1 and k_w1 != k_main:
+            return "worker_1"
+        if k_w2 and resolved_key == k_w2 and k_w2 != k_main:
+            return "worker_2"
+    except Exception:
+        pass
+    return "main"
+
+
 def _live_call(contents, config, timeout_ms: int, key: str):
     """One throwaway Live session, run on its own loop in its own thread.
 
@@ -731,6 +766,7 @@ def call(
     key: str = "",
     provider: str = "",
     allow_live: bool = True,
+    key_role: str = "",
 ):
     """Run one generation, walking the ladder until one answers.
 
@@ -748,6 +784,22 @@ def call(
     ladder = _LADDERS.get(tier)
     if ladder is None:
         ladder = (tier,) + tuple(m for m in _LADDERS[SMART] if m != tier)
+
+    resolved_role = ""
+    if not key and not key_role:
+        tname = threading.current_thread().name.lower()
+        if any(tag in tname for tag in ("task", "worker", "routine", "proactive", "monitor")):
+            key_role = "worker"
+    if not key and key_role:
+        kr = key_role.strip().lower()
+        if kr == "worker":
+            resolved_role, key = get_worker_key()
+        elif kr == "worker_1":
+            from memory.config_manager import get_gemini_worker_key_1
+            resolved_role, key = "worker_1", get_gemini_worker_key_1()
+        elif kr == "worker_2":
+            from memory.config_manager import get_gemini_worker_key_2
+            resolved_role, key = "worker_2", get_gemini_worker_key_2()
 
     # A configured provider joins the ladder — behind Gemini by default, in
     # front of it when the user has asked for that. One config read; on an
@@ -810,7 +862,7 @@ def call(
                         _lat = time.monotonic() - _t0
                         get_event_bus().record_model_benchmark("gemini-live", _lat, True, tier)
                         get_event_bus().emit_event("ROUTE", f"route -> Google Gemini Live", level="info")
-                        get_event_bus().emit_response_perf(model="gemini-live", latency_ms=_lat * 1000)
+                        get_event_bus().emit_response_perf(model="gemini-live", latency_ms=_lat * 1000, key_role=(resolved_role or _resolve_key_role(resolved_key)))
                     except Exception:
                         pass
                     return reply
@@ -822,7 +874,7 @@ def call(
                     _lat = time.monotonic() - _t0
                     get_event_bus().record_model_benchmark(model, _lat, True, tier)
                     get_event_bus().emit_event("ROUTE", f"route -> {model}", level="info")
-                    get_event_bus().emit_response_perf(model=model, latency_ms=_lat * 1000)
+                    get_event_bus().emit_response_perf(model=model, latency_ms=_lat * 1000, key_role=(resolved_role or _resolve_key_role(resolved_key)))
                 except Exception:
                     pass
                 return res
@@ -837,7 +889,7 @@ def call(
                 _lat = time.monotonic() - _t0
                 get_event_bus().record_model_benchmark(model, _lat, True, tier)
                 get_event_bus().emit_event("ROUTE", f"route -> Google Gemini {model}", level="info")
-                get_event_bus().emit_response_perf(model=model, latency_ms=_lat * 1000)
+                get_event_bus().emit_response_perf(model=model, latency_ms=_lat * 1000, key_role=(resolved_role or _resolve_key_role(resolved_key)))
             except Exception:
                 pass
             return resp
@@ -866,10 +918,10 @@ def call(
 
 
 def text(
-    contents, tier: str = FAST, config=None, timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", default: str = ""
+    contents, tier: str = FAST, config=None, timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", default: str = "", key_role: str = ""
 ) -> str:
     """`call`, reduced to the reply text. `default` when nothing answered."""
-    resp = call(contents, tier=tier, config=config, timeout_ms=timeout_ms, key=key)
+    resp = call(contents, tier=tier, config=config, timeout_ms=timeout_ms, key=key, key_role=key_role)
     if resp is None:
         return default
     return (getattr(resp, "text", None) or "").strip() or default
@@ -912,7 +964,7 @@ def parse_json(raw: str, default=None):
     return default
 
 
-def as_json(contents, tier: str = FAST, config=None, timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", default=None):
+def as_json(contents, tier: str = FAST, config=None, timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", default=None, key_role: str = ""):
     """`call`, parsed as JSON, routing strictly to REST models that support
     response_mime_type='application/json' and tolerating markdown fences."""
     cfg = config
@@ -927,7 +979,7 @@ def as_json(contents, tier: str = FAST, config=None, timeout_ms: int = DEFAULT_T
         except Exception:
             pass
 
-    resp = call(contents, tier=tier, config=cfg, timeout_ms=timeout_ms, key=key, allow_live=False)
+    resp = call(contents, tier=tier, config=cfg, timeout_ms=timeout_ms, key=key, allow_live=False, key_role=key_role)
     if resp is None:
         return default
     raw = (getattr(resp, "text", None) or "").strip()

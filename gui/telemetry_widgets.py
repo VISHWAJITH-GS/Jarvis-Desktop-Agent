@@ -1594,6 +1594,94 @@ class ActionsHistoryWidget(QWidget):
                 item.widget().deleteLater()
 
 
+class ApiKeyUsageWidget(QWidget):
+    """
+    Displays API key usage at the bottom of the Telemetry tab:
+    - Main Key, Worker 1, and Worker 2
+    - Number of requests per key
+    - Respective model used by each key
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+        self._cards: Dict[str, Tuple[QLabel, QLabel]] = {}
+        self._build_ui()
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(8)
+
+        card = StatCard()
+        c_lay = QVBoxLayout(card)
+        c_lay.setContentsMargins(18, 16, 18, 16)
+        c_lay.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(0, 0, 0, 0)
+        title = QLabel("API KEY USAGE")
+        title.setFont(sans_font(14, bold=True, letter_spacing=1.2))
+        title.setStyleSheet(f"color: {TEXT_MUTED}; background: transparent; border: none;")
+        hdr.addWidget(title)
+        hdr.addStretch()
+        c_lay.addLayout(hdr)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+
+        for key_id, label_txt in (("main", "MAIN KEY"), ("worker_1", "WORKER 1"), ("worker_2", "WORKER 2")):
+            box = QFrame()
+            box.setStyleSheet(
+                "background: rgba(255, 255, 255, 0.03); "
+                "border: 1px solid rgba(255, 40, 70, 0.25); "
+                "border-radius: 10px;"
+            )
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(14, 12, 14, 12)
+            bl.setSpacing(4)
+
+            lbl_role = QLabel(label_txt)
+            lbl_role.setFont(sans_font(13, bold=True, letter_spacing=1.0))
+            lbl_role.setStyleSheet(f"color: {ACCENT_RED_BRAND.name()}; background: transparent; border: none;")
+            bl.addWidget(lbl_role)
+
+            h_cnt = QHBoxLayout()
+            h_cnt.setContentsMargins(0, 0, 0, 0)
+            h_cnt.setSpacing(6)
+            lbl_req = QLabel("0")
+            lbl_req.setFont(mono_font(28, bold=True))
+            lbl_req.setStyleSheet(f"color: {TEXT_PRIMARY}; background: transparent; border: none;")
+            h_cnt.addWidget(lbl_req)
+
+            lbl_unit = QLabel("REQ")
+            lbl_unit.setFont(sans_font(12, bold=True))
+            lbl_unit.setStyleSheet(f"color: {TEXT_DIM}; background: transparent; border: none; padding-bottom: 4px;")
+            h_cnt.addWidget(lbl_unit, alignment=Qt.AlignmentFlag.AlignBottom)
+            h_cnt.addStretch()
+            bl.addLayout(h_cnt)
+
+            lbl_mod = QLabel("MODEL: --")
+            lbl_mod.setFont(mono_font(12, bold=False))
+            lbl_mod.setStyleSheet(f"color: {TEXT_DIM}; background: transparent; border: none;")
+            bl.addWidget(lbl_mod)
+
+            row.addWidget(box, stretch=1)
+            self._cards[key_id] = (lbl_req, lbl_mod)
+
+        c_lay.addLayout(row)
+        root.addWidget(card)
+
+    def update_stats(self, stats: Dict[str, Dict[str, Any]]):
+        for key_id, (lbl_req, lbl_mod) in self._cards.items():
+            info = stats.get(key_id) or {}
+            req = int(info.get("requests", 0))
+            mod = str(info.get("model") or "--")
+            lbl_req.setText(str(req))
+            lbl_mod.setText(f"MODEL: {mod}")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 10. Standalone Compatibility Widgets (Exported for test/module compatibility)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1777,6 +1865,10 @@ class MasterTelemetryPanel(QWidget):
         bottom_row.addLayout(col_right, stretch=4)
         c_lay.addLayout(bottom_row)
 
+        # ── 4. Bottom Row: API Key Usage (Main Key, Worker 1, Worker 2) ──
+        self.api_key_usage = ApiKeyUsageWidget(content)
+        c_lay.addWidget(self.api_key_usage)
+
         scroll.setWidget(content)
         root.addWidget(scroll, stretch=1)
 
@@ -1795,7 +1887,9 @@ class MasterTelemetryPanel(QWidget):
         bus.status_pill_updated.connect(self.top_status.update_status_pill)
         bus.event_logged.connect(self.event_stream.add_event)
         bus.model_bench_logged.connect(self.model_bench.update_model)
+        bus.api_keys_updated.connect(self.api_key_usage.update_stats)
         bus.action_logged.connect(self.actions_history.add_action)
+        self.api_key_usage.update_stats(bus.get_api_key_stats())
 
     # ── Compatibility Properties & Methods ────────────────────────────────────
 

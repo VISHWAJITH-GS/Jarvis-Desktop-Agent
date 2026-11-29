@@ -495,10 +495,20 @@ class BackgroundWorkflowDispatcher:
                         f"Parameters: {params}\n"
                         "Perform the required reasoning/drafting and return the result."
                     )
+                    _t0 = time.monotonic()
                     resp = await client.aio.models.generate_content(
                         model="gemini-2.5-flash",
                         contents=prompt,
                     )
+                    try:
+                        from core.telemetry_service import get_event_bus
+                        get_event_bus().emit_response_perf(
+                            model="gemini-2.5-flash",
+                            latency_ms=(time.monotonic() - _t0) * 1000,
+                            key_role=worker_name,
+                        )
+                    except Exception:
+                        pass
                     return {"text": resp.text, "status": "generated"}
                 except Exception as ge:
                     logger.warning(f"[{worker_name}] Gemini model generate error: {ge}")

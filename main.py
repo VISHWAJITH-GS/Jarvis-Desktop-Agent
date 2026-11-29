@@ -63,6 +63,16 @@ def main():
 
     def runner():
         ui.wait_for_api_key()
+        try:
+            from plugins.gmail_status import check_and_display
+            threading.Thread(
+                target=check_and_display,
+                args=(ui,),
+                daemon=True,
+                name="jarvis-startup-gmail-check",
+            ).start()
+        except Exception as e:
+            print(f"[JARVIS] Startup Gmail check skipped: {e}")
         jarvis = JarvisLive(ui)
         platform_hooks.register_hook("request_session_reconnect", jarvis.request_reconnect)
         platform_hooks.register_hook("speak", jarvis.speak)

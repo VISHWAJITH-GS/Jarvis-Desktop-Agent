@@ -1,5 +1,5 @@
 """
-Jarvis-Desktop-Agent — one-time setup (based on Mark LVI by FatihMakes).
+Jarvis-Desktop-Agent — one-time setup.
 
 Installs the Python dependencies for THIS operating system only: the OS-specific
 packages in requirements.txt carry `sys_platform` markers, so a macOS or Linux
@@ -52,7 +52,7 @@ def _check_python() -> None:
         )
         return
     if v < MIN_PY:
-        print(f"\n❌ Python {v[0]}.{v[1]} detected — MARK LIV needs at least Python {MIN_PY[0]}.{MIN_PY[1]}.")
+        print(f"\n❌ Python {v[0]}.{v[1]} detected — {PROJECT_NAME} needs at least Python {MIN_PY[0]}.{MIN_PY[1]}.")
         print("   Install a supported version and run setup with it, e.g.:")
         print(f"     py -{MIN_PY[0]}.{MIN_PY[1]} setup.py        (Windows)")
         print(f"     python{MIN_PY[0]}.{MIN_PY[1]} setup.py      (macOS / Linux)")
@@ -72,7 +72,7 @@ def _check_assets() -> None:
 
 def main() -> None:
     print(
-        f"⚙  {PROJECT_NAME} v{__version__} setup (based on Mark LVI by FatihMakes) — detected OS: {OS or 'unknown'}, "
+        f"⚙  {PROJECT_NAME} v{__version__} setup — detected OS: {OS or 'unknown'}, "
         f"Python {sys.version_info[0]}.{sys.version_info[1]}"
     )
     _check_python()

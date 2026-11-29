@@ -39,24 +39,12 @@ def _get_gmail_tab():
 # ── 1. gmail_search ───────────────────────────────────────────────────────────
 
 def gmail_search(parameters: dict, **kwargs) -> str:
-    """Search Gmail using deep links (#search/<query>) without UI wandering."""
+    """Search Gmail using Ego browser automation."""
     p = parameters or {}
-    query = str(p.get("query", "")).strip()
-    max_results = min(int(p.get("max", 10)), 25)
+    query = str(p.get("query", "")).strip() or "in:inbox"
+    from plugins.gmail_status import fetch_gmail_status
 
-    if not query:
-        return ToolResult.failed("A search query is required.").to_action_result("gmail_search")
-
-    tab = _get_gmail_tab()
-    logged_in, reason = SessionGuard.check_logged_in(tab)
-    if not logged_in:
-        return ToolResult.needs_login(reason).to_action_result("gmail_search")
-
-    deep_link = f"{GMAIL_BASE_URL}/#search/{urllib.parse.quote_plus(query)}"
-    tab.goto(deep_link)
-    tab.wait_for_selector('tr.zA, div[role="main"]', timeout_sec=6.0)
-
-    # Extract thread summaries directly from DOM table
+    return fetch_gmail_status(query=query)
     js_extract = """
     () => {
         const rows = document.querySelectorAll('tr.zA');
@@ -105,12 +93,12 @@ def gmail_search(parameters: dict, **kwargs) -> str:
 # ── 2. gmail_read ─────────────────────────────────────────────────────────────
 
 def gmail_read(parameters: dict, **kwargs) -> str:
-    """Read full email body and attachment names by thread_id with untrusted wrapper."""
+    """Read full email body using Ego browser automation."""
     p = parameters or {}
     thread_id = str(p.get("thread_id", "")).strip()
+    from plugins.gmail_status import read_gmail_message
 
-    if not thread_id:
-        return ToolResult.failed("A 'thread_id' parameter is required.").to_action_result("gmail_read")
+    return read_gmail_message(thread_id)
 
     tab = _get_gmail_tab()
     logged_in, reason = SessionGuard.check_logged_in(tab)

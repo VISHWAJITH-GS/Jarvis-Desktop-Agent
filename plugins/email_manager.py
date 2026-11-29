@@ -70,10 +70,10 @@ def email_list(
 ) -> str:
     email_user, email_pass, imap_host, imap_port, _, _ = _get_credentials()
     if not email_user or not email_pass:
-        return outcome.failed(
-            "email_list",
-            "Email credentials not configured. Please set email_address and password in email_manager settings.",
-        )
+        from plugins.gmail_status import fetch_gmail_status
+
+        q = query or ("in:inbox is:unread" if unread_only else "in:inbox")
+        return fetch_gmail_status(query=q)
 
     try:
         mail = imaplib.IMAP4_SSL(imap_host, imap_port, timeout=10.0)
@@ -120,10 +120,9 @@ def email_read(msg_id: str) -> str:
 
     email_user, email_pass, imap_host, imap_port, _, _ = _get_credentials()
     if not email_user or not email_pass:
-        return outcome.failed(
-            "email_read",
-            "Email credentials not configured.",
-        )
+        from plugins.gmail_status import read_gmail_message
+
+        return read_gmail_message(msg_id)
 
     try:
         mail = imaplib.IMAP4_SSL(imap_host, imap_port, timeout=10.0)
