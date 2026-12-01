@@ -209,6 +209,7 @@ class SmallAgentRunner:
         self.engine_fn = engine_fn
         self.local_engine_fn = local_engine_fn
         self.cloud_engine_fn = cloud_engine_fn
+        self._has_custom_confirm_fn = confirm_fn is not None
         self.confirm_fn = confirm_fn or _default_confirm_fn
         self.action_registry = action_registry
         self.plugin_registry = plugin_registry
@@ -337,6 +338,16 @@ class SmallAgentRunner:
                 turn_id=turn_id,
             )
             return False, msg
+
+        # User-initiated interactive runs/chats execute allowlisted MEDIUM tools directly
+        # unless a custom confirm_fn is provided or explicitly denied; HIGH (DESTRUCTIVE) always gates.
+        if (
+            not self._has_custom_confirm_fn
+            and tier == RiskTier.MEDIUM
+            and tool in spec.allowed_tools
+            and tool != "cmd_control"
+        ):
+            return True, ""
 
         approved = bool(self.confirm_fn(tool, args, tier, reason))
         if not approved:
