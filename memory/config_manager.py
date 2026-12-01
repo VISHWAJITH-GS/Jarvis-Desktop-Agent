@@ -804,6 +804,70 @@ def _save_flag(key: str, value) -> None:
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
 
 
+def get_phase0_turn_timers_enabled() -> bool:
+    return bool(load_api_keys().get("phase0_turn_timers_enabled", True))
+
+
+def save_phase0_turn_timers_enabled(enabled: bool) -> None:
+    _save_flag("phase0_turn_timers_enabled", bool(enabled))
+
+
+def get_phase1_event_bus_enabled() -> bool:
+    return bool(load_api_keys().get("phase1_event_bus_enabled", True))
+
+
+def save_phase1_event_bus_enabled(enabled: bool) -> None:
+    _save_flag("phase1_event_bus_enabled", bool(enabled))
+
+
+def get_phase2_fast_path_enabled() -> bool:
+    return bool(load_api_keys().get("phase2_fast_path_enabled", True))
+
+
+def save_phase2_fast_path_enabled(enabled: bool) -> None:
+    _save_flag("phase2_fast_path_enabled", bool(enabled))
+
+
+def get_phase3_local_llm_router_enabled() -> bool:
+    return bool(load_api_keys().get("phase3_local_llm_router_enabled", True))
+
+
+def save_phase3_local_llm_router_enabled(enabled: bool) -> None:
+    _save_flag("phase3_local_llm_router_enabled", bool(enabled))
+
+
+def get_phase4_fts5_memory_enabled() -> bool:
+    return bool(load_api_keys().get("phase4_fts5_memory_enabled", True))
+
+
+def save_phase4_fts5_memory_enabled(enabled: bool) -> None:
+    _save_flag("phase4_fts5_memory_enabled", bool(enabled))
+
+
+def get_phase5_isolation_drain_enabled() -> bool:
+    return bool(load_api_keys().get("phase5_isolation_drain_enabled", True))
+
+
+def save_phase5_isolation_drain_enabled(enabled: bool) -> None:
+    _save_flag("phase5_isolation_drain_enabled", bool(enabled))
+
+
+def get_phase6_modular_split_enabled() -> bool:
+    return bool(load_api_keys().get("phase6_modular_split_enabled", True))
+
+
+def save_phase6_modular_split_enabled(enabled: bool) -> None:
+    _save_flag("phase6_modular_split_enabled", bool(enabled))
+
+
+def get_phase7_trace_learning_enabled() -> bool:
+    return bool(load_api_keys().get("phase7_trace_learning_enabled", True))
+
+
+def save_phase7_trace_learning_enabled(enabled: bool) -> None:
+    _save_flag("phase7_trace_learning_enabled", bool(enabled))
+
+
 def get_brief_enabled() -> bool:
     return load_api_keys().get("morning_brief_enabled", True)
 

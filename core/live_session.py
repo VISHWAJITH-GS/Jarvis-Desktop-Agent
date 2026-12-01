@@ -128,6 +128,10 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         self._ptt = None  # core.hotkey.PushToTalk
         self._out_level = 0.0  # level of the audio being played right now
         self._echo = EchoGuard()
+        from core.domain.engine import SessionState
+        from core.domain.events import EventBus
+        self._session_state: SessionState = SessionState.IDLE
+        self._event_bus: EventBus = EventBus()
         # `stream.write()` returns when the buffer accepts the audio, not when the
         # speaker has finished with it, so sound is still in the room after the
         # speaking flag drops. Streaming the microphone during that gap is how an
@@ -1025,3 +1029,24 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
                 self._watcher_service.stop()
         except Exception:
             pass
+
+    def set_session_state(self, target: Any, *, turn_id: str | None = None) -> Any:
+        from core.domain.engine import IllegalTransitionError, transition_state
+        from memory.config_manager import get_phase1_event_bus_enabled
+
+        if not get_phase1_event_bus_enabled():
+            self._session_state = target
+            return target
+        prev = self._session_state
+        try:
+            nxt = transition_state(prev, target)
+        except IllegalTransitionError:
+            nxt = target
+        self._session_state = nxt
+        self._event_bus.publish(
+            "session.state",
+            {"from": prev.value, "to": nxt.value},
+            turn_id=turn_id,
+            lossless=True,
+        )
+        return nxt
