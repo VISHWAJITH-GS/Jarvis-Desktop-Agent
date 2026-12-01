@@ -2177,6 +2177,70 @@
     }
   },
   {
+    "name": "agent_manage",
+    "description": "Manage operative agents: list, run_now, pause, resume, edit, delete, duplicate, logs, last_result, or create_from_description.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "One of: list, run_now, pause, resume, edit, delete, duplicate, logs, last_result, create_from_description."
+        },
+        "name": {
+          "type": "STRING",
+          "description": "Agent name."
+        },
+        "new_name": {
+          "type": "STRING",
+          "description": "Target name for duplicate."
+        },
+        "description": {
+          "type": "STRING",
+          "description": "Plain-language description for create_from_description or edit."
+        },
+        "goal": {
+          "type": "STRING",
+          "description": "Agent goal for edit."
+        },
+        "schedule": {
+          "type": "STRING",
+          "description": "Schedule string for edit or create."
+        },
+        "confirmed": {
+          "type": "BOOLEAN",
+          "description": "Explicit user confirmation for create or delete."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "talk_to_agent",
+    "description": "Switch conversation into scoped chat with a specific operative agent until 'back to Jarvis'.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "name": {
+          "type": "STRING",
+          "description": "Name of the agent to talk to."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "exit_agent_chat",
+    "description": "Exit the active operative agent chat and return to main Jarvis.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
+  },
+  {
     "name": "spotify_control",
     "description": "Controls Spotify desktop music player with verified track selection: - play: search for and explicitly start a specific track (e.g. 'Beat It', 'One Name', query='Beat It', artist='Michael Jackson'). Replaces any current song and verifies playback. - resume: continue paused playback of the current track without searching. - pause: pause playback. - next: skip to next track. - previous: return to previous track. - get_state: query currently playing track and artist. Always call this tool for music playback requests.",
     "parameters": {
