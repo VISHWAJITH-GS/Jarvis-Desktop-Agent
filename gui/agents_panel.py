@@ -7,11 +7,13 @@ from typing import Any
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -108,6 +110,30 @@ class AgentsTabWidget(QWidget):
         for w in (self.name_input, self.desc_input, self.goal_input, self.sched_input, self.create_btn):
             root.addWidget(w)
 
+        # Chat with Agent section
+        chat_lbl = QLabel("CHAT WITH AGENT")
+        chat_lbl.setFont(QFont("Montserrat", 9, QFont.Weight.Bold))
+        chat_lbl.setStyleSheet(f"color: {C.PRI};")
+        root.addWidget(chat_lbl)
+
+        self.agent_combo = QComboBox(self)
+        root.addWidget(self.agent_combo)
+
+        self.chat_log = QTextEdit(self)
+        self.chat_log.setReadOnly(True)
+        self.chat_log.setMaximumHeight(110)
+        root.addWidget(self.chat_log)
+
+        chat_row = QHBoxLayout()
+        self.chat_input = QLineEdit(self)
+        self.chat_input.setPlaceholderText("Message selected agent...")
+        self.chat_input.returnPressed.connect(self._on_chat_send)
+        self.chat_send_btn = QPushButton("Send", self)
+        self.chat_send_btn.clicked.connect(self._on_chat_send)
+        chat_row.addWidget(self.chat_input, stretch=1)
+        chat_row.addWidget(self.chat_send_btn)
+        root.addLayout(chat_row)
+
         self.refresh()
 
     def refresh(self) -> None:
@@ -117,6 +143,12 @@ class AgentsTabWidget(QWidget):
                 item.widget().deleteLater()
 
         specs = discover_agent_specs()
+        if hasattr(self, "agent_combo"):
+            cur = self.agent_combo.currentText()
+            self.agent_combo.clear()
+            self.agent_combo.addItems(list(specs.keys()))
+            if cur in specs:
+                self.agent_combo.setCurrentText(cur)
         store = AgentStateStore()
         for spec in specs.values():
             state = store.load(spec.name)
@@ -160,4 +192,21 @@ class AgentsTabWidget(QWidget):
         self.desc_input.clear()
         self.goal_input.clear()
         self.sched_input.clear()
+        self.refresh()
+
+    def _on_chat_send(self) -> None:
+        agent_name = self.agent_combo.currentText().strip()
+        msg = self.chat_input.text().strip()
+        if not agent_name or not msg:
+            return
+        specs = discover_agent_specs()
+        spec = specs.get(agent_name)
+        if spec is None:
+            return
+        self.chat_input.clear()
+        self.chat_log.append(f"You -> {agent_name}: {msg}")
+        from core.agents.runner import SmallAgentRunner
+
+        reply = SmallAgentRunner().chat(spec, msg)
+        self.chat_log.append(f"{agent_name}: {reply}")
         self.refresh()

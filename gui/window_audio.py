@@ -1235,10 +1235,10 @@ class WindowAudioMixin:
             _action_btn("MEMORY & ACTIONS PLATFORM", lambda: self._show_memory_actions("memory"), "database")
         )
         c_lay.addWidget(_action_btn("PLUGIN & EXTENSIONS MANAGER", self._open_plugin_manager))
-        c_lay.addWidget(_action_btn("APPEARANCE & IDENTITY CUSTOMIZATION", self._open_customize))
+        c_lay.addWidget(_action_btn("APPEARANCE & IDENTITY CUSTOMIZATION", self._open_customize, "palette"))
         c_lay.addWidget(_action_btn("PAIR PHONE WEB DASHBOARD", self._open_remote))
         c_lay.addWidget(_action_btn("PHONE LINK (WINDOWS) CONTROLS", self._open_phone_link_settings, "settings"))
-        c_lay.addWidget(_action_btn("BIG SCREEN HUD MODE (F11)", self._toggle_fullscreen))
+        c_lay.addWidget(_action_btn("BIG SCREEN HUD MODE (F11)", self._toggle_fullscreen, "expand"))
 
         c_lay.addStretch(1)
         scroll.setWidget(content)

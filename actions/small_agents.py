@@ -67,7 +67,13 @@ def create_agent_from_description(
     allowed_tools: list[str] | None = None,
     confirmed: bool = False,
 ) -> ActionResult:
-    tools = allowed_tools or []
+    tools = allowed_tools if allowed_tools is not None else [
+        "sandboxed_shell",
+        "version_control",
+        "file_controller",
+        "web_search",
+        "notes_manager",
+    ]
     validate_spec_dict(
         {
             "name": name,
@@ -77,12 +83,14 @@ def create_agent_from_description(
             "allowed_tools": tools,
         }
     )
+    import json as _json
+    safe_name = "".join(c if (c.isalnum() or c in "-_") else "_" for c in name.strip()) or "custom_agent"
     toml_body = (
-        f'name = "{name}"\n'
-        f'description = "{description}"\n'
-        f'schedule = "{schedule}"\n'
-        f'goal = "{goal}"\n'
-        f"allowed_tools = {tools!r}\n"
+        f"name = {_json.dumps(safe_name)}\n"
+        f"description = {_json.dumps(description)}\n"
+        f"schedule = {_json.dumps(schedule)}\n"
+        f"goal = {_json.dumps(goal)}\n"
+        f"allowed_tools = {_json.dumps(tools)}\n"
         f"max_steps = 5\n"
         f"max_runtime_s = 30.0\n"
         f'model_tier = "fast"\n'

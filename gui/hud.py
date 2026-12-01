@@ -1367,45 +1367,63 @@ class HudCanvas(QWidget):
         vg.setColorAt(1.0, rgba(accent, 0))
         p.fillRect(QRectF(0, 0, w, h), vg)
 
-        m, L = 28, 70
+        m = max(20.0, min(w, h) * 0.03)
+        L = max(36.0, min(w, h) * 0.07)
         p.setPen(QPen(rgba(accent, 200 * boot), 2.5))
         for x, y, dx, dy in ((m, m, 1, 1), (w - m, m, -1, 1), (m, h - m, 1, -1), (w - m, h - m, -1, -1)):
             p.drawLine(QPointF(x, y), QPointF(x + dx * L, y))
             p.drawLine(QPointF(x, y), QPointF(x, y + dy * L))
 
+        top_y = h * 0.045
+        # Top-left: large clock + date under it
+        clock_pt = max(18, int(h * 0.042))
+        date_pt = max(9, int(h * 0.015))
+        p.setPen(rgba(TEXT_COL, 235 * boot))
+        p.setFont(QFont("Consolas", clock_pt, QFont.Weight.Light))
+        p.drawText(QRectF(w * 0.04, top_y, w * 0.30, h * 0.065), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, time.strftime("%I:%M:%S %p"))
+        p.setPen(rgba(DIM_COL, 210 * boot))
+        p.setFont(keena_font(date_pt, False, 3))
+        p.drawText(QRectF(w * 0.04, top_y + h * 0.065, w * 0.30, h * 0.03), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, time.strftime("%A %d %B %Y").upper())
+
+        # Top-center: title + tagline under it
+        title_pt = max(14, int(h * 0.030))
+        tag_pt = max(8, int(h * 0.013))
         title = ".".join(self._assistant_name.upper())
-        p.setPen(rgba(TEXT_COL, 235))
-        p.setFont(keena_font(26, True, 18))
-        p.drawText(QRectF(0, h * 0.04, w, 44), Qt.AlignmentFlag.AlignCenter, title)
-        p.setPen(rgba(DIM_COL, 200 * boot))
-        p.setFont(keena_font(10, False, 5))
-        p.drawText(QRectF(0, h * 0.04 + 46, w, 20), Qt.AlignmentFlag.AlignCenter, "YOUR PERSONAL AI COMPANION")
+        p.setPen(rgba(TEXT_COL, 235 * boot))
+        p.setFont(keena_font(title_pt, True, 14))
+        p.drawText(QRectF(w * 0.34, top_y, w * 0.32, h * 0.055), Qt.AlignmentFlag.AlignCenter, title)
+        p.setPen(rgba(DIM_COL, 190 * boot))
+        p.setFont(keena_font(tag_pt, False, 4))
+        p.drawText(QRectF(w * 0.34, top_y + h * 0.055, w * 0.32, h * 0.03), Qt.AlignmentFlag.AlignCenter, "YOUR PERSONAL AI COMPANION")
 
-        p.setPen(rgba(TEXT_COL, 230 * boot))
-        p.setFont(keena_font(32, True, 2))
-        p.drawText(QRectF(m + 26, m + 18, 400, 48), Qt.AlignmentFlag.AlignLeft, time.strftime("%I:%M:%S %p"))
-        p.setPen(rgba(DIM_COL, 220 * boot))
-        p.setFont(keena_font(12, False, 4))
-        p.drawText(QRectF(m + 28, m + 68, 400, 22), Qt.AlignmentFlag.AlignLeft, time.strftime("%A %d %B %Y").upper())
-
+        # Top-right: CPU, MEMORY, STATUS
         rows = []
         if self.cpu is not None:
             rows += [("CPU", f"{self.cpu:.0f}%", self.cpu), ("MEMORY", f"{self.mem:.0f}%", self.mem)]
         rows.append(("STATUS", self.stat, 0))
-        p.setFont(keena_font(12, True, 3))
+        stat_pt = max(9, int(h * 0.016))
+        p.setFont(QFont("Consolas", stat_pt, QFont.Weight.Bold))
         for i, (name, val, pct) in enumerate(rows):
-            y_pos = m + 18 + i * 40
-            p.setPen(rgba(qcol(C.MUTED_C) if pct >= 90 else DIM_COL, 220 * boot))
-            p.drawText(QRectF(w - m - 330, y_pos, 300, 22), Qt.AlignmentFlag.AlignRight, f"{name}  {val}")
+            y_pos = top_y + i * (h * 0.036)
+            p.setPen(rgba(qcol(C.MUTED_C) if pct >= 90 else DIM_COL, 225 * boot))
+            p.drawText(QRectF(w * 0.68, y_pos, w * 0.28, h * 0.032), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{name}  {val}")
 
-        p.setPen(rgba(DIM_COL, 150 * boot))
-        p.setFont(keena_font(9, False, 3))
-        p.drawText(
-            QRectF(0, h - m - 22, w - m - 26, 18), Qt.AlignmentFlag.AlignRight, "ESC OR CLICK — RETURN TO DESKTOP HUD"
-        )
+        # Bottom-center: greeting / last message (never overlapping orb)
+        last_msg = getattr(self, "_last_greeting", "") or getattr(self, "_status_msg", "")
+        if last_msg:
+            p.setPen(rgba(TEXT_COL, 210 * boot))
+            p.setFont(keena_font(max(10, int(h * 0.016)), False, 1))
+            p.drawText(QRectF(w * 0.15, h * 0.80, w * 0.70, h * 0.10), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, last_msg)
 
+        # Bottom hint
+        p.setPen(rgba(DIM_COL, 145 * boot))
+        p.setFont(keena_font(max(8, int(h * 0.012)), False, 3))
+        p.drawText(QRectF(0, h * 0.93, w, h * 0.03), Qt.AlignmentFlag.AlignCenter, "ESC OR CLICK — RETURN TO DESKTOP HUD")
+
+        # Center orb sized to ~50% of screen height
+        s = (h * 0.50) / 250.0
         p.save()
-        p.translate(rx, ry)
+        p.translate(w * 0.5, h * 0.50)
         p.scale(s, s)
         p.translate(-w / 2, -185)
 
