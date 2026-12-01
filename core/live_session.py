@@ -435,6 +435,8 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
             hist_lines.append("[END RECENT HISTORY - Continue conversation naturally based on this context]\n")
             parts.append("\n".join(hist_lines))
         parts.append(sys_prompt)
+        from core.self_knowledge import JARVIS_SELF_KNOWLEDGE
+        parts.append(JARVIS_SELF_KNOWLEDGE)
 
         cfg = dict(
             response_modalities=["AUDIO"],

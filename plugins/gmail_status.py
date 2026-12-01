@@ -36,24 +36,18 @@ PLUGIN = {
 
 
 def fetch_gmail_status(query: str = "in:inbox is:unread") -> str:
-    """Fetch Gmail status using Ego (`provider='ego'`) browser automation."""
+    """Fetch Gmail status in the background using headless Ego browser automation."""
     try:
-        from actions.browser_control import browser_control
+        from actions.browser.provider_manager import get_browser_provider_manager
 
         target_url = f"{GMAIL_BASE_URL}/#search/{urllib.parse.quote_plus(query)}"
-        nav_res = browser_control({
-            "action": "navigate",
-            "url": target_url,
-            "provider": "ego",
-        })
-        # Extract readable Gmail thread/inbox text from the active Ego page via _run_script
-        try:
-            from actions.browser.provider_manager import get_browser_provider_manager
-
-            prov = get_browser_provider_manager().get_active_provider()
-            if hasattr(prov, "_run_script") and hasattr(prov, "_build_space_preamble"):
-                js_body = f"""
+        prov = get_browser_provider_manager().get_provider("ego")
+        if hasattr(prov, "open_browser"):
+            prov.open_browser(headed=False)
+        if hasattr(prov, "_run_script") and hasattr(prov, "_build_space_preamble"):
+            js_body = f"""
 {prov._build_space_preamble()}
+await page.goto({target_url!r}, {{ waitUntil: 'domcontentloaded', timeout: 15000 }});
 await page.waitForTimeout(1500);
 const summary = await page.evaluate(() => {{
     const rows = Array.from(document.querySelectorAll('tr.zA'));
@@ -71,16 +65,14 @@ console.log("===GMAIL_START===");
 console.log(summary || '');
 console.log("===GMAIL_END===");
 """
-                rc, out, err = prov._run_script(js_body, timeout=15.0)
-                combined = (out or "") + "\n" + (err or "")
-                if "===GMAIL_START===" in combined and "===GMAIL_END===" in combined:
-                    start = combined.find("===GMAIL_START===") + len("===GMAIL_START===")
-                    end = combined.find("===GMAIL_END===")
-                    extracted = combined[start:end].strip()
-                    if extracted:
-                        return extracted
-        except Exception as inner_e:
-            logger.debug("Direct Ego page text extraction fallback: %s", inner_e)
+            rc, out, err = prov._run_script(js_body, timeout=20.0)
+            combined = (out or "") + "\n" + (err or "")
+            if "===GMAIL_START===" in combined and "===GMAIL_END===" in combined:
+                start = combined.find("===GMAIL_START===") + len("===GMAIL_START===")
+                end = combined.find("===GMAIL_END===")
+                extracted = combined[start:end].strip()
+                if extracted:
+                    return extracted
 
         return "No unread emails found in Gmail."
     except Exception as e:
