@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 import os
 
+from core.version import VENDOR_REFERENCE_DIRS
+
 _PINNED_ALLOWLIST = frozenset(
     {
         "core/gemini.py",
@@ -39,7 +41,11 @@ def test_google_genai_import_boundary():
     violations = []
     for root, dirs, files in os.walk("."):
         dirs[:] = [
-            d for d in dirs if not d.startswith(".") and d not in ("__pycache__", "venv", ".venv", "tests", "scripts")
+            d
+            for d in dirs
+            if not d.startswith(".")
+            and d not in ("__pycache__", "venv", ".venv", "tests", "scripts")
+            and d not in VENDOR_REFERENCE_DIRS
         ]
         for f in sorted(files):
             if not f.endswith(".py"):

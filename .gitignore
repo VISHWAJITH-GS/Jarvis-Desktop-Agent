@@ -88,4 +88,4 @@ local_data/
 trace.jsonl*
 memory/*.db-shm
 memory/*.db-wal
-OpenJarvis-main
+vendor_reference/

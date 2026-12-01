@@ -1,0 +1,13 @@
+name = "study_helper"
+description = "Interactive study helper for notes, topic lookup, and spaced-repetition quizzes."
+schedule = "manual"
+goal = "Help the user study by summarizing notes, looking up facts, and quizzing key concepts."
+allowed_tools = ["notes_manager", "web_search"]
+connectors = []
+max_steps = 6
+max_runtime_s = 45.0
+model_tier = "default"
+memory_namespace = "study_helper"
+output = "hud_notification"
+quiet_hours = "defer"
+enabled = true
