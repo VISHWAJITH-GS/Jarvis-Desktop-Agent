@@ -301,8 +301,12 @@ class AgentsTabWidget(QWidget):
         self.chat_send_btn = QPushButton("Send", chat_w)
         self.chat_send_btn.setStyleSheet(_btn_style(primary=True))
         self.chat_send_btn.clicked.connect(self._on_chat_send)
+        clear_chat_btn = QPushButton("Clear", chat_w)
+        clear_chat_btn.setStyleSheet(_btn_style())
+        clear_chat_btn.clicked.connect(self._on_chat_clear)
         chat_row.addWidget(self.chat_input, stretch=1)
         chat_row.addWidget(self.chat_send_btn)
+        chat_row.addWidget(clear_chat_btn)
         chat_lay.addLayout(chat_row)
         self._detail_tabs.addTab(chat_w, "Interact")
 
@@ -835,3 +839,10 @@ class AgentsTabWidget(QWidget):
         reply = SmallAgentRunner().chat(spec, msg)
         self.chat_log.append(f"{agent_name}: {reply}")
         self.refresh()
+
+    def _on_chat_clear(self) -> None:
+        agent_name = self.agent_combo.currentText().strip()
+        if not agent_name:
+            return
+        AgentStateStore().clear_chat_history(agent_name)
+        self.chat_log.clear()
