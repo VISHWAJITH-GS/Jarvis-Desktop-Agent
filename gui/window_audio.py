@@ -265,7 +265,7 @@ class WindowAudioMixin:
         tabs_row.setSpacing(4)
         self._drawer_tabs = QStackedWidget()
 
-        tab_names = [("CHAT LOG", 0), ("TELEMETRY", 1), ("AUDIO CORE", 2), ("SETTINGS", 3), ("TASKS", 4)]
+        tab_names = [("CHAT LOG", 0), ("TELEMETRY", 1), ("AUDIO CORE", 2), ("SETTINGS", 3), ("TASKS", 4), ("AGENTS", 5)]
         self._tab_btns = []
 
         def _make_tab_btn(name, idx):
@@ -291,6 +291,8 @@ class WindowAudioMixin:
                     self._refresh_brain_btn()
                 elif idx == 4:
                     self._refresh_tasks_tab()
+                elif idx == 5 and hasattr(self, "_agents_tab"):
+                    self._agents_tab.refresh()
 
             btn.clicked.connect(_on_click)
             btn.setStyleSheet(self._tab_btn_style(idx == 0))
@@ -360,6 +362,10 @@ class WindowAudioMixin:
         p4 = self._build_tasks_tab()
         self._drawer_tabs.addWidget(p4)
 
+        from gui.agents_panel import AgentsTabWidget
+        self._agents_tab = AgentsTabWidget()
+        self._drawer_tabs.addWidget(self._agents_tab)
+
         v.addWidget(self._drawer_tabs, stretch=1)
         return w
 
@@ -378,7 +384,7 @@ class WindowAudioMixin:
         if not w:
             return
 
-        tab_title = ["CHAT LOG", "TELEMETRY", "AUDIO CORE", "SETTINGS", "TASKS"][cur_idx] if cur_idx < 5 else f"TAB {cur_idx}"
+        tab_title = ["CHAT LOG", "TELEMETRY", "AUDIO CORE", "SETTINGS", "TASKS", "AGENTS"][cur_idx] if cur_idx < 6 else f"TAB {cur_idx}"
 
         # Create sleek placeholder inside the matrix
         placeholder = QWidget()
