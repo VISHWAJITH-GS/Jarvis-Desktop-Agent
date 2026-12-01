@@ -16,6 +16,7 @@ MAX_SEEN_IDS = 200
 MAX_RUNS_PER_AGENT = 100
 MAX_CHAT_MESSAGES_PER_AGENT = 40
 MAX_CHAT_MESSAGE_CHARS = 2000
+MAX_TASK_EXECUTIONS_PER_AGENT = 50
 
 
 def compress_notes(notes: str, max_chars: int = MAX_NOTES_CHARS) -> str:
@@ -136,13 +137,31 @@ class AgentStateStore:
         )
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS task_executions (
+                task_id TEXT PRIMARY KEY,
+                agent_name TEXT NOT NULL,
+                objective TEXT NOT NULL,
+                state TEXT NOT NULL,
+                final_status TEXT,
+                current_step INTEGER NOT NULL DEFAULT 0,
+                total_steps INTEGER NOT NULL DEFAULT 0,
+                record_json TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_task_exec_agent_ts ON task_executions(agent_name, updated_at DESC)"
+        )
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS schema_meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             )
             """
         )
-        conn.execute("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '3')")
+        conn.execute("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '4')")
         conn.commit()
 
     def load(self, name: str) -> AgentState:
@@ -194,6 +213,7 @@ class AgentStateStore:
         conn.execute("DELETE FROM agent_states WHERE name = ?", (name,))
         conn.execute("DELETE FROM agent_runs WHERE agent_name = ?", (name,))
         conn.execute("DELETE FROM agent_chat_history WHERE agent_name = ?", (name,))
+        conn.execute("DELETE FROM task_executions WHERE agent_name = ?", (name,))
         conn.commit()
 
     def record_run(
@@ -305,3 +325,58 @@ class AgentStateStore:
         conn = self._conn()
         conn.execute("DELETE FROM agent_chat_history WHERE agent_name = ?", (agent_name,))
         conn.commit()
+
+    def save_task_execution(self, record: dict[str, Any]) -> None:
+        conn = self._conn()
+        agent_name = str(record.get("agent_name") or "")
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO task_executions
+            (task_id, agent_name, objective, state, final_status, current_step, total_steps, record_json, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(record.get("task_id") or ""),
+                agent_name,
+                str(record.get("objective") or "")[:500],
+                str(record.get("state") or "IDLE"),
+                record.get("final_status"),
+                int(record.get("current_step") or 0),
+                int(record.get("total_steps") or 0),
+                json.dumps(record, default=str),
+                float(record.get("updated_at") or time.time()),
+            ),
+        )
+        conn.execute(
+            """
+            DELETE FROM task_executions
+            WHERE agent_name = ? AND task_id NOT IN (
+                SELECT task_id FROM task_executions WHERE agent_name = ? ORDER BY updated_at DESC LIMIT ?
+            )
+            """,
+            (agent_name, agent_name, MAX_TASK_EXECUTIONS_PER_AGENT),
+        )
+        conn.commit()
+
+    def get_task_executions(self, agent_name: str, limit: int = 10) -> list[dict[str, Any]]:
+        conn = self._conn()
+        rows = conn.execute(
+            """
+            SELECT record_json FROM task_executions
+            WHERE agent_name = ?
+            ORDER BY updated_at DESC
+            LIMIT ?
+            """,
+            (agent_name, max(1, int(limit))),
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                out.append(json.loads(r["record_json"]))
+            except Exception:
+                continue
+        return out
+
+    def get_latest_task_execution(self, agent_name: str) -> Optional[dict[str, Any]]:
+        rows = self.get_task_executions(agent_name, limit=1)
+        return rows[0] if rows else None

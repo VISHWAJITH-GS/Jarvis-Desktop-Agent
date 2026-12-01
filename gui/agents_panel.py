@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from typing import Any, Optional
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -32,6 +32,7 @@ from actions.small_agents import (
     set_agent_enabled,
 )
 from core.agents.manager import AgentManager, discover_registered_tools
+from core.agents.runner import cancel_active_execution, get_active_execution
 from core.agents.spec import AgentSpec, discover_agent_specs
 from core.agents.state_store import AgentStateStore
 from core.risk_tiers import RiskTier, get_action_tier
@@ -167,6 +168,11 @@ class AgentsTabWidget(QWidget):
         self._build_template_page()
         self._build_creator_page()
 
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(1000)
+        self._poll_timer.timeout.connect(self._poll_execution_monitor)
+        self._poll_timer.start()
+
         self.refresh()
 
     # ── Page 0: Agents List ──────────────────────────────────────────────────
@@ -226,6 +232,9 @@ class AgentsTabWidget(QWidget):
         self._detail_run_btn = QPushButton("Run Now", page)
         self._detail_run_btn.setStyleSheet(_btn_style(primary=True))
         self._detail_run_btn.clicked.connect(self._on_detail_run)
+        self._detail_cancel_btn = QPushButton("Cancel", page)
+        self._detail_cancel_btn.setStyleSheet(_btn_style(danger=True))
+        self._detail_cancel_btn.clicked.connect(self._on_detail_cancel)
         self._detail_toggle_btn = QPushButton("Pause", page)
         self._detail_toggle_btn.setStyleSheet(_btn_style())
         self._detail_toggle_btn.clicked.connect(self._on_detail_toggle)
@@ -235,7 +244,7 @@ class AgentsTabWidget(QWidget):
         self._detail_del_btn = QPushButton("Delete", page)
         self._detail_del_btn.setStyleSheet(_btn_style(danger=True))
         self._detail_del_btn.clicked.connect(self._on_detail_delete)
-        for b in (self._detail_run_btn, self._detail_toggle_btn, self._detail_dup_btn, self._detail_del_btn):
+        for b in (self._detail_run_btn, self._detail_cancel_btn, self._detail_toggle_btn, self._detail_dup_btn, self._detail_del_btn):
             top.addWidget(b)
         lay.addLayout(top)
 
@@ -274,12 +283,27 @@ class AgentsTabWidget(QWidget):
         self._detail_stats_lbl.setFont(QFont("Montserrat", 9, QFont.Weight.Bold))
         self._detail_stats_lbl.setStyleSheet("color: #6ee7b7;")
 
+        self._exec_monitor_box = QFrame(ov)
+        self._exec_monitor_box.setStyleSheet(_card_style())
+        em_lay = QVBoxLayout(self._exec_monitor_box)
+        em_lay.setContentsMargins(8, 6, 8, 6)
+        em_hdr = QLabel("LIVE EXECUTION MONITOR")
+        em_hdr.setFont(QFont("Montserrat", 8, QFont.Weight.Bold))
+        em_hdr.setStyleSheet(f"color: {C.PRI}; border: none;")
+        self._exec_monitor_lbl = QLabel("State: IDLE", self._exec_monitor_box)
+        self._exec_monitor_lbl.setWordWrap(True)
+        self._exec_monitor_lbl.setFont(QFont("Montserrat", 8))
+        self._exec_monitor_lbl.setStyleSheet(f"color: {C.TEXT}; border: none;")
+        em_lay.addWidget(em_hdr)
+        em_lay.addWidget(self._exec_monitor_lbl)
+
         ov_lay.addWidget(instr_lbl)
         ov_lay.addWidget(self._detail_goal_edit)
         ov_lay.addWidget(save_goal_btn, alignment=Qt.AlignmentFlag.AlignLeft)
         ov_lay.addWidget(self._detail_cfg_lbl)
         ov_lay.addWidget(self._detail_cloud_chk)
         ov_lay.addWidget(self._detail_stats_lbl)
+        ov_lay.addWidget(self._exec_monitor_box)
         ov_lay.addStretch(1)
         self._detail_tabs.addTab(ov, "Overview")
 
@@ -678,11 +702,50 @@ class AgentsTabWidget(QWidget):
         self.agent_combo.blockSignals(False)
         self._load_chat_history(name)
 
+        exec_hist = store.get_task_executions(name, limit=10)
         log_lines = [
             f"[{r['outcome']}] steps={r['steps']} ({r['duration_ms']:.0f}ms) — {r['summary']}"
             for r in runs
         ]
+        if exec_hist:
+            log_lines.append("\n── EXECUTION HISTORY ──")
+            for ex in exec_hist:
+                log_lines.append(
+                    f"Task {ex.get('task_id')} [{ex.get('final_status') or ex.get('state')}] "
+                    f"steps={ex.get('current_step')}/{ex.get('total_steps')} "
+                    f"retries={ex.get('retry_count', 0)} — {ex.get('verification_result', '')}"
+                )
         self._detail_logs_view.setPlainText("\n".join(log_lines) if log_lines else "No runs recorded yet.")
+        self._update_execution_monitor(name)
+
+    def _update_execution_monitor(self, name: str) -> None:
+        if not hasattr(self, "_exec_monitor_lbl"):
+            return
+        ex = get_active_execution(name) or AgentStateStore().get_latest_task_execution(name)
+        if not ex:
+            self._exec_monitor_lbl.setText("State: IDLE (no task executed yet)")
+            return
+        lines = [
+            f"<b>Task:</b> {str(ex.get('objective', ''))[:120]}",
+            f"<b>State:</b> {ex.get('state', 'IDLE')}   |   <b>Final Status:</b> {ex.get('final_status') or 'RUNNING'}",
+            f"<b>Step:</b> {ex.get('current_step', 0)} / {ex.get('total_steps', 0)}   |   <b>Active Tool:</b> {ex.get('active_tool') or '—'}   |   <b>Retries:</b> {ex.get('retry_count', 0)}",
+        ]
+        if ex.get("last_tool_result"):
+            lines.append(f"<b>Last Tool Result:</b> {str(ex['last_tool_result'])[:160]}")
+        if ex.get("last_error"):
+            lines.append(f"<b>Error / Recovery:</b> {str(ex['last_error'])[:160]}")
+        if ex.get("verification_result"):
+            lines.append(f"<b>Verification:</b> {str(ex['verification_result'])[:160]}")
+        self._exec_monitor_lbl.setText("<br/>".join(lines))
+
+    def _poll_execution_monitor(self) -> None:
+        if self._selected_agent and self._stack.currentIndex() == 1:
+            self._update_execution_monitor(self._selected_agent)
+
+    def _on_detail_cancel(self) -> None:
+        if self._selected_agent:
+            cancel_active_execution(self._selected_agent)
+            self._update_execution_monitor(self._selected_agent)
 
     def _load_chat_history(self, name: str) -> None:
         hist = AgentStateStore().get_chat_history(name, limit=20)
