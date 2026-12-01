@@ -854,6 +854,8 @@ class WindowControlsMixin:
         if was_min:
             self.showNormal()
             self._was_maximized_for_confirm = False
+        elif getattr(self, "_is_fullscreen", False):
+            self._was_maximized_for_confirm = False
         else:
             self._was_maximized_for_confirm = not self.isMaximized()
             self.showMaximized()
@@ -877,8 +879,11 @@ class WindowControlsMixin:
             self.showNormal()
 
     def _on_confirm_answered(self, accepted: bool):
-        from core.confirm import ConfirmationManager
+        from core.confirm import ConfirmationManager, resolve_ui_confirm
         try:
+            if ConfirmationManager.get_pending() is None and resolve_ui_confirm(accepted):
+                self._hide_confirm_banner()
+                return
             if not accepted:
                 self._hide_confirm_banner()
                 ConfirmationManager.resolve_by_button(False)

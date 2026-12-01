@@ -328,3 +328,21 @@ def test_15_execution_succeeds_but_final_verification_fails(tmp_path):
     assert res.is_success() is False
     assert res.data["final_status"] == FinalTaskStatus.PARTIALLY_COMPLETED.value
     assert "Verification failed" in res.data["verification"]
+
+
+def test_ui_confirm_banner_request_and_resolve():
+    from core.confirm import request_ui_confirm, resolve_ui_confirm
+
+    shown: list[tuple[str, str, str]] = []
+
+    class _FakePlayer:
+        def show_confirm(self, title: str, detail: str, tier: str = "MEDIUM") -> None:
+            shown.append((title, detail, tier))
+            threading.Thread(target=lambda: (time.sleep(0.02), resolve_ui_confirm(True)), daemon=True).start()
+
+    assert request_ui_confirm("Agent 'x': delete_file", "target=foo", tier="HIGH", timeout_s=2.0, player=_FakePlayer()) is True
+    assert len(shown) == 1
+    assert shown[0][2] == "HIGH"
+
+    # Fail closed when no UI player/callback is available
+    assert request_ui_confirm("Agent 'x': delete_file", "target=foo", tier="HIGH", timeout_s=1.0, player=None) is False

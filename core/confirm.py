@@ -1409,3 +1409,68 @@ def strip_model_confirmation_phrases(text: str) -> str:
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned
 
+
+_ui_confirm_lock = threading.Lock()
+_ui_confirm_event: Optional[threading.Event] = None
+_ui_confirm_result: bool = False
+
+
+def resolve_ui_confirm(accepted: bool) -> bool:
+    """Resolve an active synchronous UI confirmation request (called from Qt banner)."""
+    global _ui_confirm_result
+    with _ui_confirm_lock:
+        ev = _ui_confirm_event
+        if ev is None:
+            return False
+        _ui_confirm_result = bool(accepted)
+        ev.set()
+        return True
+
+
+def request_ui_confirm(
+    title: str,
+    detail: str,
+    tier: str = "MEDIUM",
+    timeout_s: float = 30.0,
+    player: Any = None,
+) -> bool:
+    """Show the on-screen ConfirmBanner and block synchronously until user responds or timeout (fail-closed)."""
+    global _ui_confirm_event, _ui_confirm_result
+
+    show_fn = _show_cb
+    if show_fn is None and player is not None:
+        if hasattr(player, "show_confirm"):
+            show_fn = player.show_confirm
+        elif hasattr(player, "_confirm_sig"):
+            show_fn = lambda t, d, tr="MEDIUM": player._confirm_sig.emit(str(t)[:120], str(d)[:300], str(tr))
+
+    if show_fn is None:
+        return False
+
+    ev = threading.Event()
+    with _ui_confirm_lock:
+        _ui_confirm_event = ev
+        _ui_confirm_result = False
+
+    try:
+        try:
+            show_fn(str(title)[:120], str(detail)[:300], str(tier))
+        except TypeError:
+            show_fn(str(title)[:120], str(detail)[:300])
+    except Exception:
+        with _ui_confirm_lock:
+            _ui_confirm_event = None
+        return False
+
+    completed = ev.wait(timeout=max(1.0, float(timeout_s)))
+    with _ui_confirm_lock:
+        res = _ui_confirm_result if completed else False
+        _ui_confirm_event = None
+        _ui_confirm_result = False
+    if not completed and _hide_cb is not None:
+        try:
+            _hide_cb()
+        except Exception:
+            pass
+    return res
+

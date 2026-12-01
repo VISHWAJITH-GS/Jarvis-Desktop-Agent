@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from typing import Any, Optional
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -147,8 +147,11 @@ class StepChecklistWidget(QWidget):
 class AgentsTabWidget(QWidget):
     """Expanded HUD tab with List, Detail (Overview/Interact/Logs/Tools), Template Picker, and Custom Creator."""
 
+    _chat_reply_sig = pyqtSignal(str, str)
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._chat_reply_sig.connect(self._on_chat_reply_ready)
         self._selected_agent: Optional[str] = None
         self._tool_checks: dict[str, QCheckBox] = {}
         self._available_tools: list[str] = []
@@ -760,7 +763,8 @@ class AgentsTabWidget(QWidget):
             self._load_chat_history(name)
 
     def _on_run(self, name: str) -> None:
-        threading.Thread(target=lambda: run_agent_now({"name": name}), daemon=True).start()
+        win = self.window() if hasattr(self, "window") else None
+        threading.Thread(target=lambda: run_agent_now({"name": name}, player=win), daemon=True).start()
         self.refresh()
 
     def _on_toggle(self, name: str, enabled: bool) -> None:
@@ -899,7 +903,15 @@ class AgentsTabWidget(QWidget):
         self.chat_log.append(f"You -> {agent_name}: {msg}")
         from core.agents.runner import SmallAgentRunner
 
-        reply = SmallAgentRunner().chat(spec, msg)
+        win = self.window() if hasattr(self, "window") else None
+
+        def _run_chat() -> None:
+            reply = SmallAgentRunner(player=win).chat(spec, msg)
+            self._chat_reply_sig.emit(agent_name, reply)
+
+        threading.Thread(target=_run_chat, daemon=True, name=f"AgentChat-{agent_name}").start()
+
+    def _on_chat_reply_ready(self, agent_name: str, reply: str) -> None:
         self.chat_log.append(f"{agent_name}: {reply}")
         self.refresh()
 

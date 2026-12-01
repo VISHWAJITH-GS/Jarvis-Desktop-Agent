@@ -426,7 +426,18 @@ class SmallAgentRunner:
         ):
             return True, "", tier
 
-        approved = bool(self.confirm_fn(tool, args, tier, reason))
+        if self._has_custom_confirm_fn:
+            approved = bool(self.confirm_fn(tool, args, tier, reason))
+        else:
+            from core.confirm import request_ui_confirm
+
+            approved = request_ui_confirm(
+                title=f"Agent '{spec.name}': {tool}",
+                detail=f"Args: {json.dumps(args, sort_keys=True)}\n{reason}",
+                tier=tier.value,
+                timeout_s=30.0,
+                player=self.player,
+            )
         if not approved:
             msg = f"Confirmation denied for '{tool}' ({tier.value}): {reason}"
             self._publish_event(
