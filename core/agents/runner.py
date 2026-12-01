@@ -118,10 +118,10 @@ def _cloud_gemini_generate(prompt: str, model_tier: str) -> Optional[dict[str, A
             "Respond ONLY with valid JSON: "
             '{"tool": "<tool_name_or_null>", "args": {}, "summary": "<1-3 sentence summary if done>"}'
         )
-        data = gemini.as_json(json_prompt, tier=tier)
+        data = gemini.as_json(json_prompt, tier=tier, key_role="worker")
         if isinstance(data, dict):
             return data
-        txt = gemini.text(prompt, tier=tier)
+        txt = gemini.text(prompt, tier=tier, key_role="worker")
         if txt:
             return {"summary": txt}
     except Exception:

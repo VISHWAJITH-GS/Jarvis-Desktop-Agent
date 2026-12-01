@@ -471,7 +471,7 @@ class AgentsTabWidget(QWidget):
         self._adv_steps = QSpinBox(page)
         self._adv_steps.setRange(1, 20)
         self._adv_steps.setValue(5)
-        self._adv_cloud = QCheckBox("Allow Cloud Fallback (opt-in)", page)
+        self._adv_cloud = QCheckBox("Use Worker Gemini Keys (worker_1/worker_2) if local Ollama offline", page)
         self._adv_cloud.setChecked(False)
         adv_row.addWidget(QLabel("Max Steps:", page))
         adv_row.addWidget(self._adv_steps)
@@ -805,6 +805,7 @@ class AgentsTabWidget(QWidget):
             schedule=sched,
             allowed_tools=selected_tools,
             steps=step_list,
+            allow_cloud_fallback=bool(self._adv_cloud.isChecked()) if hasattr(self, "_adv_cloud") else False,
             confirmed=True,
         )
         if not res.is_success():

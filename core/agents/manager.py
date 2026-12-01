@@ -241,7 +241,7 @@ class AgentManager:
             try:
                 from core import gemini
 
-                draft = gemini.as_json(prompt, tier=gemini.FAST)
+                draft = gemini.as_json(prompt, tier=gemini.FAST, key_role="worker")
             except Exception as exc:
                 logger.warning("Gemini draft failed, using fallback: %s", exc)
 
@@ -292,6 +292,7 @@ class AgentManager:
                 "allowed_tools": accepted_tools,
                 "connectors": list(draft.get("connectors") or []),
                 "steps": draft_steps,
+                "allow_cloud_fallback": bool(draft.get("allow_cloud_fallback", False)),
                 "model_tier": str(draft.get("model_tier") or "fast").strip().lower(),
                 "output": str(draft.get("output") or "hud_notification").strip().lower(),
                 "enabled": True,
