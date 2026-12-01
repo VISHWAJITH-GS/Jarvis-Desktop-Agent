@@ -145,16 +145,18 @@ def test_daily_run_cap_token_budget_and_auto_pause(tmp_path):
     )
     mgr.create_spec(spec)
 
+    cancel = threading.Event()
+    cancel.set()
     runner = SmallAgentRunner(
         state_store=store,
-        local_engine_fn=lambda _p, _t: None,  # triggers skipped_no_engine failure
+        engine_fn=lambda _p, _t: {"summary": "ok"},
         specs_dir=specs_dir,
         player=_FakePlayer(),
         tracer=LocalTracer(tmp_path / "t.jsonl"),
     )
-    runner.run(spec, unattended=True)
+    runner.run(spec, unattended=True, cancel_event=cancel)
     assert mgr.get_spec("flaky").enabled is True
-    res2 = runner.run(spec, unattended=True)
+    res2 = runner.run(spec, unattended=True, cancel_event=cancel)
     assert res2.data["auto_paused"] is True
     assert mgr.get_spec("flaky").enabled is False
     assert len(hud_notices) == 1

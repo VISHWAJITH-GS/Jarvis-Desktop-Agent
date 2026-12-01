@@ -1,0 +1,17 @@
+name = "daily_review"
+description = "Evening review: summarize completed tasks, open reminders, and suggest tomorrow's top 3."
+schedule = "daily 21:00"
+goal = "Summarize completed tasks, open reminders, and suggest tomorrow's top 3 priorities; save to notes."
+allowed_tools = ["list_tasks", "reminder", "notes_manager"]
+connectors = []
+max_steps = 5
+max_runtime_s = 30.0
+model_tier = "fast"
+memory_namespace = "daily_review"
+output = "hud_notification"
+quiet_hours = "defer"
+enabled = true
+allow_cloud_fallback = false
+daily_run_cap = 24
+daily_token_budget = 50000
+auto_pause_failures = 3

@@ -39,9 +39,40 @@ def wrap_untrusted_data(text: str, source: str = "tool") -> str:
     return f'<untrusted_data source="{safe_src}">\n{clean}\n</untrusted_data>'
 
 
+def _resolve_ollama_model(base_url: str, preferred: str) -> str:
+    """Return preferred model if installed on Ollama, else the first available local model."""
+    try:
+        req = urllib.request.Request(f"{base_url.rstrip('/')}/api/tags", method="GET")
+        with urllib.request.urlopen(req, timeout=0.8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            models = [str(m.get("name", "")).strip() for m in data.get("models", []) if m.get("name")]
+            if not models:
+                return preferred
+            if preferred in models:
+                return preferred
+            return models[0]
+    except Exception:
+        return preferred
+
+
 def _local_ollama_generate(prompt: str, model_tier: str, base_url: str = "http://127.0.0.1:11434") -> Optional[dict[str, Any]]:
-    """Query local Ollama server if reachable; return None when unavailable."""
-    model = "qwen2.5:7b" if model_tier != "fast" else "qwen2.5:3b"
+    """Query configured local LLM / Ollama server if reachable; return None when unavailable."""
+    preferred = "qwen2.5:7b" if model_tier != "fast" else "qwen2.5:3b"
+    try:
+        from memory.config_manager import get_pipeline, get_provider_config
+
+        pid = str(get_pipeline().get("llm") or "").strip()
+        if pid:
+            cfg = get_provider_config(pid)
+            if isinstance(cfg, dict):
+                if cfg.get("base_url"):
+                    base_url = str(cfg["base_url"]).rstrip("/")
+                if cfg.get("model"):
+                    preferred = str(cfg["model"]).strip()
+    except Exception:
+        pass
+
+    model = _resolve_ollama_model(base_url, preferred)
     payload = json.dumps(
         {
             "model": model,
@@ -61,7 +92,7 @@ def _local_ollama_generate(prompt: str, model_tier: str, base_url: str = "http:/
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=4.0) as resp:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
             body = json.loads(resp.read().decode("utf-8"))
             raw_text = str(body.get("response", "")).strip()
             parsed = json.loads(raw_text) if raw_text else {}
@@ -388,7 +419,11 @@ class SmallAgentRunner:
             payload_chars += len(prompt)
             decision, engine_used = self._call_engine(spec, prompt)
             if decision is None:
-                summary = "Skipped: local model unavailable and cloud fallback is disabled or unavailable."
+                summary = (
+                    "Skipped: local Ollama server (127.0.0.1:11434) is not running and "
+                    "allow_cloud_fallback is false. Start Ollama ('ollama serve') or opt into "
+                    "allow_cloud_fallback in the agent's Overview tab."
+                )
                 outcome_label = "skipped_no_engine"
                 break
 
@@ -535,7 +570,7 @@ class SmallAgentRunner:
         state.daily_runs += 1
         state.daily_tokens += tokens_used
 
-        if outcome_label in ("failed", "cancelled", "skipped_no_engine", "timeout", "error"):
+        if outcome_label in ("failed", "cancelled", "timeout", "error"):
             state.consecutive_failures += 1
         elif outcome_label == "done":
             state.consecutive_failures = 0
