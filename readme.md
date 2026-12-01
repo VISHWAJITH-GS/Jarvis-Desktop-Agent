@@ -802,3 +802,19 @@ Your voice is streamed to Google's Gemini Live API while a session is open; that
 
 Personal and non-commercial use only.
 Licensed under **[Creative Commons BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)**.
+
+## Small Operative Agents (`agents/specs/*.toml`)
+
+Small agents are declarative TOML specs executed by `core/agents/runner.py` with persisted SQLite state (`core/agents/state_store.py`) and gated by `small_agents_enabled` in `memory/config_manager.py`.
+
+### Spec Fields
+- `name`: Unique agent identifier (matches `<name>.toml`).
+- `description`: Short summary of what the agent does.
+- `schedule`: `once`, `daily`, `weekly`, `every N minutes`, `at_startup`, or `after_idle`.
+- `goal`: Natural-language goal prompt.
+- `allowed_tools`: Explicit tool allowlist (default `[]`).
+- `max_steps` (default `5`), `max_runtime_s` (default `30.0`), `model_tier` (`fast | default | smart`).
+- `memory_namespace`, `output` (`speak | hud_notification | both | silent`), `quiet_hours` (`defer | silent | exact`), `enabled` (`true | false`).
+
+### Creating an Agent
+Add a new `agents/specs/<name>.toml` file (no code changes required), or use `create_agent_from_description(...)` in `actions/small_agents.py` to generate and confirm a spec.

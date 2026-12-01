@@ -868,6 +868,14 @@ def save_phase7_trace_learning_enabled(enabled: bool) -> None:
     _save_flag("phase7_trace_learning_enabled", bool(enabled))
 
 
+def get_small_agents_enabled() -> bool:
+    return bool(load_api_keys().get("small_agents_enabled", True))
+
+
+def save_small_agents_enabled(enabled: bool) -> None:
+    _save_flag("small_agents_enabled", bool(enabled))
+
+
 def get_brief_enabled() -> bool:
     return load_api_keys().get("morning_brief_enabled", True)
 
