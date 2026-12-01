@@ -222,14 +222,16 @@ class AgentManager:
         tools_preview = ", ".join(sorted(available)[:80])
 
         prompt = (
-            "Draft a minimal-privilege operative agent spec as JSON.\n"
+            "Draft a minimal-privilege, goal-oriented operative agent spec as JSON.\n"
             f"User request: {clean_desc}\n"
             f"Available registered tools: [{tools_preview}]\n"
             "Rules:\n"
-            "- Choose ONLY the minimum necessary tools from Available registered tools.\n"
+            "- Choose ONLY the minimum necessary tools from Available registered tools "
+            "(e.g. web_search/deep_research for research, open_app for launching apps, sandboxed_shell for cmd).\n"
             "- Never invent tool names.\n"
-            "- Output JSON with keys: name, description, goal, allowed_tools, connectors, "
-            "model_tier (fast|default|smart), schedule, output (hud_notification|speak|both|silent)."
+            "- Output JSON with keys: name, description, goal, steps (ordered list of 2-5 short action steps), "
+            "allowed_tools, connectors, model_tier (fast|default|smart), schedule, "
+            "output (hud_notification|speak|both|silent)."
         )
 
         draft: Optional[dict[str, Any]] = None
@@ -276,6 +278,11 @@ class AgentManager:
                 label = "DESTRUCTIVE" if tier == RiskTier.HIGH else "SENSITIVE"
                 flagged_tools.append({"tool": t_name, "tier": tier.value, "risk": label})
 
+        raw_steps = draft.get("steps") or []
+        if not isinstance(raw_steps, list):
+            raw_steps = []
+        draft_steps = [str(s).strip() for s in raw_steps if str(s).strip()][:12]
+
         spec = validate_spec_dict(
             {
                 "name": safe_name,
@@ -284,6 +291,7 @@ class AgentManager:
                 "goal": str(draft.get("goal") or clean_desc).strip(),
                 "allowed_tools": accepted_tools,
                 "connectors": list(draft.get("connectors") or []),
+                "steps": draft_steps,
                 "model_tier": str(draft.get("model_tier") or "fast").strip().lower(),
                 "output": str(draft.get("output") or "hud_notification").strip().lower(),
                 "enabled": True,

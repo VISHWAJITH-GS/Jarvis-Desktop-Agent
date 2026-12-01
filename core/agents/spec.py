@@ -42,6 +42,7 @@ class AgentSpec:
     goal: str
     allowed_tools: tuple[str, ...] = ()
     connectors: tuple[str, ...] = ()
+    steps: tuple[str, ...] = ()
     max_steps: int = 5
     max_runtime_s: float = 30.0
     model_tier: str = "fast"
@@ -74,6 +75,11 @@ def validate_spec_dict(data: dict[str, Any]) -> AgentSpec:
         raise ValueError(f"Agent spec '{name}' connectors must be a list")
     connectors = tuple(str(c).strip() for c in raw_connectors if str(c).strip())
 
+    raw_steps = data.get("steps", [])
+    if not isinstance(raw_steps, (list, tuple)):
+        raise ValueError(f"Agent spec '{name}' steps must be a list")
+    steps = tuple(str(s).strip() for s in raw_steps if str(s).strip())[:12]
+
     max_steps = int(data.get("max_steps", 5))
     if max_steps < 1 or max_steps > 20:
         raise ValueError(f"Agent spec '{name}' max_steps must be between 1 and 20")
@@ -103,6 +109,7 @@ def validate_spec_dict(data: dict[str, Any]) -> AgentSpec:
         goal=goal,
         allowed_tools=allowed_tools,
         connectors=connectors,
+        steps=steps,
         max_steps=max_steps,
         max_runtime_s=max_runtime_s,
         model_tier=model_tier,
@@ -126,6 +133,7 @@ def serialize_spec_toml(spec: AgentSpec) -> str:
         f"goal = {json.dumps(spec.goal)}",
         f"allowed_tools = {json.dumps(list(spec.allowed_tools))}",
         f"connectors = {json.dumps(list(spec.connectors))}",
+        f"steps = {json.dumps(list(spec.steps))}",
         f"max_steps = {int(spec.max_steps)}",
         f"max_runtime_s = {float(spec.max_runtime_s)}",
         f"model_tier = {json.dumps(spec.model_tier)}",

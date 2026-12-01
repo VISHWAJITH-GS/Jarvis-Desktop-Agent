@@ -417,14 +417,18 @@ class AgentsTabWidget(QWidget):
 
         goal_row = QHBoxLayout()
         goal_row.addWidget(self.goal_input, stretch=1)
-        ai_draft_btn = QPushButton("AI Draft Tools", page)
-        ai_draft_btn.setStyleSheet(_btn_style())
+        ai_draft_btn = QPushButton("AI Setup Agent", page)
+        ai_draft_btn.setStyleSheet(_btn_style(primary=True))
         ai_draft_btn.clicked.connect(self._on_ai_draft_tools)
         goal_row.addWidget(ai_draft_btn)
+
+        self.steps_input = QLineEdit(page)
+        self.steps_input.setPlaceholderText("Planned steps (comma-separated, auto-filled by AI Setup)")
 
         lay.addWidget(self.name_input)
         lay.addWidget(self.desc_input)
         lay.addLayout(goal_row)
+        lay.addWidget(self.steps_input)
 
         # Tools header + counter + none
         tools_hdr = QHBoxLayout()
@@ -757,6 +761,13 @@ class AgentsTabWidget(QWidget):
         spec: AgentSpec = draft["spec"]
         if not self.name_input.text().strip():
             self.name_input.setText(spec.name)
+        if not self.desc_input.text().strip():
+            self.desc_input.setText(spec.description)
+        self.goal_input.setText(spec.goal)
+        self.sched_input.setText(spec.schedule)
+        self.tier_combo.setCurrentText(spec.model_tier)
+        if hasattr(self, "steps_input"):
+            self.steps_input.setText(", ".join(spec.steps))
         self._clear_tool_selection()
         for t in spec.allowed_tools:
             if t in self._tool_checks:
@@ -785,12 +796,15 @@ class AgentsTabWidget(QWidget):
             if ans != QMessageBox.StandardButton.Yes:
                 return
 
+        raw_steps = self.steps_input.text().strip() if hasattr(self, "steps_input") else ""
+        step_list = [s.strip() for s in raw_steps.split(",") if s.strip()]
         res = create_agent_from_description(
             name=name,
             description=desc or name,
             goal=goal,
             schedule=sched,
             allowed_tools=selected_tools,
+            steps=step_list,
             confirmed=True,
         )
         if not res.is_success():

@@ -141,6 +141,7 @@ def test_draft_spec_rejects_invented_tools_and_flags_only_sensitive_destructive(
                 "delete_file",      # HIGH (DESTRUCTIVE) -> flagged
                 "invented_magic",   # not registered -> rejected
             ],
+            "steps": ["Search web for topic", "Check weather", "Send summary"],
             "model_tier": "fast",
             "schedule": "manual",
             "output": "hud_notification",
@@ -154,6 +155,7 @@ def test_draft_spec_rejects_invented_tools_and_flags_only_sensitive_destructive(
     assert result["requires_confirmation"] is True
     assert result["rejected_tools"] == ["invented_magic"]
     assert "invented_magic" not in result["spec"].allowed_tools
+    assert result["spec"].steps == ("Search web for topic", "Check weather", "Send summary")
 
     flagged_names = {f["tool"]: f["risk"] for f in result["flagged_tools"]}
     assert flagged_names == {

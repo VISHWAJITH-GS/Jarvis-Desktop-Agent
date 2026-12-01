@@ -170,6 +170,7 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
     # 1. Status / read / inspect / list actions -> strictly LOW
     READ_ONLY_TOOLS = {
         "web_search",
+        "deep_research",
         "system_status",
         "recall_memory",
         "save_memory",
