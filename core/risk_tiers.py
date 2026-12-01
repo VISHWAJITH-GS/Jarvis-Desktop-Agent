@@ -140,6 +140,33 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
     if is_destructive_protected(tool, action):
         return RiskTier.HIGH
 
+    # Action-aware starter agent tools (unknown or missing action fails closed to MEDIUM)
+    if tool == "gmail_status":
+        return RiskTier.LOW
+    if tool == "notes_manager":
+        if action in (
+            "list",
+            "search",
+            "today",
+            "note_list",
+            "note_search",
+            "note_today",
+            "scratchpad_list",
+            "scratchpad_search",
+        ):
+            return RiskTier.LOW
+        return RiskTier.MEDIUM
+    if tool == "reminder":
+        if action in ("list", "check"):
+            return RiskTier.LOW
+        return RiskTier.MEDIUM
+    if tool == "computer_settings":
+        if action in ("shutdown", "restart", "reboot", "hibernate", "sleep", "power_off", "delete", "format", "reset"):
+            return RiskTier.HIGH
+        if action == "status" or action.startswith("get_") or action.endswith("_status") or action in ("disk_usage", "info"):
+            return RiskTier.LOW
+        return RiskTier.MEDIUM
+
     # 1. Status / read / inspect / list actions -> strictly LOW
     READ_ONLY_TOOLS = {
         "web_search",

@@ -6,22 +6,29 @@ import json
 import re
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from core.agents.spec import AgentSpec
 from core.agents.state_store import AgentStateStore
 from core.confirm_gate import SyncConfirmGate
+from core.domain.engine import SessionState
 from core.domain.events import EventBus
-from core.domain.result import ActionResult, STATUS_UNVERIFIED
+from core.domain.result import ActionResult
 from core.outcome import normalize_result
 from core.permissions_policy import evaluate_policy
 from core.risk_tiers import RiskTier, get_action_tier
 from memory.fts_store import is_injection_quarantined, redact_secrets
+from services.tracing.tracer import LocalTracer, TurnTrace
 
 DEFAULT_TOOL_TIMEOUT_S = 10.0
 MAX_HUNG_TOOL_THREADS = 8
+MAX_CONCURRENT_AGENT_RUNS = 2
+DEFAULT_MAX_VOICE_WAIT_S = 5.0
+
 _TOOL_THREAD_SEMAPHORE = threading.Semaphore(MAX_HUNG_TOOL_THREADS)
+_AGENT_RUN_SEMAPHORE = threading.Semaphore(MAX_CONCURRENT_AGENT_RUNS)
 _CLOSE_UNTRUSTED_RE = re.compile(r"</\s*untrusted_data\s*>", re.IGNORECASE)
 
 
@@ -32,7 +39,40 @@ def wrap_untrusted_data(text: str, source: str = "tool") -> str:
     return f'<untrusted_data source="{safe_src}">\n{clean}\n</untrusted_data>'
 
 
-def _default_engine_fn(prompt: str, model_tier: str) -> dict[str, Any]:
+def _local_ollama_generate(prompt: str, model_tier: str, base_url: str = "http://127.0.0.1:11434") -> Optional[dict[str, Any]]:
+    """Query local Ollama server if reachable; return None when unavailable."""
+    model = "qwen2.5:7b" if model_tier != "fast" else "qwen2.5:3b"
+    payload = json.dumps(
+        {
+            "model": model,
+            "prompt": (
+                f"{prompt}\n\n"
+                "Respond ONLY with valid JSON: "
+                '{"tool": "<tool_name_or_null>", "args": {}, "summary": "<1-3 sentence summary if done>"}'
+            ),
+            "stream": False,
+            "format": "json",
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        f"{base_url.rstrip('/')}/api/generate",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=4.0) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+            raw_text = str(body.get("response", "")).strip()
+            parsed = json.loads(raw_text) if raw_text else {}
+            if isinstance(parsed, dict):
+                return parsed
+    except Exception:
+        return None
+    return None
+
+
+def _cloud_gemini_generate(prompt: str, model_tier: str) -> Optional[dict[str, Any]]:
     try:
         from core import gemini
 
@@ -51,9 +91,11 @@ def _default_engine_fn(prompt: str, model_tier: str) -> dict[str, Any]:
         if isinstance(data, dict):
             return data
         txt = gemini.text(prompt, tier=tier)
-        return {"summary": txt or "Completed."}
-    except Exception as e:
-        return {"summary": f"Engine error: {e}"}
+        if txt:
+            return {"summary": txt}
+    except Exception:
+        return None
+    return None
 
 
 def dispatch_allowed_tool(
@@ -69,7 +111,6 @@ def dispatch_allowed_tool(
     if not tool_name or tool_name not in allowed_tools:
         return ActionResult.failed(tool_name or "unknown", f"Blocked tool '{tool_name}': not in allowed_tools.")
 
-    # 1. Try ActionRegistry
     try:
         reg = action_registry
         if reg is None:
@@ -82,7 +123,6 @@ def dispatch_allowed_tool(
     except Exception as exc:
         return ActionResult.failed(tool_name, f"Action '{tool_name}' failed: {exc}")
 
-    # 2. Try PluginRegistry
     try:
         preg = plugin_registry
         if preg is None:
@@ -113,7 +153,7 @@ def _default_confirm_fn(
 
 
 class SmallAgentRunner:
-    """Executes a declarative AgentSpec with allowlist dispatcher, safety gate, timeout, and loop guard."""
+    """Executes a declarative AgentSpec with budgets, concurrency cap, voice deferral, tracing, and safety gates."""
 
     def __init__(
         self,
@@ -121,17 +161,86 @@ class SmallAgentRunner:
         event_bus: Optional[EventBus] = None,
         tool_executor: Optional[Callable[[str, dict[str, Any]], ActionResult]] = None,
         engine_fn: Optional[Callable[[str, str], dict[str, Any]]] = None,
+        local_engine_fn: Optional[Callable[[str, str], Optional[dict[str, Any]]]] = None,
+        cloud_engine_fn: Optional[Callable[[str, str], Optional[dict[str, Any]]]] = None,
         confirm_fn: Optional[Callable[[str, dict[str, Any], RiskTier, str], bool]] = None,
         action_registry: Any = None,
         plugin_registry: Any = None,
+        tracer: Optional[LocalTracer] = None,
+        session_state_fn: Optional[Callable[[], SessionState]] = None,
+        specs_dir: Optional[Path] = None,
+        player: Any = None,
+        concurrency_semaphore: Optional[threading.Semaphore] = None,
     ) -> None:
         self.state_store = state_store or AgentStateStore()
         self.event_bus = event_bus or EventBus()
         self._custom_tool_executor = tool_executor
-        self.engine_fn = engine_fn or _default_engine_fn
+        self.engine_fn = engine_fn
+        self.local_engine_fn = local_engine_fn
+        self.cloud_engine_fn = cloud_engine_fn
         self.confirm_fn = confirm_fn or _default_confirm_fn
         self.action_registry = action_registry
         self.plugin_registry = plugin_registry
+        self.tracer = tracer or LocalTracer(Path("logs") / "agent_traces.jsonl")
+        self.session_state_fn = session_state_fn
+        self.specs_dir = specs_dir
+        self.player = player
+        self._run_semaphore = concurrency_semaphore or _AGENT_RUN_SEMAPHORE
+
+    def _publish_event(
+        self,
+        topic: str,
+        payload: dict[str, Any],
+        *,
+        turn_id: Optional[str] = None,
+        lossless: bool = False,
+    ) -> None:
+        self.event_bus.publish(topic, payload, turn_id=turn_id, lossless=lossless)
+        try:
+            from core.telemetry_service import get_event_bus
+
+            get_event_bus().emit_event("AGENT", f"{topic} · {payload.get('agent', '')}", level="info")
+        except Exception:
+            pass
+
+    def _wait_for_voice_idle(
+        self,
+        max_wait_s: float = DEFAULT_MAX_VOICE_WAIT_S,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> bool:
+        """Defer agent LLM calls while SessionState is not IDLE/SLEEPING, up to max_wait_s."""
+        if self.session_state_fn is None:
+            return True
+        deadline = time.monotonic() + max(0.0, float(max_wait_s))
+        while time.monotonic() < deadline:
+            if cancel_event is not None and cancel_event.is_set():
+                return False
+            try:
+                st = self.session_state_fn()
+            except Exception:
+                return True
+            if st in (SessionState.IDLE, SessionState.SLEEPING):
+                return True
+            time.sleep(0.05)
+        return True  # Max wait reached; proceed so agents are not starved
+
+    def _call_engine(self, spec: AgentSpec, prompt: str) -> tuple[Optional[dict[str, Any]], str]:
+        """Select local engine by default; cloud fallback only when allow_cloud_fallback=True."""
+        if self.engine_fn is not None:
+            return self.engine_fn(prompt, spec.model_tier), "custom"
+
+        local_fn = self.local_engine_fn or _local_ollama_generate
+        res = local_fn(prompt, spec.model_tier)
+        if isinstance(res, dict):
+            return res, "local"
+
+        if spec.allow_cloud_fallback:
+            cloud_fn = self.cloud_engine_fn or _cloud_gemini_generate
+            cres = cloud_fn(prompt, spec.model_tier)
+            if isinstance(cres, dict):
+                return cres, "cloud_gemini"
+
+        return None, "none"
 
     def _execute_with_allowlist(
         self,
@@ -197,7 +306,7 @@ class SmallAgentRunner:
         reason = policy.reason if not policy.allowed else f"Risk tier {tier.value} requires confirmation."
         if unattended:
             msg = f"Denied unattended '{tool}' ({tier.value}): {reason}"
-            self.event_bus.publish(
+            self._publish_event(
                 "TOOL_CALL",
                 {"agent": spec.name, "tool": tool, "allowed": False, "tier": tier.value, "reason": msg},
                 turn_id=turn_id,
@@ -207,7 +316,7 @@ class SmallAgentRunner:
         approved = bool(self.confirm_fn(tool, args, tier, reason))
         if not approved:
             msg = f"Confirmation denied for '{tool}' ({tier.value}): {reason}"
-            self.event_bus.publish(
+            self._publish_event(
                 "TOOL_CALL",
                 {"agent": spec.name, "tool": tool, "allowed": False, "tier": tier.value, "reason": msg},
                 turn_id=turn_id,
@@ -222,11 +331,13 @@ class SmallAgentRunner:
         unattended: bool,
         user_message: Optional[str] = None,
         tool_timeout_s: float = DEFAULT_TOOL_TIMEOUT_S,
+        max_voice_wait_s: float = DEFAULT_MAX_VOICE_WAIT_S,
         cancel_event: Optional[threading.Event] = None,
         turn_id: Optional[str] = None,
-    ) -> tuple[str, int, list[dict[str, Any]], str]:
+    ) -> tuple[str, int, list[dict[str, Any]], str, int, int, str]:
         t0 = time.monotonic()
         state = self.state_store.load(spec.name)
+        state.roll_daily()
         seen_calls: set[str] = set()
         tool_results: list[str] = []
         verdicts: list[dict[str, Any]] = []
@@ -234,6 +345,9 @@ class SmallAgentRunner:
         last_denial = ""
         outcome_label = "done"
         steps = 0
+        tokens_used = 0
+        payload_chars = 0
+        engine_used = "none"
 
         history_block = ""
         if user_message is not None:
@@ -244,6 +358,15 @@ class SmallAgentRunner:
 
         while steps < spec.max_steps and (time.monotonic() - t0) < spec.max_runtime_s:
             if cancel_event is not None and cancel_event.is_set():
+                summary = "Cancelled."
+                outcome_label = "cancelled"
+                break
+            if state.daily_tokens + tokens_used >= spec.daily_token_budget:
+                summary = f"Daily token budget ({spec.daily_token_budget}) reached."
+                outcome_label = "skipped_token_budget"
+                break
+
+            if not self._wait_for_voice_idle(max_wait_s=max_voice_wait_s, cancel_event=cancel_event):
                 summary = "Cancelled."
                 outcome_label = "cancelled"
                 break
@@ -262,10 +385,14 @@ class SmallAgentRunner:
             if user_message is not None:
                 prompt += f"User: {user_message}\n"
 
-            decision = self.engine_fn(prompt, spec.model_tier) if self.engine_fn else {"summary": "No engine configured."}
-            if not isinstance(decision, dict):
-                decision = {"summary": str(decision or "Completed.")}
+            payload_chars += len(prompt)
+            decision, engine_used = self._call_engine(spec, prompt)
+            if decision is None:
+                summary = "Skipped: local model unavailable and cloud fallback is disabled or unavailable."
+                outcome_label = "skipped_no_engine"
+                break
 
+            tokens_used += max(1, (len(prompt) + len(json.dumps(decision, default=str))) // 4)
             tool = decision.get("tool")
             args = decision.get("args") or {}
             if not isinstance(args, dict):
@@ -308,7 +435,7 @@ class SmallAgentRunner:
                 continue
 
             res = self._execute_with_allowlist(tool_name, args, spec.allowed_tools, tool_timeout_s)
-            self.event_bus.publish(
+            self._publish_event(
                 "TOOL_CALL",
                 {"agent": spec.name, "tool": tool_name, "allowed": True, "status": res.status},
                 turn_id=turn_id,
@@ -324,7 +451,30 @@ class SmallAgentRunner:
             summary = "Max runtime reached."
             outcome_label = "timeout"
 
-        return summary, steps, verdicts, outcome_label
+        return summary, steps, verdicts, outcome_label, tokens_used, payload_chars, engine_used
+
+    def _auto_pause_if_needed(self, spec: AgentSpec, state: Any) -> bool:
+        if state.consecutive_failures < spec.auto_pause_failures:
+            return False
+        try:
+            from core.agents.manager import AgentManager
+
+            mgr = AgentManager(specs_dir=self.specs_dir, state_store=self.state_store)
+            if mgr.get_spec(spec.name) is not None:
+                mgr.set_enabled(spec.name, False)
+        except Exception:
+            pass
+        notice = f"Agent '{spec.name}' auto-paused after {state.consecutive_failures} consecutive failures."
+        if self.player is not None:
+            try:
+                if hasattr(self.player, "show_content"):
+                    self.player.show_content(f"Agent Paused: {spec.name}", notice)
+                elif hasattr(self.player, "write_log"):
+                    self.player.write_log(notice)
+            except Exception:
+                pass
+        self._publish_event("AGENT_AUTO_PAUSED", {"agent": spec.name, "failures": state.consecutive_failures}, lossless=True)
+        return True
 
     def run(
         self,
@@ -334,31 +484,63 @@ class SmallAgentRunner:
         in_quiet_hours: bool = False,
         turn_id: Optional[str] = None,
         tool_timeout_s: float = DEFAULT_TOOL_TIMEOUT_S,
+        max_voice_wait_s: float = DEFAULT_MAX_VOICE_WAIT_S,
         cancel_event: Optional[threading.Event] = None,
+        concurrency_timeout_s: float = 10.0,
     ) -> ActionResult:
         if not spec.enabled:
             return ActionResult.done(spec.name, f"Agent '{spec.name}' is paused/disabled.")
 
-        t0 = time.monotonic()
-        self.event_bus.publish(
-            "AGENT_RUN_START",
-            {"agent": spec.name, "tier": spec.model_tier, "unattended": unattended},
-            turn_id=turn_id,
-            lossless=True,
-        )
+        state = self.state_store.load(spec.name)
+        state.roll_daily()
+        if state.daily_runs >= spec.daily_run_cap:
+            msg = f"Skipped '{spec.name}': daily run cap ({spec.daily_run_cap}) reached."
+            self.state_store.record_run(spec.name, duration_ms=0.0, steps=0, outcome="skipped_daily_cap", summary=msg, unattended=unattended)
+            return ActionResult.done(spec.name, msg)
+        if state.daily_tokens >= spec.daily_token_budget:
+            msg = f"Skipped '{spec.name}': daily token budget ({spec.daily_token_budget}) reached."
+            self.state_store.record_run(spec.name, duration_ms=0.0, steps=0, outcome="skipped_token_budget", summary=msg, unattended=unattended)
+            return ActionResult.done(spec.name, msg)
 
-        summary, steps, verdicts, outcome_label = self._run_loop(
-            spec,
-            unattended=unattended,
-            tool_timeout_s=tool_timeout_s,
-            cancel_event=cancel_event,
-            turn_id=turn_id,
-        )
+        if not self._run_semaphore.acquire(timeout=max(0.05, float(concurrency_timeout_s))):
+            msg = f"Skipped '{spec.name}': global agent concurrency limit reached."
+            self.state_store.record_run(spec.name, duration_ms=0.0, steps=0, outcome="skipped_concurrency", summary=msg, unattended=unattended)
+            return ActionResult.unverified(spec.name, msg)
+
+        t0 = time.monotonic()
+        try:
+            self._publish_event(
+                "AGENT_RUN_START",
+                {"agent": spec.name, "tier": spec.model_tier, "unattended": unattended},
+                turn_id=turn_id,
+                lossless=True,
+            )
+
+            summary, steps, verdicts, outcome_label, tokens_used, payload_chars, engine_used = self._run_loop(
+                spec,
+                unattended=unattended,
+                tool_timeout_s=tool_timeout_s,
+                max_voice_wait_s=max_voice_wait_s,
+                cancel_event=cancel_event,
+                turn_id=turn_id,
+            )
+        finally:
+            self._run_semaphore.release()
 
         state = self.state_store.load(spec.name)
+        state.roll_daily()
         state.last_run = time.time()
         state.last_result_summary = summary
         state.notes = f"{state.notes}\n{summary}".strip()
+        state.daily_runs += 1
+        state.daily_tokens += tokens_used
+
+        if outcome_label in ("failed", "cancelled", "skipped_no_engine", "timeout", "error"):
+            state.consecutive_failures += 1
+        elif outcome_label == "done":
+            state.consecutive_failures = 0
+
+        auto_paused = self._auto_pause_if_needed(spec, state)
         self.state_store.save(state)
 
         output_mode = spec.output
@@ -370,14 +552,31 @@ class SmallAgentRunner:
             spec.name,
             duration_ms=duration_ms,
             steps=steps,
-            outcome=outcome_label,
+            outcome="auto_paused" if auto_paused else outcome_label,
             summary=summary,
             verdicts=verdicts,
             unattended=unattended,
         )
-        self.event_bus.publish(
+        self.tracer.record(
+            TurnTrace(
+                turn_id=turn_id or f"agent:{spec.name}:{int(time.time())}",
+                engine=engine_used,
+                model_rung=spec.model_tier,
+                latency_ms=duration_ms,
+                payload_chars=payload_chars,
+                tool_calls=verdicts,
+            )
+        )
+        self._publish_event(
             "AGENT_RUN_END",
-            {"agent": spec.name, "steps": steps, "output_mode": output_mode, "duration_ms": duration_ms, "outcome": outcome_label},
+            {
+                "agent": spec.name,
+                "steps": steps,
+                "output_mode": output_mode,
+                "duration_ms": duration_ms,
+                "outcome": outcome_label,
+                "auto_paused": auto_paused,
+            },
             turn_id=turn_id,
             lossless=True,
         )
@@ -385,13 +584,13 @@ class SmallAgentRunner:
             return ActionResult.failed(
                 spec.name,
                 summary,
-                data={"steps": steps, "output_mode": output_mode, "verdicts": verdicts},
+                data={"steps": steps, "output_mode": output_mode, "verdicts": verdicts, "auto_paused": auto_paused},
                 duration_ms=duration_ms,
             )
         return ActionResult.done(
             spec.name,
             summary,
-            data={"steps": steps, "output_mode": output_mode, "verdicts": verdicts},
+            data={"steps": steps, "output_mode": output_mode, "verdicts": verdicts, "auto_paused": auto_paused},
             duration_ms=duration_ms,
         )
 
@@ -401,16 +600,18 @@ class SmallAgentRunner:
         user_message: str,
         *,
         tool_timeout_s: float = DEFAULT_TOOL_TIMEOUT_S,
+        max_voice_wait_s: float = DEFAULT_MAX_VOICE_WAIT_S,
         cancel_event: Optional[threading.Event] = None,
         turn_id: Optional[str] = None,
     ) -> str:
         """Interactive scoped chat turn with an operative agent (with tool loop & persisted history)."""
         t0 = time.monotonic()
-        reply, steps, verdicts, outcome_label = self._run_loop(
+        reply, steps, verdicts, outcome_label, tokens_used, payload_chars, engine_used = self._run_loop(
             spec,
             unattended=False,
             user_message=user_message,
             tool_timeout_s=tool_timeout_s,
+            max_voice_wait_s=max_voice_wait_s,
             cancel_event=cancel_event,
             turn_id=turn_id,
         )
@@ -418,18 +619,31 @@ class SmallAgentRunner:
         self.state_store.append_chat(spec.name, "assistant", reply)
 
         state = self.state_store.load(spec.name)
+        state.roll_daily()
         state.last_run = time.time()
         state.last_result_summary = reply
         state.notes = f"{state.notes}\nUser: {user_message}\nAgent: {reply}".strip()
+        state.daily_tokens += tokens_used
         self.state_store.save(state)
 
+        duration_ms = (time.monotonic() - t0) * 1000.0
         self.state_store.record_run(
             spec.name,
-            duration_ms=(time.monotonic() - t0) * 1000.0,
+            duration_ms=duration_ms,
             steps=steps,
             outcome=outcome_label,
             summary=reply,
             verdicts=verdicts,
             unattended=False,
+        )
+        self.tracer.record(
+            TurnTrace(
+                turn_id=turn_id or f"chat:{spec.name}:{int(time.time())}",
+                engine=engine_used,
+                model_rung=spec.model_tier,
+                latency_ms=duration_ms,
+                payload_chars=payload_chars,
+                tool_calls=verdicts,
+            )
         )
         return reply

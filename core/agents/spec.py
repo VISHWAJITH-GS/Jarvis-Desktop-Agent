@@ -49,6 +49,10 @@ class AgentSpec:
     output: str = "hud_notification"
     quiet_hours: str = "defer"
     enabled: bool = True
+    allow_cloud_fallback: bool = False
+    daily_run_cap: int = 24
+    daily_token_budget: int = 50_000
+    auto_pause_failures: int = 3
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -106,6 +110,10 @@ def validate_spec_dict(data: dict[str, Any]) -> AgentSpec:
         output=output,
         quiet_hours=quiet_hours,
         enabled=bool(data.get("enabled", True)),
+        allow_cloud_fallback=bool(data.get("allow_cloud_fallback", False)),
+        daily_run_cap=max(1, int(data.get("daily_run_cap", 24))),
+        daily_token_budget=max(500, int(data.get("daily_token_budget", 50_000))),
+        auto_pause_failures=max(1, int(data.get("auto_pause_failures", 3))),
     )
 
 
@@ -125,6 +133,10 @@ def serialize_spec_toml(spec: AgentSpec) -> str:
         f"output = {json.dumps(spec.output)}",
         f"quiet_hours = {json.dumps(spec.quiet_hours)}",
         f"enabled = {'true' if spec.enabled else 'false'}",
+        f"allow_cloud_fallback = {'true' if spec.allow_cloud_fallback else 'false'}",
+        f"daily_run_cap = {int(spec.daily_run_cap)}",
+        f"daily_token_budget = {int(spec.daily_token_budget)}",
+        f"auto_pause_failures = {int(spec.auto_pause_failures)}",
     ]
     return "\n".join(lines) + "\n"
 
