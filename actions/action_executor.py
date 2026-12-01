@@ -627,7 +627,7 @@ def tool_observe_page(parameters: dict = None, **kwargs) -> str:
 TOOLS = [
     {
         "name": "observe_page",
-        "description": "Perception tool: Inspects the live Google Chrome session via CDP. Returns list of open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
+        "description": "Perception tool: Inspects the live Chrome or Edge session via CDP. Returns list of open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
         "permission": "read_only",
         "parameters": {
             "type": "OBJECT",
