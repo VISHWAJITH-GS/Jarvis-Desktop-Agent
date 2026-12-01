@@ -907,11 +907,13 @@ class MainWindow(
         if self._is_fullscreen:
             self._prev_geom = self.geometry()
             self._was_expanded = self._expanded
+            if not self._expanded:
+                self._toggle_expanded(True)
             if hasattr(self, "hud_ctrl_bar"):
                 self.hud_ctrl_bar.setVisible(False)
             if hasattr(self, "hud_box"):
-                self.hud_box.setMaximumWidth(16777215)
-                self.hud_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+                self.hud_box.setFixedWidth(420)
+                self.hud_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
             screen = QApplication.primaryScreen().geometry()
             self.setGeometry(screen)
             self.hud.set_big_mode(True)
@@ -922,6 +924,8 @@ class MainWindow(
                 self.hud_box.setFixedWidth(420)
                 self.hud_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
             self.hud.set_big_mode(False)
+            was_expanded = bool(getattr(self, "_was_expanded", False))
+            self._toggle_expanded(was_expanded)
             target = getattr(self, "_normal_geom", None) or getattr(self, "_prev_geom", None)
             if not target:
                 screen = QApplication.primaryScreen().availableGeometry()

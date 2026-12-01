@@ -1336,22 +1336,24 @@ class WindowAudioMixin:
         curr = self.geometry()
 
         if self._expanded:
-            new_w = min(1040, screen.width() - 40)
-            new_h = max(580, curr.height())
-            right_anchor = curr.x() + curr.width()
-            new_x = max(screen.left() + 20, right_anchor - new_w)
-            self.setGeometry(new_x, curr.y(), new_w, new_h)
+            if not getattr(self, "_is_fullscreen", False):
+                new_w = min(1040, screen.width() - 40)
+                new_h = max(580, curr.height())
+                right_anchor = curr.x() + curr.width()
+                new_x = max(screen.left() + 20, right_anchor - new_w)
+                self.setGeometry(new_x, curr.y(), new_w, new_h)
             if hasattr(self, "_hud_exp_btn"):
                 self._hud_exp_btn.setText(" COLLAPSE")
                 self._hud_exp_btn.setIcon(get_uicon("angle-small-up", color=C.PRI, size=13))
                 self._hud_exp_btn.setToolTip("Collapse drawer into compact HUD")
         else:
-            new_w = 420
-            new_h = 580
-            right_anchor = curr.x() + curr.width()
-            new_x = max(screen.left() + 20, right_anchor - new_w)
-            self.setGeometry(new_x, curr.y(), new_w, new_h)
-            self.resize(new_w, new_h)
+            if not getattr(self, "_is_fullscreen", False):
+                new_w = 420
+                new_h = 580
+                right_anchor = curr.x() + curr.width()
+                new_x = max(screen.left() + 20, right_anchor - new_w)
+                self.setGeometry(new_x, curr.y(), new_w, new_h)
+                self.resize(new_w, new_h)
             if hasattr(self, "_hud_exp_btn"):
                 self._hud_exp_btn.setText(" EXPAND")
                 self._hud_exp_btn.setIcon(get_uicon("angle-small-down", color=C.PRI, size=13))

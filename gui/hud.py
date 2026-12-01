@@ -1374,56 +1374,89 @@ class HudCanvas(QWidget):
             p.drawLine(QPointF(x, y), QPointF(x + dx * L, y))
             p.drawLine(QPointF(x, y), QPointF(x, y + dy * L))
 
-        top_y = h * 0.045
-        # Top-left: large clock + date under it
-        clock_pt = max(18, int(h * 0.042))
-        date_pt = max(9, int(h * 0.015))
-        p.setPen(rgba(TEXT_COL, 235 * boot))
-        p.setFont(QFont("Consolas", clock_pt, QFont.Weight.Light))
-        p.drawText(QRectF(w * 0.04, top_y, w * 0.30, h * 0.065), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, time.strftime("%I:%M:%S %p"))
-        p.setPen(rgba(DIM_COL, 210 * boot))
-        p.setFont(keena_font(date_pt, False, 3))
-        p.drawText(QRectF(w * 0.04, top_y + h * 0.065, w * 0.30, h * 0.03), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, time.strftime("%A %d %B %Y").upper())
+        top_y = max(24.0, h * 0.035)
+        narrow = w < 700
+        if narrow:
+            # Compact stacked header for 420px side-panel in fullscreen+expanded mode
+            clock_pt = max(16, min(22, int(w * 0.048)))
+            date_pt = max(8, min(10, int(w * 0.021)))
+            p.setPen(rgba(TEXT_COL, 235 * boot))
+            p.setFont(QFont("Consolas", clock_pt, QFont.Weight.Light))
+            p.drawText(QRectF(20, top_y, w * 0.50, 28), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, time.strftime("%I:%M %p"))
+            p.setPen(rgba(DIM_COL, 200 * boot))
+            p.setFont(keena_font(date_pt, False, 1))
+            p.drawText(QRectF(20, top_y + 28, w * 0.55, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, time.strftime("%a %d %b %Y").upper())
 
-        # Top-center: title + tagline under it
-        title_pt = max(14, int(h * 0.030))
-        tag_pt = max(8, int(h * 0.013))
-        title = ".".join(self._assistant_name.upper())
-        p.setPen(rgba(TEXT_COL, 235 * boot))
-        p.setFont(keena_font(title_pt, True, 14))
-        p.drawText(QRectF(w * 0.34, top_y, w * 0.32, h * 0.055), Qt.AlignmentFlag.AlignCenter, title)
-        p.setPen(rgba(DIM_COL, 190 * boot))
-        p.setFont(keena_font(tag_pt, False, 4))
-        p.drawText(QRectF(w * 0.34, top_y + h * 0.055, w * 0.32, h * 0.03), Qt.AlignmentFlag.AlignCenter, "YOUR PERSONAL AI COMPANION")
+            # Top-right: CPU, MEMORY, STATUS
+            rows = []
+            if self.cpu is not None:
+                rows += [("CPU", f"{self.cpu:.0f}%", self.cpu), ("MEM", f"{self.mem:.0f}%", self.mem)]
+            rows.append(("STATUS", self.stat, 0))
+            p.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
+            for i, (name, val, pct) in enumerate(rows):
+                y_pos = top_y + i * 16
+                p.setPen(rgba(qcol(C.MUTED_C) if pct >= 90 else DIM_COL, 225 * boot))
+                p.drawText(QRectF(w * 0.55, y_pos, w * 0.45 - 20, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{name}  {val}")
 
-        # Top-right: CPU, MEMORY, STATUS
-        rows = []
-        if self.cpu is not None:
-            rows += [("CPU", f"{self.cpu:.0f}%", self.cpu), ("MEMORY", f"{self.mem:.0f}%", self.mem)]
-        rows.append(("STATUS", self.stat, 0))
-        stat_pt = max(9, int(h * 0.016))
-        p.setFont(QFont("Consolas", stat_pt, QFont.Weight.Bold))
-        for i, (name, val, pct) in enumerate(rows):
-            y_pos = top_y + i * (h * 0.036)
-            p.setPen(rgba(qcol(C.MUTED_C) if pct >= 90 else DIM_COL, 225 * boot))
-            p.drawText(QRectF(w * 0.68, y_pos, w * 0.28, h * 0.032), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{name}  {val}")
+            # Centered title + tagline cleanly below row 1
+            title_y = top_y + 56
+            title = ".".join(self._assistant_name.upper())
+            p.setPen(rgba(TEXT_COL, 235 * boot))
+            p.setFont(keena_font(12, True, 6))
+            p.drawText(QRectF(20, title_y, w - 40, 22), Qt.AlignmentFlag.AlignCenter, title)
+            p.setPen(rgba(DIM_COL, 180 * boot))
+            p.setFont(keena_font(7, False, 2))
+            p.drawText(QRectF(20, title_y + 22, w - 40, 16), Qt.AlignmentFlag.AlignCenter, "YOUR PERSONAL AI COMPANION")
+        else:
+            # Top-left: large clock + date under it
+            clock_pt = max(18, int(min(w * 0.032, h * 0.042)))
+            date_pt = max(9, int(min(w * 0.012, h * 0.015)))
+            p.setPen(rgba(TEXT_COL, 235 * boot))
+            p.setFont(QFont("Consolas", clock_pt, QFont.Weight.Light))
+            p.drawText(QRectF(w * 0.04, top_y, w * 0.30, h * 0.065), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, time.strftime("%I:%M:%S %p"))
+            p.setPen(rgba(DIM_COL, 210 * boot))
+            p.setFont(keena_font(date_pt, False, 3))
+            p.drawText(QRectF(w * 0.04, top_y + h * 0.065, w * 0.30, h * 0.03), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, time.strftime("%A %d %B %Y").upper())
+
+            # Top-center: title + tagline under it
+            title_pt = max(14, int(min(w * 0.022, h * 0.030)))
+            tag_pt = max(8, int(min(w * 0.010, h * 0.013)))
+            title = ".".join(self._assistant_name.upper())
+            p.setPen(rgba(TEXT_COL, 235 * boot))
+            p.setFont(keena_font(title_pt, True, 10))
+            p.drawText(QRectF(w * 0.34, top_y, w * 0.32, h * 0.055), Qt.AlignmentFlag.AlignCenter, title)
+            p.setPen(rgba(DIM_COL, 190 * boot))
+            p.setFont(keena_font(tag_pt, False, 3))
+            p.drawText(QRectF(w * 0.34, top_y + h * 0.055, w * 0.32, h * 0.03), Qt.AlignmentFlag.AlignCenter, "YOUR PERSONAL AI COMPANION")
+
+            # Top-right: CPU, MEMORY, STATUS
+            rows = []
+            if self.cpu is not None:
+                rows += [("CPU", f"{self.cpu:.0f}%", self.cpu), ("MEMORY", f"{self.mem:.0f}%", self.mem)]
+            rows.append(("STATUS", self.stat, 0))
+            stat_pt = max(9, int(h * 0.016))
+            p.setFont(QFont("Consolas", stat_pt, QFont.Weight.Bold))
+            for i, (name, val, pct) in enumerate(rows):
+                y_pos = top_y + i * (h * 0.036)
+                p.setPen(rgba(qcol(C.MUTED_C) if pct >= 90 else DIM_COL, 225 * boot))
+                p.drawText(QRectF(w * 0.68, y_pos, w * 0.28, h * 0.032), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{name}  {val}")
 
         # Bottom-center: greeting / last message (never overlapping orb)
         last_msg = getattr(self, "_last_greeting", "") or getattr(self, "_status_msg", "")
         if last_msg:
             p.setPen(rgba(TEXT_COL, 210 * boot))
-            p.setFont(keena_font(max(10, int(h * 0.016)), False, 1))
-            p.drawText(QRectF(w * 0.15, h * 0.80, w * 0.70, h * 0.10), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, last_msg)
+            p.setFont(keena_font(max(9, min(14, int(min(w * 0.032, h * 0.016)))), False, 1))
+            p.drawText(QRectF(w * 0.08, h * 0.77, w * 0.84, h * 0.12), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, last_msg)
 
         # Bottom hint
         p.setPen(rgba(DIM_COL, 145 * boot))
-        p.setFont(keena_font(max(8, int(h * 0.012)), False, 3))
-        p.drawText(QRectF(0, h * 0.93, w, h * 0.03), Qt.AlignmentFlag.AlignCenter, "ESC OR CLICK — RETURN TO DESKTOP HUD")
+        p.setFont(keena_font(max(7, min(11, int(min(w * 0.022, h * 0.012)))), False, 2))
+        p.drawText(QRectF(16, h * 0.93, w - 32, h * 0.035), Qt.AlignmentFlag.AlignCenter, "ESC OR CLICK — RETURN TO DESKTOP HUD")
 
-        # Center orb sized to ~50% of screen height
-        s = (h * 0.50) / 250.0
+        # Center orb sized cleanly to fit both narrow side-panel and wide screen
+        s = min(w * 0.56, h * 0.32) / 250.0
         p.save()
-        p.translate(w * 0.5, h * 0.50)
+        p.translate(w * 0.5, h * 0.48)
         p.scale(s, s)
         p.translate(-w / 2, -185)
 
