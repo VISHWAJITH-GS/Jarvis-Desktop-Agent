@@ -50,7 +50,7 @@ class AgentSpec:
     output: str = "hud_notification"
     quiet_hours: str = "defer"
     enabled: bool = True
-    allow_cloud_fallback: bool = False
+    allow_cloud_fallback: bool = True
     daily_run_cap: int = 24
     daily_token_budget: int = 50_000
     auto_pause_failures: int = 3
@@ -117,7 +117,7 @@ def validate_spec_dict(data: dict[str, Any]) -> AgentSpec:
         output=output,
         quiet_hours=quiet_hours,
         enabled=bool(data.get("enabled", True)),
-        allow_cloud_fallback=bool(data.get("allow_cloud_fallback", False)),
+        allow_cloud_fallback=bool(data.get("allow_cloud_fallback", True)),
         daily_run_cap=max(1, int(data.get("daily_run_cap", 24))),
         daily_token_budget=max(500, int(data.get("daily_token_budget", 50_000))),
         auto_pause_failures=max(1, int(data.get("auto_pause_failures", 3))),

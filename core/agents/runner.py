@@ -256,20 +256,14 @@ class SmallAgentRunner:
         return True  # Max wait reached; proceed so agents are not starved
 
     def _call_engine(self, spec: AgentSpec, prompt: str) -> tuple[Optional[dict[str, Any]], str]:
-        """Select local engine by default; cloud fallback only when allow_cloud_fallback=True."""
+        """Run all agents through Gemini API (worker_1/worker_2 keys)."""
         if self.engine_fn is not None:
             return self.engine_fn(prompt, spec.model_tier), "custom"
 
-        local_fn = self.local_engine_fn or _local_ollama_generate
-        res = local_fn(prompt, spec.model_tier)
-        if isinstance(res, dict):
-            return res, "local"
-
-        if spec.allow_cloud_fallback:
-            cloud_fn = self.cloud_engine_fn or _cloud_gemini_generate
-            cres = cloud_fn(prompt, spec.model_tier)
-            if isinstance(cres, dict):
-                return cres, "cloud_gemini"
+        cloud_fn = self.cloud_engine_fn or _cloud_gemini_generate
+        cres = cloud_fn(prompt, spec.model_tier)
+        if isinstance(cres, dict):
+            return cres, "cloud_gemini"
 
         return None, "none"
 
@@ -421,11 +415,7 @@ class SmallAgentRunner:
             payload_chars += len(prompt)
             decision, engine_used = self._call_engine(spec, prompt)
             if decision is None:
-                summary = (
-                    "Skipped: local Ollama server (127.0.0.1:11434) is not running and "
-                    "allow_cloud_fallback is false. Start Ollama ('ollama serve') or opt into "
-                    "allow_cloud_fallback in the agent's Overview tab."
-                )
+                summary = "Skipped: Gemini API (worker_1/worker_2) is unavailable or returned no response."
                 outcome_label = "skipped_no_engine"
                 break
 

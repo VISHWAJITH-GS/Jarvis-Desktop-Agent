@@ -76,7 +76,7 @@ def create_agent_from_description(
     schedule: str = "manual",
     allowed_tools: list[str] | None = None,
     steps: list[str] | None = None,
-    allow_cloud_fallback: bool = False,
+    allow_cloud_fallback: bool = True,
     confirmed: bool = False,
     *,
     specs_dir: Optional[Path] = None,

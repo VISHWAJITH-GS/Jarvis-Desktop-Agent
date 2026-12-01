@@ -96,31 +96,32 @@ def test_action_aware_risk_tiers_and_policy_notes_manager(tmp_path):
     assert reply
 
 
-def test_engine_policy_local_default_and_cloud_opt_in(tmp_path):
+def test_engine_policy_gemini_worker_and_skip_when_unavailable(tmp_path):
     store = AgentStateStore(tmp_path / "s.db")
     cloud_calls = {"n": 0}
 
     def cloud_fn(_p, _t):
         cloud_calls["n"] += 1
-        return {"summary": "From cloud."}
+        return {"summary": "From Gemini worker."}
 
-    # Default allow_cloud_fallback=False -> skips when local unavailable
-    runner = SmallAgentRunner(
+    runner_ok = SmallAgentRunner(
         state_store=store,
-        local_engine_fn=lambda _p, _t: None,
         cloud_engine_fn=cloud_fn,
         tracer=LocalTracer(tmp_path / "t.jsonl"),
     )
-    spec_private = AgentSpec(name="priv", description="d", schedule="manual", goal="g", allow_cloud_fallback=False)
-    res_skip = runner.run(spec_private, unattended=True)
-    assert "Skipped" in res_skip.message
-    assert cloud_calls["n"] == 0
-
-    # Opt-in allow_cloud_fallback=True -> uses cloud
-    spec_optin = AgentSpec(name="pub", description="d", schedule="manual", goal="g", allow_cloud_fallback=True)
-    res_ok = runner.run(spec_optin, unattended=True)
-    assert "From cloud" in res_ok.message
+    spec = AgentSpec(name="agent1", description="d", schedule="manual", goal="g")
+    res_ok = runner_ok.run(spec, unattended=True)
+    assert "From Gemini worker" in res_ok.message
     assert cloud_calls["n"] == 1
+
+    # Skips cleanly when Gemini API is unavailable
+    runner_skip = SmallAgentRunner(
+        state_store=store,
+        cloud_engine_fn=lambda _p, _t: None,
+        tracer=LocalTracer(tmp_path / "t2.jsonl"),
+    )
+    res_skip = runner_skip.run(spec, unattended=True)
+    assert "Skipped" in res_skip.message
 
 
 def test_daily_run_cap_token_budget_and_auto_pause(tmp_path):
