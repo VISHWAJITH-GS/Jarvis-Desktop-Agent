@@ -20,8 +20,10 @@ config/whatsapp_web/
 **/Chrome-Jarvis*
 **/Microsoft Edge-Jarvis*
 # Google OAuth tokens (Gmail / Calendar plugins)
+token.json
 **/token*.json
 # Google OAuth client secrets
+credentials.json
 **/client_secret*.json
 *credentials*.json
 .env

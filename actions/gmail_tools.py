@@ -515,3 +515,151 @@ TOOLS = [
         "permission": "destructive",
     },
 ]
+
+
+def gmail_readonly(parameters: dict | None = None, **kwargs):
+    """Read-only Gmail API tool (list_messages / get_message)."""
+    from actions._google_auth import build_google_service
+    from core.outcome import ActionResult
+    from memory.config_manager import redact_secret
+
+    p = parameters or {}
+    action = str(p.get("action") or "list_messages").strip().lower()
+    if action not in ("list_messages", "get_message"):
+        return ActionResult.blocked(
+            "gmail_readonly",
+            f"Only read-only 'list_messages' and 'get_message' are supported (got '{action}').",
+        )
+
+    service, err = build_google_service("gmail", "v1")
+    if err or service is None:
+        return ActionResult.blocked("gmail_readonly", err or "Gmail API is not authorized.")
+
+    try:
+        if action == "get_message":
+            msg_id = str(p.get("message_id") or "").strip()
+            if not msg_id:
+                return ActionResult.failed("gmail_readonly", "Missing 'message_id' parameter.")
+            msg = (
+                service.users()
+                .messages()
+                .get(
+                    userId="me",
+                    id=msg_id,
+                    format="metadata",
+                    metadataHeaders=["From", "Subject", "Date"],
+                )
+                .execute()
+            )
+            headers = {
+                h["name"].lower(): h["value"]
+                for h in (msg.get("payload", {}).get("headers") or [])
+                if "name" in h and "value" in h
+            }
+            snippet = msg.get("snippet") or ""
+            summary = (
+                f"From: {headers.get('from', '')} | "
+                f"Subject: {headers.get('subject', '(No subject)')} | "
+                f"Date: {headers.get('date', '')}\n{snippet}"
+            )
+            return ActionResult.done(
+                "gmail_readonly",
+                summary,
+                data={"id": msg_id, "headers": headers, "snippet": snippet},
+            )
+
+        query = str(p.get("query") or "in:inbox").strip()
+        try:
+            max_results = max(1, min(int(p.get("max_results", 5)), 50))
+        except (TypeError, ValueError):
+            max_results = 5
+
+        resp = (
+            service.users()
+            .messages()
+            .list(userId="me", q=query, maxResults=max_results)
+            .execute()
+        )
+        items = resp.get("messages") or []
+        if not items:
+            return ActionResult.done(
+                "gmail_readonly",
+                f"No messages found for query '{query}'.",
+                data={"query": query, "count": 0, "messages": []},
+            )
+
+        messages = []
+        lines = [f"Found {len(items)} message(s) for '{query}':"]
+        for idx, item in enumerate(items, 1):
+            mid = item.get("id", "")
+            meta = (
+                service.users()
+                .messages()
+                .get(
+                    userId="me",
+                    id=mid,
+                    format="metadata",
+                    metadataHeaders=["From", "Subject", "Date"],
+                )
+                .execute()
+            )
+            headers = {
+                h["name"].lower(): h["value"]
+                for h in (meta.get("payload", {}).get("headers") or [])
+                if "name" in h and "value" in h
+            }
+            entry = {
+                "id": mid,
+                "from": headers.get("from", ""),
+                "subject": headers.get("subject", "(No subject)"),
+                "date": headers.get("date", ""),
+                "snippet": meta.get("snippet", ""),
+            }
+            messages.append(entry)
+            lines.append(f"[{idx}] {entry['from']} — {entry['subject']} ({entry['date']})")
+
+        return ActionResult.done(
+            "gmail_readonly",
+            "\n".join(lines),
+            data={"query": query, "count": len(messages), "messages": messages},
+        )
+    except Exception as exc:
+        safe_err = redact_secret(str(exc))
+        logger.error("Gmail API %s failed: %s", action, safe_err)
+        return ActionResult.failed(
+            "gmail_readonly",
+            f"Failed to read Gmail: {safe_err}",
+            error=safe_err,
+        )
+
+
+TOOL = {
+    "name": "gmail_readonly",
+    "permission": "read_only",
+    "tier": "extra",
+    "brief": "Read-only Gmail search and message reader via Google API.",
+    "description": "Read-only Gmail API tool to list messages or read message metadata/snippet.",
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "action": {
+                "type": "STRING",
+                "enum": ["list_messages", "get_message"],
+                "description": "Read-only action to perform (default: list_messages).",
+            },
+            "query": {
+                "type": "STRING",
+                "description": "Gmail search query (default: 'in:inbox').",
+            },
+            "max_results": {
+                "type": "INTEGER",
+                "description": "Maximum number of messages to return (1-50, default: 5).",
+            },
+            "message_id": {
+                "type": "STRING",
+                "description": "Message ID for 'get_message'.",
+            },
+        },
+    },
+    "handler": gmail_readonly,
+}
