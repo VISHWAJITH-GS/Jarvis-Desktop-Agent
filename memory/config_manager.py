@@ -85,11 +85,18 @@ def redact_secret(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
     redacted = text
-    # 1. Redact known stored keys
+    # 1. Redact known stored keys (single key, worker keys, and multi-key pool)
     try:
-        key = get_gemini_key()
-        if key and len(key) >= 8 and key in redacted:
-            redacted = redacted.replace(key, "[REDACTED_API_KEY]")
+        keys_to_redact: list[str] = []
+        single = get_gemini_key()
+        if single:
+            keys_to_redact.append(single)
+        for k in get_gemini_keys():
+            if k and k not in keys_to_redact:
+                keys_to_redact.append(k)
+        for key in keys_to_redact:
+            if key and len(key) >= 8 and key in redacted:
+                redacted = redacted.replace(key, "[REDACTED_API_KEY]")
     except Exception:
         pass
     # 2. Redact regex patterns
@@ -347,6 +354,61 @@ def get_gemini_key_pool() -> dict[str, str | None]:
         "worker_1": get_gemini_worker_key_1(),
         "worker_2": get_gemini_worker_key_2(),
     }
+
+
+_PLACEHOLDER_KEYS = frozenset({
+    "YOUR_GEMINI_API_KEY_HERE",
+    "YOUR_GEMINI_API_KEY_1_HERE",
+    "YOUR_GEMINI_API_KEY_2_HERE",
+    "YOUR_GEMINI_API_KEY_3_HERE",
+    "YOUR_API_KEY_HERE",
+})
+
+
+def get_gemini_keys() -> list[str]:
+    """Return ordered, deduplicated list of configured Gemini API keys.
+
+    Reads ``gemini_api_keys`` (list) from config/api_keys.json when present and
+    non-empty; otherwise falls back to legacy ``gemini_api_key``,
+    ``gemini_worker_key_1``, and ``gemini_worker_key_2`` (and env/keyring).
+    """
+    keys: list[str] = []
+
+    def _add(val: Any) -> None:
+        if not isinstance(val, str):
+            return
+        cleaned = val.strip()
+        if not cleaned or cleaned in _PLACEHOLDER_KEYS:
+            return
+        if cleaned not in keys:
+            keys.append(cleaned)
+
+    env_multi = os.environ.get("GEMINI_API_KEYS", "")
+    if env_multi.strip():
+        for part in env_multi.split(","):
+            _add(part)
+        if keys:
+            return keys
+
+    raw_data: dict = {}
+    if CONFIG_FILE.exists():
+        try:
+            raw_data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            raw_data = {}
+
+    multi = raw_data.get("gemini_api_keys")
+    if isinstance(multi, list):
+        for item in multi:
+            _add(item)
+    if keys:
+        return keys
+
+    # Legacy fallback: main + worker_1 + worker_2
+    _add(get_gemini_key())
+    _add(get_gemini_worker_key_1())
+    _add(get_gemini_worker_key_2())
+    return keys
 
 
 def is_configured() -> bool:

@@ -177,6 +177,8 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         # conversation that never ends never produces a summary, and the
         # "yesterday we talked about…" line silently disappears.
         self._resume_handle: str | None = None
+        self._live_key_index: int | None = None
+        self._live_key: str | None = None
         self._turn_done_event: asyncio.Event | None = None
         self._dashboard = None
         self._briefing_sent = False  # morning briefing fires once per process
@@ -606,10 +608,31 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         client being rebuilt on every reconnect.
         """
         if self._engine_caps is None:
-            client = genai.Client(
-                api_key=_get_api_key(),
-                http_options={"api_version": "v1alpha" if self._enhanced_live else "v1beta"},
-            )
+            from core.key_pool import get_key_pool
+
+            pool = get_key_pool()
+            if self._live_key_index is None or self._live_key is None:
+                picked = pool.next_key(live_model, pool="live")
+                if picked is not None:
+                    self._live_key_index, self._live_key = picked
+                    pool.set_live_key_index(self._live_key_index)
+                elif pool.size > 0:
+                    raise RuntimeError("RESOURCE_EXHAUSTED: all Gemini Live keys are in cooldown or disabled")
+                else:
+                    fallback_key = _get_api_key()
+                    if not fallback_key:
+                        raise RuntimeError("no Gemini API key is configured")
+                    self._live_key_index = None
+                    self._live_key = fallback_key
+
+            api_ver = "v1alpha" if self._enhanced_live else "v1beta"
+            if self._live_key_index is not None:
+                client = pool.get_client(self._live_key_index, api_version=api_ver)
+            else:
+                client = genai.Client(
+                    api_key=self._live_key,
+                    http_options={"api_version": api_ver},
+                )
             async with client.aio.live.connect(model=live_model, config=config) as session:
                 yield session
             return
@@ -860,30 +883,28 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
                     continue
 
                 err_str = str(e)
-                print(f"[JARVIS] Error ({type(e).__name__}): {e}")
+                from core.key_pool import get_key_pool as _get_pool_for_err
+
+                _err_pool = _get_pool_for_err()
+                safe_err = _err_pool.redact(err_str)
+                print(f"[JARVIS] Error ({type(e).__name__}): {safe_err}")
                 traceback.print_exc()
 
-                # Out of quota, or this model is not available to this key —
-                # step down the ladder and reconnect straight away. This is the
-                # difference between "JARVIS is quieter today" and "JARVIS does
-                # not start today": one model means one daily limit, and the
-                # limit always arrives mid-conversation.
-                if _gemini.note_live_failure(live_model, err_str):
-                    nxt = _gemini.live_model()
-                    if nxt != live_model:
-                        self.ui.write_log(
-                            f"SYS: Switching to {nxt.split('/')[-1]} — the previous model is out of quota."
-                        )
-                        self._conn_backoff = 0
-                        continue
-                    # All Gemini Live models are out of quota!
+                key_outcome = self._handle_live_key_error(live_model, err_str)
+                if key_outcome == "rotated":
+                    self._conn_backoff = 0
+                    continue
+                if key_outcome == "exhausted":
                     if self._engine_mode() != "pipeline":
                         from memory import config_manager
                         config_manager.ensure_local_pipeline_configured()
                         config_manager.set_active_engine(config_manager.ENGINE_LOCAL)
-                        self.ui.write_log("SYS: Gemini Live quota exhausted on all models. Automatically falling back to local engine (Ollama/Whisper).")
+                        self.ui.write_log(
+                            "SYS: Gemini Live quota exhausted across all keys and models. "
+                            "Automatically falling back to local engine (Ollama/Whisper)."
+                        )
                         self._pending_fallback_speech = (
-                            "Gemini Live is currently out of quota or unavailable, so I have switched to the local engine. "
+                            "Gemini Live is currently out of quota or unavailable across all keys, so I have switched to the local engine. "
                             "Say 'switch to Gemini' whenever you would like to return to cloud mode."
                         )
                         self._reconnect_keep = True
@@ -895,28 +916,14 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
                         self._conn_backoff = 15
                         await asyncio.sleep(self._conn_backoff)
                         continue
-
-                # Direct quota or access loss check for Gemini Live
-                is_quota_or_access = (
-                    "RESOURCE_EXHAUSTED" in err_str
-                    or "429" in err_str
-                    or "quota exceeded" in err_str.lower()
-                    or "rate limit" in err_str.lower()
-                    or "access_denied" in err_str.lower()
-                    or "permission_denied" in err_str.lower()
-                )
-                if is_quota_or_access and self._engine_mode() != "pipeline":
-                    from memory import config_manager
-                    config_manager.ensure_local_pipeline_configured()
-                    config_manager.set_active_engine(config_manager.ENGINE_LOCAL)
-                    self.ui.write_log(f"SYS: Gemini Live access/quota unavailable ({err_str[:60]}). Falling back to Local engine.")
-                    self._pending_fallback_speech = (
-                        "Gemini Live is currently unavailable due to quota or access limits, so I have switched to the local engine. "
-                        "Say 'switch to Gemini' whenever you would like to return to cloud mode."
-                    )
-                    self._reconnect_keep = True
-                    self._reconnect_reason = "quota fallback to local engine"
-                    self._conn_backoff = 0
+                if key_outcome == "auth_exhausted":
+                    self.ui.write_log("ERR: All Gemini API keys invalid — please re-enter your key.")
+                    self.ui.set_state("SLEEPING")
+                    self.ui.prompt_reconfig()
+                    while not self.ui._win._ready:
+                        await asyncio.sleep(1)
+                    print("[JARVIS] New API key saved — reconnecting...")
+                    self._conn_backoff = 3
                     continue
 
                 # Turn-taking / media / thinking knobs rejected by the server
@@ -992,6 +999,57 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
             delay = getattr(self, "_conn_backoff", 3)
             print(f"[JARVIS] Reconnecting in {delay}s...")
             await asyncio.sleep(delay)
+
+    def _handle_live_key_error(self, live_model: str, err_str: str) -> str:
+        """Handle quota/auth/access errors on the active Live key.
+
+        Returns 'rotated' if a healthy key was selected (clearing _resume_handle),
+        'exhausted' or 'auth_exhausted' if all keys across all LIVE_MODELS failed,
+        or 'not_key_error' otherwise.
+        """
+        is_auth = _gemini.is_auth_error(err_str)
+        low = err_str.lower()
+        is_quota = _gemini.is_quota_error(err_str) or "quota exceeded" in low or "rate limit" in low
+        is_access = "access_denied" in low or "permission_denied" in low or _gemini.is_gone_error(err_str)
+        if not (is_auth or is_quota or is_access):
+            return "not_key_error"
+
+        from core.key_pool import get_key_pool
+
+        pool = get_key_pool()
+        kind = "auth" if is_auth else ("quota" if is_quota else "unavailable")
+        if self._live_key_index is not None:
+            pool.report_failure(self._live_key_index, live_model, "live", kind)
+
+        # Handles are not assumed portable across keys
+        self._resume_handle = None
+        self._live_key_index = None
+        self._live_key = None
+        pool.set_live_key_index(None)
+
+        # 1. Try another healthy key on the SAME Live model
+        nxt_pick = pool.next_key(live_model, pool="live")
+        if nxt_pick is not None:
+            self._live_key_index, self._live_key = nxt_pick
+            pool.set_live_key_index(self._live_key_index)
+            self.ui.write_log(f"SYS: Rotating Gemini Live key (#{self._live_key_index}) after {kind} error.")
+            return "rotated"
+
+        # 2. All keys exhausted for current live_model — try stepping down LIVE_MODELS
+        _gemini.note_live_failure(live_model, err_str)
+        for candidate in _gemini.LIVE_MODELS:
+            if candidate == live_model:
+                continue
+            cand_pick = pool.next_key(candidate, pool="live")
+            if cand_pick is not None:
+                self._live_key_index, self._live_key = cand_pick
+                pool.set_live_key_index(self._live_key_index)
+                self.ui.write_log(
+                    f"SYS: Switching to {candidate.split('/')[-1]} on key #{self._live_key_index}."
+                )
+                return "rotated"
+
+        return "auth_exhausted" if is_auth else "exhausted"
 
     async def _announce_fallback(self, msg: str):
         await asyncio.sleep(1.0)

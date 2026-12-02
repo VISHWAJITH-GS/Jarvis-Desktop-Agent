@@ -124,24 +124,48 @@ class WorkflowTask:
 
 class GeminiPoolManager:
     """
-    Manages three isolated google.genai.Client instances configured with separate
-    API keys from independent Google Cloud projects:
-    - Main: Conversational Dispatcher
-    - Worker-1: Background Task Worker 1
-    - Worker-2: Background Task Worker 2
+    Routes Main, Worker-1, and Worker-2 requests through the shared KeyPool:
+    - Main: prefers key index 0
+    - Worker-1: prefers key index 1
+    - Worker-2: prefers key index 2
+    If the preferred key is cooling, borrows another healthy key, avoiding the
+    key currently serving the live voice session unless no other key is healthy.
     """
 
     def __init__(self):
         self._clients: Dict[str, Any] = {}
 
-    def get_client(self, pool_id: str):
-        """
-        Retrieve or instantiate isolated client for 'main', 'worker_1', or 'worker_2'.
-        Cleanly falls back to GEMINI_API_KEY if worker sub-keys are omitted.
-        """
+    @staticmethod
+    def _prefer_index(pool_id: str) -> Optional[int]:
         target = pool_id.lower().replace("-", "_")
+        if target == "main":
+            return 0
+        if target == "worker_1":
+            return 1
+        if target == "worker_2":
+            return 2
+        return None
+
+    def get_client_with_index(self, pool_id: str, model: str = "gemini-2.5-flash") -> tuple[Optional[int], Any]:
+        """Retrieve a cached genai.Client and its KeyPool index for the given role."""
+        from core.key_pool import get_key_pool
+
+        target = pool_id.lower().replace("-", "_")
+        pool = get_key_pool()
+        prefer = self._prefer_index(target)
+        avoid = pool.get_live_key_index() if target in ("worker_1", "worker_2") else None
+
+        picked = pool.next_key(model=model, pool="rest", prefer=prefer, avoid=avoid)
+        if picked is not None:
+            idx, _ = picked
+            try:
+                return idx, pool.get_client(idx, timeout_ms=30_000)
+            except Exception as e:
+                logger.warning(f"[GeminiPool] Unable to initialize SDK client for {pool_id} (key #{idx}): {pool.redact(str(e))}")
+                return idx, None
+
         if target in self._clients:
-            return self._clients[target]
+            return None, self._clients[target]
 
         key: Optional[str] = None
         if target == "main":
@@ -165,10 +189,18 @@ class GeminiPoolManager:
                 http_options=gtypes.HttpOptions(timeout=30000),
             )
             self._clients[target] = client
-            return client
+            return None, client
         except Exception as e:
-            logger.warning(f"[GeminiPool] Unable to initialize SDK client for {pool_id}: {e}")
-            return None
+            logger.warning(f"[GeminiPool] Unable to initialize SDK client for {pool_id}: {pool.redact(str(e))}")
+            return None, None
+
+    def get_client(self, pool_id: str):
+        """
+        Retrieve or instantiate isolated client for 'main', 'worker_1', or 'worker_2'.
+        Cleanly falls back to GEMINI_API_KEY if worker sub-keys are omitted.
+        """
+        _, client = self.get_client_with_index(pool_id)
+        return client
 
 
 # ── Non-Blocking Workflow Dispatcher & Engine ────────────────────────────────
@@ -485,7 +517,8 @@ class BackgroundWorkflowDispatcher:
 
         # 2. Gemini Analysis/Drafting Step via Dedicated Worker Quota Pool
         if action in ("analyze_text", "synthesize_report", "draft_reply", "reasoning_step") or not action:
-            client = self.pool.get_client(worker_name)
+            model_name = "gemini-2.5-flash"
+            key_idx, client = self.pool.get_client_with_index(worker_name, model=model_name)
             if client and hasattr(client, "aio") and hasattr(client.aio, "models"):
                 try:
                     prompt = (
@@ -497,21 +530,38 @@ class BackgroundWorkflowDispatcher:
                     )
                     _t0 = time.monotonic()
                     resp = await client.aio.models.generate_content(
-                        model="gemini-2.5-flash",
+                        model=model_name,
                         contents=prompt,
                     )
+                    if key_idx is not None:
+                        from core.key_pool import get_key_pool
+                        get_key_pool().report_success(key_idx, model_name, "rest")
                     try:
                         from core.telemetry_service import get_event_bus
                         get_event_bus().emit_response_perf(
-                            model="gemini-2.5-flash",
+                            model=model_name,
                             latency_ms=(time.monotonic() - _t0) * 1000,
                             key_role=worker_name,
+                            key_index=key_idx,
+                            pool="rest",
                         )
                     except Exception:
                         pass
                     return {"text": resp.text, "status": "generated"}
                 except Exception as ge:
-                    logger.warning(f"[{worker_name}] Gemini model generate error: {ge}")
+                    from core import gemini as _gemini
+                    from core.key_pool import get_key_pool
+
+                    pool = get_key_pool()
+                    err_str = str(ge)
+                    if key_idx is not None:
+                        if _gemini.is_auth_error(err_str):
+                            pool.report_failure(key_idx, model_name, "rest", "auth")
+                        elif _gemini.is_quota_error(err_str):
+                            pool.report_failure(key_idx, model_name, "rest", "quota")
+                        elif _gemini.is_unavailable_error(err_str):
+                            pool.report_failure(key_idx, model_name, "rest", "unavailable")
+                    logger.warning(f"[{worker_name}] Gemini model generate error: {pool.redact(err_str)}")
 
         # 3. Execution of other actions via action loader / silent runner
         return {

@@ -14,7 +14,14 @@ _SECRET_RE = re.compile(r"(AIza[0-9A-Za-z_-]{20,}|sk-[0-9A-Za-z]{20,}|Bearer\s+[
 
 
 def redact_secrets(text: str) -> str:
-    return _SECRET_RE.sub("[REDACTED]", text)
+    redacted = _SECRET_RE.sub("[REDACTED]", text)
+    try:
+        from memory.config_manager import redact_secret
+
+        redacted = redact_secret(redacted)
+    except Exception:
+        pass
+    return redacted
 
 
 @dataclass
@@ -25,6 +32,8 @@ class TurnTrace:
     latency_ms: float = 0.0
     payload_chars: int = 0
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    key_index: int | None = None
+    pool: str = ""
     timestamp: float = field(default_factory=time.time)
 
 

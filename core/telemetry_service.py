@@ -155,6 +155,8 @@ class TelemetryEventBus(QObject):
         requests_inc: int = 1,
         tokens: int = 0,
         key_role: str = "main",
+        key_index: Optional[int] = None,
+        pool: str = "",
     ):
         """Emit response card performance header metadata and per-key usage stats."""
         if model:
@@ -174,13 +176,18 @@ class TelemetryEventBus(QObject):
             self._api_key_stats[role]["model"] = model or self._current_model
         self.api_keys_updated.emit(self.get_api_key_stats())
 
-        self.response_perf_updated.emit({
+        payload: Dict[str, Any] = {
             "model": self._current_model,
             "latency_ms": int(latency_ms),
             "requests": self._requests_counter,
             "actions": self._actions_counter,
             "tokens": self._tokens_counter,
-        })
+        }
+        if key_index is not None:
+            payload["key_index"] = key_index
+        if pool:
+            payload["pool"] = pool
+        self.response_perf_updated.emit(payload)
 
     def get_api_key_stats(self) -> Dict[str, Dict[str, Any]]:
         if not hasattr(self, "_api_key_stats"):
