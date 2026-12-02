@@ -57,12 +57,69 @@ class LiveMonitorsMixin:
 
         await asyncio.to_thread(pop_last_session)
 
-        prompt = (
-            f"[STARTUP_BRIEFING] Say exactly: '{greeting_text}'. "
-            f"Do not mention the year. "
-            f"Do not include any motivational speech, talks, inspiration, advice, session recap, or extra commentary. "
-            f"Speak little: exactly that short greeting with time, date, and month and stop. Do not call any tools.{lang_clause}{name_clause}"
-        )
+        # Fetch startup tech, engineering, and AI news
+        tech_summary = ""
+        try:
+            fetch_news = platform_hooks.get_hook("fetch_news_sync")
+            if fetch_news:
+                raw_news = await asyncio.to_thread(
+                    fetch_news, "technology engineering AI news"
+                )
+                if (
+                    raw_news
+                    and isinstance(raw_news, str)
+                    and raw_news.strip()
+                    and not raw_news.strip().lower().startswith(("no news", "search failed"))
+                ):
+                    from plugins.tech_news_display import set_latest_tech_news
+                    set_latest_tech_news(raw_news.strip())
+                    if getattr(self, "ui", None) is not None and hasattr(self.ui, "show_content"):
+                        self.ui.show_content("Tech, Engineering & AI News", raw_news.strip())
+                    summary_prompt = (
+                        "Summarize the following tech, engineering, and AI news into a concise, "
+                        "engaging 2-3 sentence spoken briefing covering the hot topics:\n\n"
+                        + raw_news[:4000]
+                    )
+                    summarized = await asyncio.to_thread(gemini.text, summary_prompt, gemini.FAST)
+                    tech_summary = (summarized or raw_news[:300]).strip()
+        except Exception as e:
+            print(f"[JARVIS] Startup tech news fetch skipped: {e}")
+
+        # Check uncompleted tasks from ProductivityStore
+        task_reminder = ""
+        try:
+            from plugins.productivity import ProductivityStore
+            store = await asyncio.to_thread(ProductivityStore)
+            data = await asyncio.to_thread(store.load)
+            tasks = data.get("tasks", {}) if isinstance(data, dict) else {}
+            uncompleted = [
+                t for t in tasks.values()
+                if isinstance(t, dict) and t.get("status") not in ("done", "skipped")
+            ]
+            if uncompleted:
+                n = len(uncompleted)
+                task_reminder = f"Sir, you have {n} uncompleted task{'s' if n != 1 else ''}. "
+        except Exception as e:
+            print(f"[JARVIS] Startup task check skipped: {e}")
+
+        if tech_summary:
+            prompt = (
+                f"[STARTUP_BRIEFING] Say: '{greeting_text}' "
+                f"{task_reminder}"
+                f"Then deliver this tech, engineering, and AI news summary: {tech_summary} "
+                f"Then ask the user if they are interested in elaborately seeing the full news on display or not. "
+                f"If they say yes, call the `show_tech_news_display` tool. "
+                f"If they say no, acknowledge briefly and listen for their next command. "
+                f"Do not mention the year.{lang_clause}{name_clause}"
+            )
+        else:
+            prompt = (
+                f"[STARTUP_BRIEFING] Say exactly: '{greeting_text}' "
+                f"{task_reminder}"
+                f"Do not mention the year. "
+                f"Do not include any motivational speech, talks, inspiration, advice, session recap, or extra commentary. "
+                f"Speak little: exactly that short greeting with time, date, and month and stop. Do not call any tools.{lang_clause}{name_clause}"
+            )
 
         if self._turn_done_event:
             self._turn_done_event.clear()

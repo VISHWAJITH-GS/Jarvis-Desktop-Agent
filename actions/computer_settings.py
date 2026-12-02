@@ -899,11 +899,39 @@ def restart_computer():
 
 def shutdown_computer():
     if _OS == "Windows":
-        subprocess.run(["shutdown", "/s", "/t", "10"], capture_output=True)
+        try:
+            # Gracefully close open GUI applications before initiating the 10-second shutdown
+            ps_cmd = (
+                "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Id -ne $PID } "
+                "| ForEach-Object { try { $_.CloseMainWindow() | Out-Null } catch {} }"
+            )
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                capture_output=True,
+                timeout=5,
+                **_WIN_HIDE,
+            )
+        except Exception:
+            pass
+        subprocess.run(
+            [
+                "shutdown",
+                "/s",
+                "/t",
+                "10",
+                "/c",
+                "JARVIS: Closing all applications and preparing for shutdown in 10 seconds.",
+            ],
+            capture_output=True,
+            **_WIN_HIDE,
+        )
+        return "Closing all applications and preparing for system shutdown in 10 seconds."
     elif _OS == "Darwin":
         subprocess.run(["osascript", "-e", 'tell application "System Events" to shut down'], capture_output=True)
+        return "Preparing for system shutdown."
     else:
         subprocess.run(["systemctl", "poweroff"], capture_output=True)
+        return "Preparing for system shutdown."
 
 
 def toggle_ducking(action_name: str = "toggle_ducking"):

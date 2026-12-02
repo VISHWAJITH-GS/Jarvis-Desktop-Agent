@@ -834,11 +834,11 @@ class HudCanvas(QWidget):
                 p.setPen(rgba(accent, 160))
                 p.drawText(QRectF(cx - 80, cy - 50, 160, 14), Qt.AlignmentFlag.AlignCenter, "◈ LOCAL TIME ◈")
 
-                # Main digital time: HH:MM:SS
-                time_str = now_dt.strftime("%I:%M:%S")
-                p.setFont(keena_font(26, True))
+                # Main digital time: HH:MM
+                time_str = now_dt.strftime("%I:%M")
+                p.setFont(keena_font(34, True))
                 p.setPen(QColor(255, 255, 255, 250))
-                p.drawText(QRectF(cx - 100, cy - 24, 200, 36), Qt.AlignmentFlag.AlignCenter, time_str)
+                p.drawText(QRectF(cx - 110, cy - 28, 220, 44), Qt.AlignmentFlag.AlignCenter, time_str)
 
                 # AM / PM chip
                 ampm_str = now_dt.strftime("%p")
@@ -1106,7 +1106,7 @@ class HudCanvas(QWidget):
 
         # Readouts
         p.setFont(keena_font(8, False, 1.5))
-        left = [time.strftime("%I:%M:%S %p"), time.strftime("%a %d %b").upper()]
+        left = [time.strftime("%I:%M %p"), time.strftime("%a %d %b").upper()]
         right = []
         if self.cpu is not None:
             right += [f"CPU {self.cpu:3.0f}%", f"MEM {self.mem:3.0f}%"]
@@ -1409,11 +1409,11 @@ class HudCanvas(QWidget):
             p.drawText(QRectF(20, title_y + 22, w - 40, 16), Qt.AlignmentFlag.AlignCenter, "YOUR PERSONAL AI COMPANION")
         else:
             # Top-left: large clock + date under it
-            clock_pt = max(18, int(min(w * 0.032, h * 0.042)))
+            clock_pt = max(22, int(min(w * 0.038, h * 0.050)))
             date_pt = max(9, int(min(w * 0.012, h * 0.015)))
             p.setPen(rgba(TEXT_COL, 235 * boot))
             p.setFont(QFont("Consolas", clock_pt, QFont.Weight.Light))
-            p.drawText(QRectF(w * 0.04, top_y, w * 0.30, h * 0.065), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, time.strftime("%I:%M:%S %p"))
+            p.drawText(QRectF(w * 0.04, top_y, w * 0.30, h * 0.065), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, time.strftime("%I:%M %p"))
             p.setPen(rgba(DIM_COL, 210 * boot))
             p.setFont(keena_font(date_pt, False, 3))
             p.drawText(QRectF(w * 0.04, top_y + h * 0.065, w * 0.30, h * 0.03), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, time.strftime("%A %d %B %Y").upper())
