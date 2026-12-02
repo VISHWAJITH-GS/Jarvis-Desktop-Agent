@@ -38,17 +38,18 @@ PLUGIN = {
 def fetch_gmail_status(query: str = "in:inbox is:unread") -> str:
     """Fetch Gmail status in the background using headless Ego browser automation."""
     try:
-        from actions.browser.provider_manager import get_browser_provider_manager
+        from actions.browser import get_browser_provider_manager, get_ego_space_manager
 
         target_url = f"{GMAIL_BASE_URL}/#search/{urllib.parse.quote_plus(query)}"
-        prov = get_browser_provider_manager().get_provider("ego")
-        if hasattr(prov, "open_browser"):
-            prov.open_browser(headed=False)
+        mgr = get_browser_provider_manager()
+        mgr.open_url(target_url, new_tab=True, reuse_if_open=True, foreground=False, purpose="gmail_status")
+        prov = mgr.get_provider("ego")
+        get_ego_space_manager().ensure_space(provider=prov)
         if hasattr(prov, "_run_script") and hasattr(prov, "_build_space_preamble"):
             js_body = f"""
 {prov._build_space_preamble()}
 await page.goto({target_url!r}, {{ waitUntil: 'domcontentloaded', timeout: 15000 }});
-await page.waitForTimeout(1500);
+try {{ await page.waitForSelector('tr.zA, div[role="main"]', {{ timeout: 5000 }}); }} catch (_) {{}}
 const summary = await page.evaluate(() => {{
     const rows = Array.from(document.querySelectorAll('tr.zA'));
     if (rows.length > 0) {{
@@ -83,9 +84,11 @@ console.log("===GMAIL_END===");
 def read_gmail_message(target: str = "") -> str:
     """Open and read a Gmail message in Ego by 1-based index or subject/sender keyword."""
     try:
-        from actions.browser.provider_manager import get_browser_provider_manager
+        from actions.browser import get_browser_provider_manager, get_ego_space_manager
 
         prov = get_browser_provider_manager().get_active_provider()
+        if getattr(prov, "name", "") == "ego":
+            get_ego_space_manager().ensure_space(provider=prov)
         if not (hasattr(prov, "_run_script") and hasattr(prov, "_build_space_preamble")):
             return "Ego browser provider is not available to read the email."
 

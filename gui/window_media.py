@@ -32,12 +32,18 @@ class WindowMediaMixin:
     def _on_video_open(self, source: str, title: str, muted: bool,
                        audio_source: str = "") -> None:
         try:
-            import os, webbrowser
+            import os, threading
             s = str(source or "")
             if os.path.exists(s):
                 os.startfile(s)
             elif s.startswith(("http://", "https://")):
-                webbrowser.open(s)
+                def _open():
+                    try:
+                        from actions.browser import get_browser_provider_manager
+                        get_browser_provider_manager().open_url(s, foreground=True, purpose="media")
+                    except Exception:
+                        pass
+                threading.Thread(target=_open, daemon=True, name="gui-media-open").start()
             self.write_log(f"SYS: Opened video '{title or s}' in external player.")
         except Exception:
             pass

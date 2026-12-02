@@ -528,15 +528,21 @@ class JarvisUI:
             pass
 
     def show_video(self, source: str, title: str = "", muted: bool = True, audio_source: str = "") -> None:
-        """Video display on HUD is removed per user request. Opens in external player."""
+        """Video display on HUD is removed per user request. Opens in external player or JARVIS browser."""
         try:
-            import os, webbrowser
+            import os, threading
 
             s = str(source or "")
             if os.path.exists(s):
                 os.startfile(s)
             elif s.startswith(("http://", "https://")):
-                webbrowser.open(s)
+                def _open():
+                    try:
+                        from actions.browser import get_browser_provider_manager
+                        get_browser_provider_manager().open_url(s, foreground=True, purpose="media")
+                    except Exception:
+                        pass
+                threading.Thread(target=_open, daemon=True, name="gui-open-url").start()
             self.write_log(f"▶ Opened video '{title or s}' in external player.")
         except Exception:
             pass

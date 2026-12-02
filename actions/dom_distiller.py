@@ -12,7 +12,10 @@ Converts live browser web pages into a compact, token-efficient semantic map for
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -274,15 +277,18 @@ class DOMDistiller:
     Distills live web pages into an indexed semantic representation using CDP + AXTree.
     """
 
-    def __init__(self):
+    def __init__(self, cache_ttl_seconds: float = 3.0):
         self._last_distilled_map: Dict[int, DistilledElement] = {}
         self._last_serialized_prompt: str = ""
         self._lock = asyncio.Lock()
+        self._cache_ttl = float(cache_ttl_seconds)
+        self._distill_cache: Dict[Tuple[int, str, str], Tuple[float, str, Dict[int, DistilledElement]]] = {}
 
     def invalidate_cache(self):
         """Strictly invalidates the index -> backendNodeId lookup table after actions."""
         self._last_distilled_map.clear()
         self._last_serialized_prompt = ""
+        self._distill_cache.clear()
 
     def get_element_by_index(self, index: int) -> Optional[DistilledElement]:
         return self._last_distilled_map.get(index)
@@ -301,12 +307,34 @@ class DOMDistiller:
         Returns serialized prompt text and integer-indexed element map.
         """
         async with self._lock:
-            self.invalidate_cache()
+            self._last_distilled_map.clear()
+            self._last_serialized_prompt = ""
             if page is None or page.is_closed():
                 return "(No active browser tab)", {}
 
             # 1. Run in-page viewport scanner
             raw_candidates = await page.evaluate(_SCANNER_JS)
+
+            page_url = ""
+            try:
+                page_url = str(getattr(page, "url", "") or "")
+            except Exception:
+                page_url = ""
+            content_hash = hashlib.sha256(
+                json.dumps(raw_candidates, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()[:16]
+            cache_key = (id(page), page_url, content_hash)
+            now = time.monotonic()
+            if not enable_som_overlay and cache_key in self._distill_cache:
+                ts, cached_prompt, cached_map = self._distill_cache[cache_key]
+                if (now - ts) < self._cache_ttl:
+                    try:
+                        await page.evaluate(_CLEANUP_JS)
+                    except Exception:
+                        pass
+                    self._last_distilled_map = dict(cached_map)
+                    self._last_serialized_prompt = cached_prompt
+                    return cached_prompt, dict(cached_map)
 
             # 2. Correlate with CDP backendNodeIds via DOM domain
             backend_map: Dict[int, int] = {}
@@ -403,6 +431,8 @@ class DOMDistiller:
                 "\n".join(prompt_lines) if prompt_lines else "(No interactive elements detected in current viewport)"
             )
             self._last_serialized_prompt = serialized
+            if not enable_som_overlay:
+                self._distill_cache[cache_key] = (time.monotonic(), serialized, dict(distilled_elements))
             return serialized, distilled_elements
 
     async def remove_som_overlay(self, page: Any):

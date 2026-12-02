@@ -136,12 +136,11 @@ def _open_app(app_name: str) -> bool:
 
 
 def _open_browser_url(url: str) -> bool:
-    import webbrowser
-
     try:
-        webbrowser.open(url)
-        time.sleep(4.0)
-        return True
+        from actions.browser import get_browser_provider_manager
+
+        res = get_browser_provider_manager().open_url(url, foreground=True, purpose="send_message")
+        return not res.startswith("status=failed")
     except Exception as e:
         print(f"[SendMessage] ⚠️ Could not open browser: {e}")
         return False

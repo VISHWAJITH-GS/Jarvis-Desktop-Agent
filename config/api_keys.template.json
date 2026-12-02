@@ -59,5 +59,10 @@
   ],
   "global_mouse_gesture_enabled": false,
   "provider_mode": "auto",
-  "provider_fallback_enabled": true
+  "provider_fallback_enabled": true,
+  "ego_space_name": "JARVIS Workspace",
+  "ego_space_id": "",
+  "max_jarvis_tabs": 8,
+  "ego_health_ttl_seconds": 15.0,
+  "ego_open_timeout_seconds": 15.0
 }

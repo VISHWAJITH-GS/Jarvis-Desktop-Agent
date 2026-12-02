@@ -76,16 +76,14 @@ def _get_api_key() -> str:
         return ""
 
 
-def _open_url(url: str) -> None:
+def _open_url(url: str) -> str:
     try:
-        if is_mac():
-            subprocess.Popen(["open", url])
-        elif is_linux():
-            subprocess.Popen(["xdg-open", url])
-        else:
-            subprocess.Popen(["cmd", "/c", "start", "", url], shell=False)
+        from actions.browser import get_browser_provider_manager
+
+        return get_browser_provider_manager().open_url(url, foreground=True, purpose="youtube")
     except Exception as e:
         logger.debug(f"[YouTube] ⚠️ open_url failed: {e}")
+        return ""
 
 
 def _scrape_first_video_url(query: str) -> str | None:

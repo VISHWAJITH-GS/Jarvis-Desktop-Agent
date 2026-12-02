@@ -263,14 +263,42 @@ def save_api_keys(gemini_api_key: str) -> None:
     _restrict_file_permissions(CONFIG_FILE)
 
 
+_CONFIG_CACHE_LOCK = __import__("threading").Lock()
+_CONFIG_CACHE_PATH: Optional[Path] = None
+_CONFIG_CACHE_MTIME_NS: Optional[int] = None
+_CONFIG_CACHE_DATA: Optional[dict] = None
+
+
 def load_api_keys() -> dict:
+    global _CONFIG_CACHE_PATH, _CONFIG_CACHE_MTIME_NS, _CONFIG_CACHE_DATA
     if not CONFIG_FILE.exists():
+        with _CONFIG_CACHE_LOCK:
+            _CONFIG_CACHE_PATH = CONFIG_FILE
+            _CONFIG_CACHE_MTIME_NS = None
+            _CONFIG_CACHE_DATA = None
         return {}
     try:
+        mtime_ns = CONFIG_FILE.stat().st_mtime_ns
+        with _CONFIG_CACHE_LOCK:
+            if (
+                _CONFIG_CACHE_PATH == CONFIG_FILE
+                and _CONFIG_CACHE_MTIME_NS == mtime_ns
+                and _CONFIG_CACHE_DATA is not None
+            ):
+                return dict(_CONFIG_CACHE_DATA)
+
         data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         # Auto-migrate plaintext key if keyring is active
         if "gemini_api_key" in data and _is_keyring_available():
             _migrate_plaintext_key_to_keyring(data)
+            try:
+                mtime_ns = CONFIG_FILE.stat().st_mtime_ns
+            except OSError:
+                pass
+        with _CONFIG_CACHE_LOCK:
+            _CONFIG_CACHE_PATH = CONFIG_FILE
+            _CONFIG_CACHE_MTIME_NS = mtime_ns
+            _CONFIG_CACHE_DATA = dict(data) if isinstance(data, dict) else {}
         return data
     except Exception as e:
         print(f"❌ Failed to load api_keys.json: {e}")
@@ -1708,6 +1736,56 @@ def save_browser_provider_config(
         if m in VALID_BROWSER_MODES:
             current["mode"] = m
     _save_flag("browser_provider", current)
+
+
+DEFAULT_EGO_SPACE_NAME = "JARVIS Workspace"
+DEFAULT_MAX_JARVIS_TABS = 8
+DEFAULT_EGO_HEALTH_TTL_SECONDS = 15.0
+DEFAULT_EGO_OPEN_TIMEOUT_SECONDS = 15.0
+
+
+def get_ego_space_config() -> dict[str, Any]:
+    """Return hot-reloaded Ego space configuration from mtime-cached config."""
+    data = load_api_keys()
+    space_name = str(data.get("ego_space_name") or DEFAULT_EGO_SPACE_NAME).strip() or DEFAULT_EGO_SPACE_NAME
+    raw_id = data.get("ego_space_id")
+    space_id: Any = None
+    if raw_id not in (None, "", "YOUR_EGO_SPACE_ID"):
+        space_id = raw_id
+    try:
+        max_tabs = max(1, int(data.get("max_jarvis_tabs", DEFAULT_MAX_JARVIS_TABS)))
+    except (TypeError, ValueError):
+        max_tabs = DEFAULT_MAX_JARVIS_TABS
+    try:
+        health_ttl = max(0.5, float(data.get("ego_health_ttl_seconds", DEFAULT_EGO_HEALTH_TTL_SECONDS)))
+    except (TypeError, ValueError):
+        health_ttl = DEFAULT_EGO_HEALTH_TTL_SECONDS
+    try:
+        open_timeout = max(1.0, float(data.get("ego_open_timeout_seconds", DEFAULT_EGO_OPEN_TIMEOUT_SECONDS)))
+    except (TypeError, ValueError):
+        open_timeout = DEFAULT_EGO_OPEN_TIMEOUT_SECONDS
+    return {
+        "ego_space_name": space_name,
+        "ego_space_id": space_id,
+        "max_jarvis_tabs": max_tabs,
+        "ego_health_ttl_seconds": health_ttl,
+        "ego_open_timeout_seconds": open_timeout,
+    }
+
+
+def save_ego_space_id(space_id: Any, space_name: Optional[str] = None) -> None:
+    """Persist the authoritative JARVIS Ego space ID (and optional name) to config."""
+    ensure_config_dir()
+    data: dict = {}
+    if CONFIG_FILE.exists():
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    data["ego_space_id"] = space_id
+    if space_name:
+        data["ego_space_name"] = str(space_name).strip()
+    CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
 def get_default_browser_profile_dir(engine: Optional[str] = None) -> Path:

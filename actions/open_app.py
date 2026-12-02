@@ -396,12 +396,24 @@ def open_app(parameters=None, response=None, player=None, session_memory=None) -
     if clean_spoken in ("msedge", "edge", "microsoft edge", "microsoft-edge"):
         return outcome.failed("open_app", "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome.")
 
-    if clean_spoken in ("ego", "ego browser", "ego lite", "egobrowser"):
+    if clean_spoken.startswith(("http://", "https://", "www.")):
         try:
             from actions.browser import get_browser_provider_manager
 
+            return get_browser_provider_manager().open_url(spoken, foreground=True, purpose="open_app")
+        except Exception as e:
+            return outcome.failed("open_app", f"Could not open URL in browser: {e}", app=spoken)
+
+    if clean_spoken in ("ego", "ego browser", "ego lite", "egobrowser"):
+        try:
+            from actions.browser import get_browser_provider_manager, get_ego_space_manager
+
             mgr = get_browser_provider_manager()
             ego_prov = mgr.get_provider("ego")
+            try:
+                get_ego_space_manager().ensure_space(provider=ego_prov)
+            except Exception:
+                pass
             if hasattr(ego_prov, "bring_to_foreground"):
                 ego_prov.bring_to_foreground()
             _log(player, "JARVIS: Ego browser opened in foreground.")

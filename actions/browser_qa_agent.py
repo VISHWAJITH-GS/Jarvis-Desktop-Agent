@@ -84,7 +84,16 @@ class BrowserQAAgent:
     """Autonomous Browser QA Agent using Playwright and Gemini reasoning."""
 
     def __init__(self, browser_manager: Optional[BrowserSessionManager] = None):
-        self.browser_manager = browser_manager or get_browser_session_manager()
+        if browser_manager is not None:
+            self.browser_manager = browser_manager
+        else:
+            try:
+                from actions.browser import get_browser_provider_manager
+
+                prov = get_browser_provider_manager().get_active_provider()
+                self.browser_manager = getattr(prov, "session_mgr", None) or get_browser_session_manager()
+            except Exception:
+                self.browser_manager = get_browser_session_manager()
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
     def detect_dev_server(self, project_dir: Optional[str] = None) -> Optional[str]:

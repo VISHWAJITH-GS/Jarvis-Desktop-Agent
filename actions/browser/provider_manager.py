@@ -197,6 +197,111 @@ class BrowserProviderManager:
             self._last_switch_notice = None
             return n
 
+    def open_url(
+        self,
+        url: str,
+        *,
+        new_tab: bool = True,
+        reuse_if_open: bool = False,
+        foreground: bool = False,
+        purpose: str = "",
+        provider: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> str:
+        """Authoritative entry point for opening a URL in JARVIS's browser.
+
+        In 'auto' mode, prefers Ego (within JARVIS's dedicated Ego space),
+        lazily starting Ego if needed. Falls back to Chrome CDP (never Edge,
+        never default browser profile) and states any fallback in the ActionResult.
+        """
+        from actions.browser.ego_space import _normalize_url, _urls_match, get_ego_space_manager
+        from core import outcome
+
+        clean_url = _normalize_url(url)
+        if not clean_url:
+            return outcome.failed("open_url", "No URL provided.")
+
+        req_prov = (provider or "").strip().lower()
+        if req_prov in ("edge", "msedge"):
+            return outcome.failed("open_url", "Microsoft Edge is disabled. Jarvis only uses Ego or Chrome.")
+
+        cfg = config_manager.get_browser_provider_config()
+        mode = cfg.get("mode", self._mode).lower()
+        preferred = req_prov or (self._active_provider_name or cfg.get("preferred", "ego")).lower()
+        auto_fallback = bool(cfg.get("auto_fallback", True)) and not bool(req_prov)
+
+        # 1. Try Ego when preferred is ego (or auto mode)
+        if preferred == "ego":
+            ego_prov = self._providers.get("ego")
+            if ego_prov is not None:
+                ok, h_msg = ego_prov.check_health(timeout=1.5)
+                if not ok and hasattr(ego_prov, "open_browser"):
+                    # Lazily start Ego if installed
+                    if ego_prov.open_browser(headed=False):
+                        ok, h_msg = ego_prov.check_health(timeout=2.0, force=True)
+                if ok:
+                    res = get_ego_space_manager().open_url(
+                        clean_url,
+                        new_tab=new_tab,
+                        reuse_if_open=reuse_if_open,
+                        foreground=foreground,
+                        purpose=purpose,
+                        provider=ego_prov,
+                        timeout=timeout,
+                    )
+                    return res
+                if not auto_fallback and mode == "manual":
+                    return outcome.failed("open_url", f"Ego browser unavailable: {config_manager.redact_secret(h_msg)}")
+
+        # 2. Fallback or explicit Chrome CDP (never Edge, always JarvisProfile)
+        fb_prov = self._providers.get("chrome") or self._providers.get("cdp")
+        if fb_prov is None:
+            return outcome.failed("open_url", "No healthy browser provider (Ego or Chrome CDP) is available.")
+
+        fb_ok, fb_msg = fb_prov.check_health(timeout=2.0)
+        if not fb_ok:
+            return outcome.failed(
+                "open_url",
+                f"Ego unavailable and Chrome CDP fallback failed: {config_manager.redact_secret(fb_msg)}",
+                fallback_from="ego" if preferred == "ego" else None,
+            )
+
+        try:
+            if new_tab:
+                fb_prov.new_tab(clean_url)
+            else:
+                fb_prov.navigate(clean_url)
+            tabs = fb_prov.list_tabs() or []
+            verified = any(_urls_match(clean_url, t.url) for t in tabs)
+            fb_notice = (
+                f"Ego was unavailable; opened {clean_url} in Chrome CDP fallback (JarvisProfile)."
+                if preferred == "ego"
+                else f"Opened {clean_url} in Chrome CDP (JarvisProfile)."
+            )
+            if verified:
+                return outcome.done(
+                    "open_url",
+                    fb_notice,
+                    url=clean_url,
+                    provider=fb_prov.name,
+                    fallback_from="ego" if preferred == "ego" else None,
+                    verified=True,
+                )
+            return outcome.unverified(
+                "open_url",
+                fb_notice + " (tab verification unconfirmed)",
+                url=clean_url,
+                provider=fb_prov.name,
+                fallback_from="ego" if preferred == "ego" else None,
+            )
+        except Exception as e:
+            return outcome.failed(
+                "open_url",
+                f"Chrome CDP fallback failed opening {clean_url}: {config_manager.redact_secret(str(e))}",
+                provider=fb_prov.name,
+                fallback_from="ego" if preferred == "ego" else None,
+            )
+
     # ── Diagnostics & Telemetry ───────────────────────────────────────────────
 
     def check_all_health(self) -> Dict[str, Tuple[bool, str]]:

@@ -34,7 +34,13 @@ def copy_page_text_to_clipboard(parameters: Optional[Dict[str, Any]] = None, pla
     if selector:
         selector = str(selector).strip() or None
 
-    session_mgr = get_browser_session_manager()
+    try:
+        from actions.browser import get_browser_provider_manager
+
+        prov = get_browser_provider_manager().get_active_provider()
+        session_mgr = getattr(prov, "session_mgr", None) or get_browser_session_manager()
+    except Exception:
+        session_mgr = get_browser_session_manager()
 
     try:
         ok, err_msg = session_mgr.check_connection(timeout=2.0)

@@ -76,9 +76,14 @@ def spotify_search_play(parameters: dict, **kwargs) -> str:
 
     # If web player blocked (e.g. non-premium web restriction), fallback to desktop URI
     try:
-        import webbrowser
-        webbrowser.open(f"spotify:search:{urllib.parse.quote_plus(query)}")
-        time.sleep(1.0)
+        import os
+        import subprocess
+        uri = f"spotify:search:{urllib.parse.quote_plus(query)}"
+        if os.name == "nt":
+            os.startfile(uri)
+        else:
+            subprocess.Popen(["xdg-open", uri])
+        time.sleep(0.5)
         from core.lazyimport import installed
         if installed("pyautogui"):
             import pyautogui
