@@ -30,6 +30,8 @@ from core.risk_tiers import RiskTier, parse_tier
 
 # A pending confirmation expires after this long (default 60 seconds).
 TIMEOUT_SECONDS = 60.0
+# WhatsApp draft confirmations allow a longer window for reading back & revising.
+DRAFT_TIMEOUT_SECONDS = 120.0
 
 
 
@@ -443,6 +445,7 @@ class PendingAction:
         self.prompt_spoken_at: Optional[float] = None
         self.voice_confirmed: bool = False
         self.voice_confirmed_at: Optional[float] = None
+        self.on_cancel: Optional[Callable[[], Any]] = None
         self.button_confirmed: bool = False
         self.button_confirmed_at: Optional[float] = None
 
@@ -814,10 +817,28 @@ class ConfirmationManager:
             p.status = "expired"
             cls._last_expired = p
             cls._active_id = None
+            cb = getattr(p, "on_cancel", None)
+            if callable(cb):
+                try:
+                    cb()
+                except Exception:
+                    pass
             return None
-        if p.executed or p.status in ("executed", "cancelled"):
+        if p.executed or p.status in ("executed", "cancelled", "superseded"):
             return None
         return p
+
+    @classmethod
+    def supersede_pending(cls, action_id: str) -> bool:
+        """Mark an active PendingAction as superseded so it can never be confirmed."""
+        with cls._lock:
+            p = cls._store.get(action_id)
+            if p is None or p.executed or p.status in ("executed", "cancelled", "superseded"):
+                return False
+            p.status = "superseded"
+            if cls._active_id == action_id:
+                cls._active_id = None
+            return True
 
     @classmethod
     def get_pending(cls, action_id: Optional[str] = None) -> Optional[PendingAction]:
@@ -1023,10 +1044,22 @@ class ConfirmationManager:
         if is_status_query(utterance):
             return None
 
-        is_conf = matches_confirm(utterance)
-        is_canc = matches_cancel(utterance)
+        # Check if we are in WhatsApp draft review mode
+        with cls._lock:
+            active_p = cls.get_pending_internal()
+            in_draft_review = active_p is not None and active_p.tool in ("whatsapp_send", "whatsapp")
+
+        if in_draft_review:
+            is_conf = is_strict_draft_confirm(utterance)
+            is_canc = is_strict_draft_cancel(utterance)
+        else:
+            is_conf = matches_confirm(utterance)
+            is_canc = matches_cancel(utterance)
 
         if not (is_conf or is_canc):
+            if in_draft_review:
+                # Keep the whatsapp_send draft alive so the model can revise it
+                return None
             # If user asks for something else or changes subject, clear stale pending action (Part 4.2)
             with cls._lock:
                 p = cls.get_pending_internal()
@@ -1047,14 +1080,22 @@ class ConfirmationManager:
 
         # Handle cancellation
         if is_canc:
+            on_cancel_cb = None
             with cls._lock:
                 p = cls.get_pending_internal()
                 if p is not None:
                     p.status = "cancelled"
                     cls._active_id = None
+                    on_cancel_cb = getattr(p, "on_cancel", None)
                     msg = f"Cancelled {p.title}."
                 else:
                     msg = "No pending action to cancel."
+
+            if callable(on_cancel_cb):
+                try:
+                    on_cancel_cb()
+                except Exception:
+                    pass
 
             if _hide_cb:
                 try:
@@ -1107,7 +1148,6 @@ class ConfirmationManager:
                     return outcome.result_done(
                         last_exec.tool,
                         message=dup_msg,
-                        verified=True,
                         data={"id": last_exec.id, "duplicate": True},
                     )
 
@@ -1357,6 +1397,31 @@ def resolve_by_button(accepted: bool, action_id: Optional[str] = None, sync: boo
 
 def resolve_by_voice(utterance: str) -> Optional[bool]:
     return ConfirmationManager.resolve_by_voice(utterance)
+
+
+def is_strict_draft_confirm(utterance: str) -> bool:
+    """True ONLY if utterance is essentially just a confirm phrase (no revision/extra clauses).
+
+    Prevents 'yes but change it to X' or 'ok add please' from being treated as a confirm.
+    """
+    clean = re.sub(r"[.!?,;:\s]+$", "", (utterance or "").strip().lower())
+    clean = re.sub(r"^[.!?,;:\s]+", "", clean)
+    if not clean:
+        return False
+    return clean in CONFIRM_WORDS or clean in EXPLICIT_CONFIRM_TOKENS
+
+
+def is_strict_draft_cancel(utterance: str) -> bool:
+    """True ONLY if utterance is essentially just a cancel phrase."""
+    clean = re.sub(r"[.!?,;:\s]+$", "", (utterance or "").strip().lower())
+    clean = re.sub(r"^[.!?,;:\s]+", "", clean)
+    if not clean:
+        return False
+    return clean in CANCEL_WORDS
+
+
+def supersede_pending(action_id: str) -> bool:
+    return ConfirmationManager.supersede_pending(action_id)
 
 
 def intercept_confirmation(utterance: str, player=None, speak=None, turn_id: Optional[str] = None) -> Optional[outcome.ActionResult]:

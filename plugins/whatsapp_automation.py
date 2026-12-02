@@ -93,6 +93,11 @@ def run(parameters: dict, player=None, session_memory=None) -> outcome.ActionRes
 
         return whatsapp_reader.run(parameters, player=player, session_memory=session_memory)
 
+    if action == "revise_draft":
+        draft_id = str(p.get("draft_id") or "").strip()
+        new_text = str(p.get("new_text") or p.get("message") or p.get("text") or "").strip()
+        return whatsapp_revise_draft(draft_id, new_text, player=player)
+
     # Attachments guard
     if any(p.get(k) for k in ("attachment", "attachments", "file", "media", "image", "photo", "audio")):
         return outcome.ActionResult(
@@ -215,6 +220,14 @@ def run(parameters: dict, player=None, session_memory=None) -> outcome.ActionRes
 
     # 2. Authorized execution
     return _execute_send(contact, final_message, player=player)
+
+
+def whatsapp_revise_draft(draft_id: str, new_text: str, player=None, speak=None) -> outcome.ActionResult:
+    """Revise an active WhatsApp draft: replaces compose box, supersedes old PendingAction, and speaks new read-back."""
+    from plugins._whatsapp_ego import WhatsAppEgoFlow
+
+    flow = WhatsAppEgoFlow()
+    return flow.revise_draft(draft_id, new_text, player=player, speak=speak)
 
 
 def _execute_send(contact: str, message: str, player=None) -> outcome.ActionResult:
