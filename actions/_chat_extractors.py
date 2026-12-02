@@ -164,14 +164,18 @@ async def scroll_to_stabilize(page: Any, max_passes: int = 8) -> int:
 
 async def extract_messages_from_page(page: Any, selector: Optional[str] = None) -> List[Dict[str, str]]:
     """
-    Extract conversation messages from live Playwright Page or local HTML.
+    Extract conversation messages from live Playwright Page or local HTML with robust error boundaries.
     """
     url = (getattr(page, "url", "") or "").lower()
 
     # If selector explicitly provided:
     if selector:
-        raw = await page.evaluate(GENERIC_PAGE_EXTRACTOR_JS, selector)
-        return raw or []
+        try:
+            raw = await page.evaluate(GENERIC_PAGE_EXTRACTOR_JS, selector)
+            return raw or []
+        except Exception as exc:
+            logger.warning(f"[Extractor] Selector evaluation failed for {selector}: {exc}")
+            return []
 
     # Check if ChatGPT or page has chat structure
     is_chatgpt = "chatgpt.com" in url or "chat.openai.com" in url
