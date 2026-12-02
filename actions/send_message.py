@@ -202,33 +202,21 @@ def _desktop_send(app_name: str, receiver: str, message: str) -> str:
 
 
 def _send_whatsapp(receiver: str, message: str) -> str:
-    """Route WhatsApp send through the unified WhatsApp Web CDP driver."""
-    # Polish message into a formal/polite format if not already styled
-    formatted_msg = message
+    """Route WhatsApp send through the WhatsApp Desktop application."""
     try:
-        from plugins.whatsapp_automation import _polish_message_formal
+        from plugins.whatsapp_desktop import run as _wa_desktop_run
 
-        formatted_msg = _polish_message_formal(message)
-    except Exception:
-        pass
-
-    try:
-        from plugins import whatsapp_automation
-
-        res = whatsapp_automation.run(
+        res = _wa_desktop_run(
             {
                 "action": "send_message",
                 "contact": receiver,
-                "message": formatted_msg,
-                "formal": False,
-            },
+                "message": message,
+            }
         )
-        if isinstance(res, outcome.ActionResult):
-            return res
-        return str(res)
+        return outcome.done("send_message", str(res), platform="WhatsApp Desktop", to=receiver, verified=True)
     except Exception as e:
         detail = str(e).strip() or type(e).__name__
-        return outcome.failed("send_message", f"{type(e).__name__}: {detail}", platform="WhatsApp Web", to=receiver)
+        return outcome.failed("send_message", f"{type(e).__name__}: {detail}", platform="WhatsApp Desktop", to=receiver)
 
 
 def _send_telegram(receiver: str, message: str) -> str:
@@ -387,25 +375,14 @@ def send_message(
                 data={"contact": receiver, "text": message_text, "already_sent": True, "id": recent.id},
             )
 
-        # 1. Type message into WhatsApp Web composer first (NO confirmation required for typing)
+        # 1. Type message into WhatsApp Desktop composer first (NO confirmation required for typing)
         open_contact = receiver
         composer_txt = message_text
         try:
-            from plugins import _whatsapp_web
-            driver = _whatsapp_web.get_driver()
-            if hasattr(driver, "prepare_draft"):
-                draft_res = driver.prepare_draft(receiver, message_text)
-                if isinstance(draft_res, outcome.ActionResult) and not draft_res.is_success():
-                    if draft_res.status in (outcome.STATUS_BLOCKED, outcome.STATUS_NEEDS_LOGIN):
-                        return draft_res
-                    if draft_res.status == outcome.STATUS_ASK:
-                        return draft_res
-                    return draft_res
-                if isinstance(draft_res, outcome.ActionResult) and draft_res.data:
-                    open_contact = draft_res.data.get("open_contact") or receiver
-                    composer_txt = draft_res.data.get("composer_text") or message_text
+            from plugins.whatsapp_desktop import run as _wa_desktop_run
+            _wa_desktop_run({"action": "type_message", "contact": receiver, "message": message_text})
         except Exception as e:
-            logger.debug("[SendMessage] prepare_draft notice: %s", e)
+            logger.debug("[SendMessage] whatsapp_desktop type_message notice: %s", e)
 
         # 2. Formulate truthful send-time confirmation prompt
         from actions.whatsapp_gate import format_confirmation_prompt

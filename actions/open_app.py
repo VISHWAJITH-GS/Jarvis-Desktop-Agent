@@ -426,23 +426,18 @@ def open_app(parameters=None, response=None, player=None, session_memory=None) -
         except Exception as e:
             logger.debug(f"[open_app] Ego launch error: {e}")
 
-    if clean_spoken in ("whatsapp", "whatsapp web", "whatsapp desktop", "whatsappweb", "wapp", "wp"):
+    if clean_spoken in ("whatsapp", "whatsapp desktop", "wapp", "wp"):
         try:
-            from plugins import _whatsapp_web
+            from plugins.whatsapp_desktop import run as _wa_desktop_run
 
-            driver = _whatsapp_web.get_driver()
-            state, page, reason = driver.ensure_page_ready(background=False)
-            if state == "blocked":
-                return outcome.blocked("open_app", reason, app="WhatsApp Web")
-            elif state in ("ready", "done"):
-                _log(player, "JARVIS: WhatsApp Web opened in Jarvis browser.")
-                return outcome.done(
-                    "open_app",
-                    "WhatsApp Web opened in Jarvis browser.",
-                    app="WhatsApp Web",
-                    verified=True,
-                )
-            return outcome.failed("open_app", reason, app="WhatsApp Web")
+            msg = _wa_desktop_run({"action": "open_app"}, player=player)
+            _log(player, f"JARVIS: {msg}")
+            return outcome.done(
+                "open_app",
+                msg,
+                app="WhatsApp Desktop",
+                verified=True,
+            )
         except Exception as e:
             return outcome.failed("open_app", f"Could not open WhatsApp Web: {e}", app="WhatsApp Web")
 
