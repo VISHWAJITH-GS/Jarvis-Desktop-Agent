@@ -191,6 +191,9 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
         "whatsapp_list_unread",
         "copy_page_text_to_clipboard",
         "page_to_file",
+        "google_calendar",
+        "google_tasks",
+        "gmail_readonly",
     }
     if tool in READ_ONLY_TOOLS:
         return RiskTier.LOW
