@@ -202,8 +202,18 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
                 msg = f"Active Task Spaces ({provider.name.upper()}):\n" + "\n".join(lines)
             return outcome.done("browser_control", message=msg, action="list_spaces", spaces=[s.to_dict() for s in spaces])
 
-        # ── Guard: Messaging & Web Composer Confirmation Bypass Prevention ─────
+        # ── Guard: Block raw browser_control on web.whatsapp.com ─────────────
+        target_url_param = str(params.get("url") or "").lower()
         active_url = (_get_active_url() or "").lower()
+        if "web.whatsapp.com" in target_url_param or (
+            "web.whatsapp.com" in active_url and action not in ("status", "browser_status", "list_spaces", "spaces")
+        ):
+            return outcome.failed(
+                "browser_control",
+                "Use the dedicated whatsapp_send or whatsapp_read tool for WhatsApp Web instead of browser_control.",
+            )
+
+        # ── Guard: Messaging & Web Composer Confirmation Bypass Prevention ─────
         is_authorized = bool(params.get("_execution_authorized") or params.get("confirmed"))
 
         from actions.whatsapp_gate import (

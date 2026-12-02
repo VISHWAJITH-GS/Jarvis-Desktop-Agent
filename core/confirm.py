@@ -867,12 +867,18 @@ class ConfirmationManager:
         params: Optional[dict] = None,
         seconds: float = 60.0,
     ) -> Optional[PendingAction]:
-        """Return a recently executed action matching tool and params within seconds."""
+        """Return a recently executed, verified (STATUS_DONE) action matching tool and params."""
         now = time.monotonic()
         with cls._lock:
             for p in reversed(list(cls._store.values())):
                 if (p.executed or p.id in cls._executed_ids) and p.executed_at is not None:
                     if (now - p.executed_at) <= seconds:
+                        if p.result is not None:
+                            norm = outcome.normalize_result(p.result, action_name=p.tool)
+                            if norm.status != outcome.STATUS_DONE:
+                                continue
+                        else:
+                            continue
                         if params is not None:
                             if actions_equivalent(p.tool, p.params, tool_name, params):
                                 return p
@@ -1268,6 +1274,10 @@ class ConfirmationManager:
             res_obj = outcome.normalize_result(raw_res, action_name=p.tool)
             if not res_obj.action:
                 res_obj.action = p.tool
+            if res_obj.status != outcome.STATUS_DONE:
+                with cls._lock:
+                    if cls._last_executed is p:
+                        cls._last_executed = None
 
             speech_text = res_obj.message or res_obj.to_speech_text()
             if player and hasattr(player, "write_log"):

@@ -90,12 +90,13 @@ class ActionResult:
         data: Optional[dict] = None,
         evidence: Optional[str] = None,
         duration_ms: float = 0.0,
+        verified: bool = True,
     ) -> "ActionResult":
         return cls(
             status=STATUS_DONE,
             action=action,
             success=True,
-            verified=True,
+            verified=bool(verified),
             message=message,
             data=data or {},
             evidence=evidence,

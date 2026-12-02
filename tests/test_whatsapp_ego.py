@@ -60,12 +60,16 @@ class FakeWhatsAppDOMDriver:
 
 @pytest.fixture(autouse=True)
 def clean_confirm_store():
+    from plugins._whatsapp_ego import _send_timestamps
+
+    _send_timestamps.clear()
     with confirm.ConfirmationManager._lock:
         confirm.ConfirmationManager._store.clear()
         confirm.ConfirmationManager._active_id = None
         confirm.ConfirmationManager._last_executed = None
         confirm.ConfirmationManager._last_expired = None
     yield
+    _send_timestamps.clear()
     with confirm.ConfirmationManager._lock:
         confirm.ConfirmationManager._store.clear()
         confirm.ConfirmationManager._active_id = None
@@ -260,3 +264,127 @@ def test_no_message_body_or_contact_in_logs(caplog):
         msg = rec.getMessage()
         assert "SuperSecretMessageBody123" not in msg
         assert "SecretContactName" not in msg
+
+
+def test_one_space_and_tab_reused_across_5_sends_never_foreground(tmp_path, monkeypatch):
+    import json as _json
+    from memory import config_manager
+    from actions.browser.ego_space import EgoSpaceManager
+    from tests.test_ego_space import FakeEgoBackend, FakeEgoProvider
+    from actions.browser.provider_manager import BrowserProviderManager
+    import threading
+
+    cfg = tmp_path / "api_keys.json"
+    cfg.write_text(_json.dumps({"ego_space_name": "JARVIS Workspace", "max_jarvis_tabs": 8}), encoding="utf-8")
+    monkeypatch.setattr(config_manager, "CONFIG_FILE", cfg)
+    monkeypatch.setattr(config_manager, "CONFIG_DIR", tmp_path)
+
+    backend = FakeEgoBackend()
+    prov = FakeEgoProvider(backend)
+    fg_calls = []
+    prov.bring_to_foreground = lambda url=None: fg_calls.append(url) or True
+    space_mgr = EgoSpaceManager(provider=prov)
+
+    bp_mgr = object.__new__(BrowserProviderManager)
+    bp_mgr._lock = threading.Lock()
+    bp_mgr._providers = {"ego": prov}
+    bp_mgr._active_provider_name = "ego"
+    bp_mgr._mode = "auto"
+    bp_mgr._last_switch_notice = None
+    bp_mgr._last_used_provider_name = "ego"
+
+    drv = FakeWhatsAppDOMDriver()
+    with (
+        patch("actions.browser.ego_space.get_ego_space_manager", return_value=space_mgr),
+        patch("actions.browser.get_ego_space_manager", return_value=space_mgr),
+    ):
+        flow = WhatsAppEgoFlow(driver=drv, browser_mgr=bp_mgr)
+        for i in range(5):
+            r = flow.draft_and_park("mom", f"msg {i}")
+            assert r.status == outcome.STATUS_NEEDS_CONFIRMATION
+            c = confirm.intercept_confirmation("confirm")
+            assert c is not None and c.status == outcome.STATUS_DONE
+
+    assert backend.create_calls == 1
+    assert fg_calls == []
+    sid = space_mgr.ensure_space().id
+    wa_tabs = [t for t in backend.tabs_by_space[sid] if "web.whatsapp.com" in t.url]
+    assert len(wa_tabs) == 1
+
+
+def test_message_body_utterance_while_pending_is_not_cancelled():
+    drv = FakeWhatsAppDOMDriver()
+    flow, _ = _make_flow(drv)
+    r = flow.draft_and_park("mom", "initial")
+    did = r.data["draft_id"]
+
+    # User dictates a new message body instead of confirm/cancel
+    assert confirm.intercept_confirmation("tell her I am on my way home") is None
+    p = confirm.ConfirmationManager.get_pending(did)
+    assert p is not None and p.status == "needs_confirmation"
+
+
+def test_failed_send_then_retry_works_not_already_sent():
+    drv = FakeWhatsAppDOMDriver()
+    drv.verify_sent_ok = False
+    flow, _ = _make_flow(drv)
+
+    flow.draft_and_park("mom", "retry me")
+    r1 = confirm.intercept_confirmation("confirm")
+    assert r1 is not None and r1.status == outcome.STATUS_UNVERIFIED
+
+    # Retry must NOT return "already sent"
+    assert confirm.get_recent_execution("whatsapp_send", {"contact": "Mom", "text": "retry me"}) is None
+    drv.verify_sent_ok = True
+    flow.draft_and_park("mom", "retry me")
+    r2 = confirm.intercept_confirmation("confirm")
+    assert r2 is not None and r2.status == outcome.STATUS_DONE
+
+
+def test_browser_control_on_whatsapp_is_rejected():
+    from actions.browser_control import browser_control
+
+    res = browser_control({"action": "navigate", "url": "https://web.whatsapp.com"})
+    assert "status=failed" in res
+    assert "whatsapp_send" in res
+
+
+def test_visual_verifier_skips_whatsapp():
+    from actions.visual_verifier import should_auto_verify
+
+    assert should_auto_verify("whatsapp_send", {"contact": "Mom"}) is False
+    assert should_auto_verify("send_message", {"platform": "whatsapp", "receiver": "Mom"}) is False
+
+
+def test_action_result_done_all_call_sites_match_signature():
+    import ast
+    import inspect
+    from pathlib import Path
+
+    sig = inspect.signature(outcome.ActionResult.done)
+    valid_kwargs = {
+        name for name, p in sig.parameters.items()
+        if name != "cls" and p.kind in (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    }
+
+    root = Path(__file__).resolve().parent.parent
+    bad: list[str] = []
+    for folder in ("actions", "plugins", "core"):
+        for py in (root / folder).rglob("*.py"):
+            tree = ast.parse(py.read_text(encoding="utf-8", errors="ignore"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func
+                is_done = (
+                    isinstance(fn, ast.Attribute)
+                    and (
+                        (fn.attr == "done" and getattr(fn.value, "id", "") == "ActionResult")
+                        or (fn.attr == "result_done" and getattr(fn.value, "id", "") == "outcome")
+                    )
+                ) or (isinstance(fn, ast.Name) and fn.id == "result_done")
+                if is_done:
+                    for kw in node.keywords:
+                        if kw.arg and kw.arg not in valid_kwargs:
+                            bad.append(f"{py.relative_to(root)}:{node.lineno} invalid kwarg '{kw.arg}'")
+    assert not bad, "\n".join(bad)

@@ -373,7 +373,8 @@ class WhatsAppWebDriver:
             self._last_state = state
             return state, page, reason
         except Exception as e:
-            return "failed", None, f"Could not connect to WhatsApp Web: {e}"
+            detail = str(e).strip() or type(e).__name__
+            return "failed", None, f"Could not connect to WhatsApp Web ({type(e).__name__}): {detail}"
 
     def check_state(self) -> outcome.ActionResult:
         """High-level state probe for UI / diagnostic verification."""

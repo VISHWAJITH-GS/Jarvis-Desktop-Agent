@@ -213,47 +213,22 @@ def _send_whatsapp(receiver: str, message: str) -> str:
         pass
 
     try:
-        from plugins import _whatsapp_web
+        from plugins import whatsapp_automation
 
-        driver = _whatsapp_web.get_driver()
-        res = driver.send_message(receiver, formatted_msg)
-        if res.is_success():
-            return outcome.done(
-                "send_message",
-                platform="WhatsApp Web",
-                to=receiver,
-                message=formatted_msg,
-                verified=True,
-            )
-        elif res.status == outcome.STATUS_UNVERIFIED:
-            return outcome.unverified(
-                "send_message",
-                res.message or "the message was typed into WhatsApp Web, but delivery could not be confirmed",
-                platform="WhatsApp Web",
-                to=receiver,
-            )
-        elif res.status == outcome.STATUS_BLOCKED:
-            return outcome.blocked(
-                "send_message",
-                res.message or "WhatsApp Web is not signed in; scan QR code in Jarvis Chrome window",
-                platform="WhatsApp Web",
-                to=receiver,
-            )
-        elif res.status == outcome.STATUS_UNSUPPORTED:
-            return outcome.failed(
-                "send_message",
-                res.message or "Unsupported action on WhatsApp Web",
-                platform="WhatsApp Web",
-                to=receiver,
-            )
-        return outcome.failed(
-            "send_message",
-            res.error or res.message or "Failed to send WhatsApp Web message",
-            platform="WhatsApp Web",
-            to=receiver,
+        res = whatsapp_automation.run(
+            {
+                "action": "send_message",
+                "contact": receiver,
+                "message": formatted_msg,
+                "formal": False,
+            },
         )
+        if isinstance(res, outcome.ActionResult):
+            return res
+        return str(res)
     except Exception as e:
-        return outcome.failed("send_message", str(e), platform="WhatsApp Web", to=receiver)
+        detail = str(e).strip() or type(e).__name__
+        return outcome.failed("send_message", f"{type(e).__name__}: {detail}", platform="WhatsApp Web", to=receiver)
 
 
 def _send_telegram(receiver: str, message: str) -> str:
