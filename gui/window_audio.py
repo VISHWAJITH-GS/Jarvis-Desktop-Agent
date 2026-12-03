@@ -215,7 +215,7 @@ class WindowAudioMixin:
             return b
 
         self._drawer_rem_btn = _drawer_btn(
-            "REMIND", "Open Reminders Management Matrix", lambda: self._show_reminders("upcoming"), "calendar"
+            "TO-DO", "Open To-Do Matrix", lambda: self._show_tasks("all"), "calendar"
         )
         self._hud_rem_btn = self._drawer_rem_btn
         hdr.addWidget(self._drawer_rem_btn)
@@ -1230,7 +1230,7 @@ class WindowAudioMixin:
         cl_lay.addWidget(self._combo_clock_style)
         c_lay.addWidget(clock_row)
 
-        c_lay.addWidget(_action_btn("REMINDERS MATRIX", lambda: self._show_reminders("upcoming"), "calendar"))
+        c_lay.addWidget(_action_btn("TO-DO MATRIX", lambda: self._show_tasks("all"), "calendar"))
         c_lay.addWidget(
             _action_btn("MEMORY & ACTIONS PLATFORM", lambda: self._show_memory_actions("memory"), "database")
         )

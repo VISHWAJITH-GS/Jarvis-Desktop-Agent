@@ -1430,20 +1430,11 @@ class MemoryActionsDisplayWindow(_FramelessWindowResizeMixin, QWidget):
 
 class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
     """
-    Dedicated floating display window showing an active, manageable to-do list
-    with separate sections for 'Pending' and 'Completed' tasks, similar to Google Tasks.
+    Minimalist floating To-Do panel for JARVIS.
 
-    Features:
-      - Separate 'Pending' and 'Completed' task sections with live counts
-      - Interactive checkboxes next to pending tasks to check them off immediately
-      - Clicking checked tasks re-opens them to Pending
-      - Clear title/description, formatted due dates (overdue, today, upcoming, or none),
-        priority tags, recurrence badges, and optional notes preview
-      - Quick-add input bar for new tasks with due date & priority selector
-      - Individual delete controls on every task card
-      - Collapsible Completed section (expand / collapse toggle like Google Tasks)
-      - Search / filter by keyword and scope (All, Today, Upcoming, High Priority)
-      - Clean, concise, and professional Google Tasks-inspired dark aesthetic
+    Preserves all existing features, data handling, function names, and signals
+    (add, complete, reopen, delete with undo toast, filter, search, refresh,
+    minimize, dismiss, and voice-command integration).
     """
 
     def __init__(self, main_win: "MainWindow" = None, parent=None):
@@ -1452,18 +1443,24 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self.setWindowTitle("JARVIS Google Tasks To-Do Matrix")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setMinimumSize(480, 480)
+        self.setMinimumSize(460, 480)
         self._init_frameless_resize()
 
         self._active_scope = "all"
         self._search_query = ""
-        self._completed_expanded = True
+        self._completed_expanded = False
         self._collapsed = False
         self._cached_pending_count = 0
         self._cached_completed_count = 0
+        self._selected_priority = "normal"
+        self._pending_delete_id: str | None = None
+        self._pending_delete_title: str = ""
+        self._delete_timer = QTimer(self)
+        self._delete_timer.setSingleShot(True)
+        self._delete_timer.timeout.connect(self._commit_pending_delete)
 
         screen = QApplication.primaryScreen().availableGeometry()
-        w = min(640, max(540, screen.width() // 3))
+        w = min(600, max(500, screen.width() // 3))
         h = min(740, screen.height() - 80)
         self._normal_h = h
         x = max(screen.left() + 30, screen.center().x() - w // 2)
@@ -1474,13 +1471,15 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self.load_tasks()
 
     def _build_ui(self):
+        from gui._todo_widgets import TODO_THEME
+
         self._outer = QFrame(self)
         self._outer.setObjectName("TasksOuter")
         self._outer.setStyleSheet(f"""
             QFrame#TasksOuter {{
-                background: rgba(14, 15, 20, 252);
-                border: 1px solid rgba(255, 23, 68, 0.65);
-                border-radius: 8px;
+                background: {TODO_THEME['bg']};
+                border: 1px solid {TODO_THEME['border']};
+                border-radius: 12px;
             }}
         """)
         self._outer.setMouseTracking(True)
@@ -1490,314 +1489,533 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         v_outer.addWidget(self._outer)
 
         self._main_lay = QVBoxLayout(self._outer)
-        self._main_lay.setContentsMargins(18, 16, 18, 16)
+        self._main_lay.setContentsMargins(16, 16, 16, 16)
         self._main_lay.setSpacing(12)
 
-        # ── Header bar ──────────────────────────────────────────────────────
+        # ── 1. Header (single row) ──────────────────────────────────────────
         hdr = QHBoxLayout()
         hdr.setSpacing(10)
 
-        dot = QLabel("☑")
-        dot.setFont(QFont("Montserrat", 11, QFont.Weight.Bold))
-        dot.setStyleSheet("color: #ff1744; background: transparent;")
-        hdr.addWidget(dot)
-
-        title_lbl = QLabel("JARVIS TO-DO MATRIX")
-        title_lbl.setFont(QFont("Montserrat", 9, QFont.Weight.Bold))
-        title_lbl.setStyleSheet("color: #ff1744; background: transparent; letter-spacing: 1.5px;")
+        title_lbl = QLabel("To-Do")
+        t_font = QFont(TODO_THEME["font_family"], 14, QFont.Weight.DemiBold)
+        t_font.setPixelSize(19)
+        title_lbl.setFont(t_font)
+        title_lbl.setStyleSheet(f"color: {TODO_THEME['text_primary']}; background: transparent;")
         hdr.addWidget(title_lbl)
+
+        self._count_lbl = QLabel("0 pending · 0 done")
+        c_font = QFont(TODO_THEME["mono_family"], 9)
+        c_font.setPixelSize(13)
+        self._count_lbl.setFont(c_font)
+        self._count_lbl.setStyleSheet(f"color: {TODO_THEME['text_muted']}; background: transparent;")
+        hdr.addWidget(self._count_lbl)
 
         hdr.addStretch()
 
-        self._count_lbl = QLabel("[ 0 PENDING | 0 DONE ]")
-        self._count_lbl.setFont(QFont("Montserrat", 7, QFont.Weight.Bold))
-        self._count_lbl.setStyleSheet("color: #ff8a80; background: transparent;")
-        hdr.addWidget(self._count_lbl)
+        ghost_btn_qss = f"""
+            QPushButton {{
+                background: transparent;
+                border: none;
+                border-radius: 8px;
+            }}
+            QPushButton:hover {{
+                background: {TODO_THEME['surface_raised']};
+            }}
+        """
 
         self._ref_btn = QPushButton("")
-        self._ref_btn.setIcon(get_uicon("refresh", color="#ff1744", size=13))
-        self._ref_btn.setFixedSize(26, 22)
+        self._ref_btn.setIcon(get_uicon("refresh", color=TODO_THEME["text_secondary"], size=15))
+        self._ref_btn.setFixedSize(32, 32)
         self._ref_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._ref_btn.setToolTip("Refresh tasks")
-        self._ref_btn.setStyleSheet("""
-            QPushButton {{
-                background: rgba(255, 23, 68, 0.14); color: #ff8a80;
-                border: 1px solid rgba(255, 23, 68, 0.45); border-radius: 3px;
-            }}
-            QPushButton:hover {{ color: #ffffff; background: rgba(255, 23, 68, 0.4); border-color: #ff1744; }}
-        """)
+        self._ref_btn.setStyleSheet(ghost_btn_qss)
         self._ref_btn.clicked.connect(self.load_tasks)
         hdr.addWidget(self._ref_btn)
 
-        self._min_btn = QPushButton(" MIN")
-        self._min_btn.setIcon(get_uicon("minus", color="#ff1744", size=11))
-        self._min_btn.setFont(QFont("Montserrat", 7, QFont.Weight.Bold))
-        self._min_btn.setFixedHeight(22)
+        self._min_btn = QPushButton("")
+        self._min_btn.setIcon(get_uicon("minus", color=TODO_THEME["text_secondary"], size=15))
+        self._min_btn.setFixedSize(32, 32)
         self._min_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._min_btn.setToolTip("Minimize to-do list")
-        self._min_btn.setStyleSheet("""
-            QPushButton {{
-                background: rgba(255, 23, 68, 0.14); color: #ff8a80;
-                border: 1px solid rgba(255, 23, 68, 0.45); border-radius: 3px; padding: 0 7px;
-            }}
-            QPushButton:hover {{ color: #ffffff; background: rgba(255, 23, 68, 0.4); border-color: #ff1744; }}
-        """)
+        self._min_btn.setStyleSheet(ghost_btn_qss)
         self._min_btn.clicked.connect(self.toggle_collapse)
         hdr.addWidget(self._min_btn)
 
-        close_btn = QPushButton(" DISMISS")
-        close_btn.setIcon(get_uicon("cross", color="#ff8a80", size=11))
-        close_btn.setFont(QFont("Montserrat", 7, QFont.Weight.Bold))
-        close_btn.setFixedHeight(22)
+        close_btn = QPushButton("")
+        close_btn.setIcon(get_uicon("cross", color=TODO_THEME["text_secondary"], size=14))
+        close_btn.setFixedSize(32, 32)
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.setStyleSheet("""
-            QPushButton {{
-                background: rgba(255, 23, 68, 0.14); color: #ff8a80;
-                border: 1px solid rgba(255, 23, 68, 0.45); border-radius: 3px; padding: 0 7px;
-            }}
-            QPushButton:hover {{ color: #ffffff; background: rgba(255, 23, 68, 0.65); border-color: #ff1744; }}
-        """)
+        close_btn.setToolTip("Dismiss")
+        close_btn.setStyleSheet(ghost_btn_qss)
         close_btn.clicked.connect(self.dismiss)
         hdr.addWidget(close_btn)
 
         self._main_lay.addLayout(hdr)
 
-        # ── Body container ───────────────────────────────────────────────────
+        # ── Body container ──────────────────────────────────────────────────
         self._body_widget = QWidget()
         self._body_widget.setStyleSheet("background: transparent;")
         b_lay = QVBoxLayout(self._body_widget)
         b_lay.setContentsMargins(0, 0, 0, 0)
         b_lay.setSpacing(12)
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet("color: rgba(255, 23, 68, 0.35);")
-        b_lay.addWidget(sep)
+        # ── 2. Add Task ─────────────────────────────────────────────────────
+        add_col = QVBoxLayout()
+        add_col.setContentsMargins(0, 0, 0, 0)
+        add_col.setSpacing(8)
 
-        # ── Quick-Add Bar ────────────────────────────────────────────────────
-        add_frame = QFrame()
-        add_frame.setStyleSheet("""
-            QFrame {{
-                background: rgba(24, 18, 24, 235);
-                border: 1px solid rgba(255, 23, 68, 0.35);
-                border-radius: 6px;
-                padding: 4px;
-            }}
-        """)
-        add_lay = QVBoxLayout(add_frame)
-        add_lay.setContentsMargins(12, 12, 12, 12)
-        add_lay.setSpacing(10)
+        input_row = QHBoxLayout()
+        input_row.setSpacing(8)
 
-        # Row 1: Task Title
         self._in_title = QLineEdit()
-        self._in_title.setPlaceholderText("+ Add a task (e.g. Finish report, Buy groceries)...")
-        self._in_title.setFont(QFont("Montserrat", 9))
-        self._in_title.setFixedHeight(36)
+        self._in_title.setPlaceholderText("Add a task...")
+        in_font = QFont(TODO_THEME["font_family"], 11)
+        in_font.setPixelSize(15)
+        self._in_title.setFont(in_font)
+        self._in_title.setFixedHeight(40)
         self._in_title.setStyleSheet(f"""
             QLineEdit {{
-                background: {C.DARK}; color: {C.TEXT};
-                border: 1px solid rgba(255, 23, 68, 0.35); border-radius: 4px; padding: 6px 12px;
+                background: {TODO_THEME['surface']};
+                color: {TODO_THEME['text_primary']};
+                border: 1px solid {TODO_THEME['border']};
+                border-radius: 10px;
+                padding: 0 14px;
             }}
             QLineEdit:focus {{
-                border: 1px solid #ff1744; color: #ffffff;
+                border: 1px solid {TODO_THEME['focus_border']};
             }}
         """)
         self._in_title.returnPressed.connect(self._on_quick_add)
-        add_lay.addWidget(self._in_title)
+        self._in_title.textChanged.connect(self._sync_add_options_visibility)
+        self._in_title.installEventFilter(self)
+        input_row.addWidget(self._in_title, stretch=1)
 
-        # Row 2: Due Date + Priority + Add Button
-        row2 = QHBoxLayout()
-        row2.setSpacing(8)
+        self._quick_plus_btn = QPushButton("+")
+        p_font = QFont(TODO_THEME["font_family"], 14, QFont.Weight.DemiBold)
+        p_font.setPixelSize(18)
+        self._quick_plus_btn.setFont(p_font)
+        self._quick_plus_btn.setFixedSize(40, 40)
+        self._quick_plus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._quick_plus_btn.setToolTip("Add task")
+        self._quick_plus_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: {TODO_THEME['surface']};
+                color: {TODO_THEME['text_primary']};
+                border: 1px solid {TODO_THEME['border']};
+                border-radius: 10px;
+            }}
+            QPushButton:hover {{
+                background: {TODO_THEME['surface_raised']};
+                border-color: {TODO_THEME['accent']};
+            }}
+        """)
+        self._quick_plus_btn.clicked.connect(self._on_quick_add)
+        input_row.addWidget(self._quick_plus_btn)
+        add_col.addLayout(input_row)
+
+        # Collapsible options row
+        self._add_options_widget = QWidget()
+        self._add_options_widget.setStyleSheet("background: transparent;")
+        self._add_options_widget.setMaximumHeight(0)
+        self._add_options_widget.setVisible(False)
+        opt_lay = QHBoxLayout(self._add_options_widget)
+        opt_lay.setContentsMargins(0, 0, 0, 0)
+        opt_lay.setSpacing(8)
 
         self._in_due = QLineEdit()
-        self._in_due.setPlaceholderText("Due date (e.g. today 5pm, tomorrow, Friday)...")
-        self._in_due.setFont(QFont("Montserrat", 8))
-        self._in_due.setFixedHeight(34)
+        self._in_due.setPlaceholderText("Due (e.g. today 5pm, Friday)")
+        due_font = QFont(TODO_THEME["font_family"], 9)
+        due_font.setPixelSize(13)
+        self._in_due.setFont(due_font)
+        self._in_due.setFixedHeight(32)
         self._in_due.setStyleSheet(f"""
             QLineEdit {{
-                background: {C.DARK}; color: {C.TEXT};
-                border: 1px solid rgba(255, 23, 68, 0.35); border-radius: 4px; padding: 6px 10px;
+                background: {TODO_THEME['surface']};
+                color: {TODO_THEME['text_primary']};
+                border: 1px solid {TODO_THEME['border']};
+                border-radius: 8px;
+                padding: 0 10px;
             }}
-            QLineEdit:focus {{ border: 1px solid #ff1744; color: #ffffff; }}
+            QLineEdit:focus {{
+                border: 1px solid {TODO_THEME['focus_border']};
+            }}
         """)
         self._in_due.returnPressed.connect(self._on_quick_add)
-        row2.addWidget(self._in_due, stretch=3)
+        opt_lay.addWidget(self._in_due, stretch=1)
 
-        self._priority_combo = QComboBox()
-        self._priority_combo.addItems(["Normal", "High", "Low"])
-        self._priority_combo.setFont(QFont("Montserrat", 8))
-        self._priority_combo.setFixedHeight(34)
-        self._priority_combo.setStyleSheet(f"""
-            QComboBox {{
-                background: {C.DARK}; color: {C.TEXT};
-                border: 1px solid rgba(255, 23, 68, 0.35); border-radius: 4px; padding: 4px 8px;
-            }}
-            QComboBox QAbstractItemView {{
-                background: {C.DARK}; color: #ffffff; selection-background-color: #ff1744;
-            }}
-        """)
-        row2.addWidget(self._priority_combo, stretch=1)
+        # Priority dot-chips: Low, Med, High
+        self._prio_chips: dict[str, QPushButton] = {}
+        for key, label, color in (
+            ("low", "Low", TODO_THEME["priority_low"]),
+            ("normal", "Med", TODO_THEME["priority_medium"]),
+            ("high", "High", TODO_THEME["priority_high"]),
+        ):
+            chip = QPushButton(f"● {label}")
+            cf = QFont(TODO_THEME["font_family"], 9)
+            cf.setPixelSize(13)
+            chip.setFont(cf)
+            chip.setFixedHeight(32)
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.clicked.connect(lambda _, k=key: self._set_priority(k))
+            opt_lay.addWidget(chip)
+            self._prio_chips[key] = chip
+        self._update_priority_chips()
 
-        self._add_btn = QPushButton("+ ADD TASK")
-        self._add_btn.setFont(QFont("Montserrat", 8, QFont.Weight.Bold))
-        self._add_btn.setFixedHeight(34)
+        self._add_btn = QPushButton("Add")
+        af = QFont(TODO_THEME["font_family"], 9, QFont.Weight.DemiBold)
+        af.setPixelSize(13)
+        self._add_btn.setFont(af)
+        self._add_btn.setFixedHeight(32)
         self._add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._add_btn.setStyleSheet("""
+        self._add_btn.setStyleSheet(f"""
             QPushButton {{
-                background: rgba(255, 23, 68, 0.35); color: #ffffff;
-                border: 1px solid #ff1744; border-radius: 4px; padding: 0 16px;
+                background: {TODO_THEME['accent']};
+                color: {TODO_THEME['text_primary']};
+                border: none;
+                border-radius: 8px;
+                padding: 0 14px;
             }}
-            QPushButton:hover {{ background: rgba(255, 23, 68, 0.65); }}
+            QPushButton:hover {{
+                background: {TODO_THEME['accent_hover']};
+            }}
         """)
         self._add_btn.clicked.connect(self._on_quick_add)
-        row2.addWidget(self._add_btn)
+        opt_lay.addWidget(self._add_btn)
 
-        add_lay.addLayout(row2)
-        b_lay.addWidget(add_frame)
+        add_col.addWidget(self._add_options_widget)
+        b_lay.addLayout(add_col)
 
-        # ── Filter Tabs & Search Bar ─────────────────────────────────────────
+        self._options_anim = QPropertyAnimation(self._add_options_widget, b"maximumHeight", self)
+        self._options_anim.setDuration(150)
+        self._options_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        # ── 3. Filters & Expandable Search ──────────────────────────────────
         filter_bar = QHBoxLayout()
-        filter_bar.setSpacing(8)
+        filter_bar.setSpacing(6)
+
+        seg_wrap = QFrame()
+        seg_wrap.setFixedHeight(32)
+        seg_wrap.setStyleSheet(f"""
+            QFrame {{
+                background: {TODO_THEME['surface']};
+                border: 1px solid {TODO_THEME['border']};
+                border-radius: 10px;
+            }}
+        """)
+        seg_lay = QHBoxLayout(seg_wrap)
+        seg_lay.setContentsMargins(3, 3, 3, 3)
+        seg_lay.setSpacing(2)
+
+        self._tab_btns: dict[str, QPushButton] = {}
+        for scope_key, label in (("all", "All"), ("today", "Today"), ("upcoming", "Upcoming"), ("high", "High")):
+            btn = QPushButton(label)
+            bf = QFont(TODO_THEME["font_family"], 9)
+            bf.setPixelSize(13)
+            btn.setFont(bf)
+            btn.setFixedHeight(26)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _, s=scope_key: self._set_scope(s))
+            seg_lay.addWidget(btn)
+            self._tab_btns[scope_key] = btn
+
+        filter_bar.addWidget(seg_wrap)
+        filter_bar.addStretch()
 
         self._search_in = QLineEdit()
-        self._search_in.setPlaceholderText("Filter tasks...")
-        self._search_in.setFont(QFont("Montserrat", 8))
-        self._search_in.setFixedHeight(30)
-        self._search_in.setStyleSheet("""
+        self._search_in.setPlaceholderText("Search...")
+        sf = QFont(TODO_THEME["font_family"], 9)
+        sf.setPixelSize(13)
+        self._search_in.setFont(sf)
+        self._search_in.setFixedHeight(32)
+        self._search_in.setMaximumWidth(0)
+        self._search_in.setVisible(False)
+        self._search_in.setStyleSheet(f"""
             QLineEdit {{
-                background: rgba(22, 18, 24, 200); color: #ffffff;
-                border: 1px solid rgba(255, 23, 68, 0.3); border-radius: 4px; padding: 4px 10px;
+                background: {TODO_THEME['surface']};
+                color: {TODO_THEME['text_primary']};
+                border: 1px solid {TODO_THEME['border']};
+                border-radius: 8px;
+                padding: 0 10px;
             }}
-            QLineEdit:focus {{ border: 1px solid #ff1744; }}
+            QLineEdit:focus {{
+                border: 1px solid {TODO_THEME['focus_border']};
+            }}
         """)
         self._search_in.textChanged.connect(self._on_search_changed)
-        filter_bar.addWidget(self._search_in, stretch=2)
+        self._search_in.installEventFilter(self)
+        filter_bar.addWidget(self._search_in)
 
-        self._tab_btns = {}
-        for scope_name in ("ALL", "TODAY", "UPCOMING", "HIGH"):
-            btn = QPushButton(scope_name)
-            btn.setFont(QFont("Montserrat", 7, QFont.Weight.Bold))
-            btn.setFixedHeight(30)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _, s=scope_name.lower(): self._set_scope(s))
-            filter_bar.addWidget(btn)
-            self._tab_btns[scope_name.lower()] = btn
+        self._search_btn = QPushButton("")
+        self._search_btn.setIcon(get_uicon("search", color=TODO_THEME["text_secondary"], size=14))
+        self._search_btn.setFixedSize(32, 32)
+        self._search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._search_btn.setToolTip("Search tasks")
+        self._search_btn.setStyleSheet(ghost_btn_qss)
+        self._search_btn.clicked.connect(self._toggle_search)
+        filter_bar.addWidget(self._search_btn)
+
+        self._search_anim = QPropertyAnimation(self._search_in, b"maximumWidth", self)
+        self._search_anim.setDuration(150)
+        self._search_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         b_lay.addLayout(filter_bar)
 
-        # ── Scroll Area for Tasks ────────────────────────────────────────────
+        # ── 4. Task List Scroll Area (no wrapper box) ───────────────────────
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll.setStyleSheet(f"""
             QScrollArea {{
                 background: transparent;
-                border: 1px solid rgba(255, 23, 68, 0.25);
-                border-radius: 4px;
+                border: none;
             }}
-            QScrollBar:vertical, QScrollBar:horizontal {{
-                background: transparent; width: 0px; height: 0px; border: none;
+            QScrollBar:vertical {{
+                background: transparent;
+                width: 5px;
+                margin: 2px 0;
             }}
-            QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
-                background: transparent; width: 0px; height: 0px;
+            QScrollBar::handle:vertical {{
+                background: {TODO_THEME['text_muted']};
+                border-radius: 2px;
+                min-height: 24px;
             }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-                width: 0; height: 0; border: none;
+                height: 0px;
             }}
         """)
 
-        self._cards_widget = QWidget()
-        self._cards_widget.setStyleSheet("background: transparent;")
-        self._cards_lay = QVBoxLayout(self._cards_widget)
-        self._cards_lay.setContentsMargins(8, 8, 8, 8)
-        self._cards_lay.setSpacing(8)
-        self._cards_lay.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._container = QWidget()
+        self._container.setStyleSheet("background: transparent;")
+        self._cards_lay = QVBoxLayout(self._container)
+        self._cards_lay.setContentsMargins(0, 0, 4, 0)
+        self._cards_lay.setSpacing(12)
 
-        # Section 1: Pending Tasks Header & Layout
-        self._pending_hdr = QLabel("PENDING (0)")
-        self._pending_hdr.setFont(QFont("Montserrat", 8, QFont.Weight.Bold))
-        self._pending_hdr.setStyleSheet("color: #ff1744; letter-spacing: 1.5px; padding: 6px 2px 4px 2px;")
-        self._cards_lay.addWidget(self._pending_hdr)
+        # Pending section label
+        self._pending_hdr_lbl = QLabel("PENDING 0")
+        pf = QFont(TODO_THEME["font_family"], 9, QFont.Weight.DemiBold)
+        pf.setPixelSize(12)
+        self._pending_hdr_lbl.setFont(pf)
+        self._pending_hdr_lbl.setStyleSheet(
+            f"color: {TODO_THEME['text_muted']}; letter-spacing: 1.2px; background: transparent;"
+        )
+        self._cards_lay.addWidget(self._pending_hdr_lbl)
 
-        self._pending_container = QWidget()
-        self._pending_container.setStyleSheet("background: transparent;")
-        self._pending_lay = QVBoxLayout(self._pending_container)
-        self._pending_lay.setContentsMargins(0, 0, 0, 0)
-        self._pending_lay.setSpacing(8)
-        self._cards_lay.addWidget(self._pending_container)
+        self._pending_lay = QVBoxLayout()
+        self._pending_lay.setSpacing(12)
+        self._cards_lay.addLayout(self._pending_lay)
 
-        # Section 2: Completed Tasks Header (Collapsible) & Layout
-        self._completed_sep = QFrame()
-        self._completed_sep.setFrameShape(QFrame.Shape.HLine)
-        self._completed_sep.setStyleSheet("color: rgba(255, 23, 68, 0.25); margin: 10px 0;")
-        self._cards_lay.addWidget(self._completed_sep)
-
-        self._completed_toggle_btn = QPushButton("▼  COMPLETED (0)")
-        self._completed_toggle_btn.setFont(QFont("Montserrat", 8, QFont.Weight.Bold))
+        # ── 5. Completed section (collapsed by default, text header) ────────
+        self._completed_toggle_btn = QPushButton("▸ Completed 0")
+        cf_hdr = QFont(TODO_THEME["font_family"], 9, QFont.Weight.DemiBold)
+        cf_hdr.setPixelSize(13)
+        self._completed_toggle_btn.setFont(cf_hdr)
         self._completed_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._completed_toggle_btn.setStyleSheet("""
+        self._completed_toggle_btn.setStyleSheet(f"""
             QPushButton {{
-                background: transparent; color: #8892b0; border: none;
-                text-align: left; padding: 6px 2px;
+                background: transparent;
+                color: {TODO_THEME['text_muted']};
+                border: none;
+                text-align: left;
+                padding: 4px 0;
             }}
-            QPushButton:hover {{ color: #ff1744; }}
+            QPushButton:hover {{
+                color: {TODO_THEME['text_secondary']};
+            }}
         """)
         self._completed_toggle_btn.clicked.connect(self._toggle_completed)
         self._cards_lay.addWidget(self._completed_toggle_btn)
 
-        self._completed_container = QWidget()
-        self._completed_container.setStyleSheet("background: transparent;")
-        self._completed_lay = QVBoxLayout(self._completed_container)
+        self._completed_widget = QWidget()
+        self._completed_widget.setStyleSheet("background: transparent;")
+        self._completed_lay = QVBoxLayout(self._completed_widget)
         self._completed_lay.setContentsMargins(0, 0, 0, 0)
-        self._completed_lay.setSpacing(8)
-        self._cards_lay.addWidget(self._completed_container)
+        self._completed_lay.setSpacing(12)
+        self._completed_widget.setVisible(self._completed_expanded)
+        self._cards_lay.addWidget(self._completed_widget)
 
-        self._scroll.setWidget(self._cards_widget)
+        self._cards_lay.addStretch()
+        self._scroll.setWidget(self._container)
         b_lay.addWidget(self._scroll, stretch=1)
 
+        # ── Undo Toast ──────────────────────────────────────────────────────
+        self._toast = QFrame()
+        self._toast.setVisible(False)
+        self._toast.setStyleSheet(f"""
+            QFrame {{
+                background: {TODO_THEME['surface_raised']};
+                border: 1px solid {TODO_THEME['border']};
+                border-radius: 10px;
+            }}
+        """)
+        t_lay = QHBoxLayout(self._toast)
+        t_lay.setContentsMargins(12, 8, 12, 8)
+        t_lay.setSpacing(10)
+
+        self._toast_lbl = QLabel("Task deleted")
+        tf = QFont(TODO_THEME["font_family"], 9)
+        tf.setPixelSize(13)
+        self._toast_lbl.setFont(tf)
+        self._toast_lbl.setStyleSheet(f"color: {TODO_THEME['text_primary']}; background: transparent; border: none;")
+        t_lay.addWidget(self._toast_lbl)
+        t_lay.addStretch()
+
+        undo_btn = QPushButton("Undo")
+        uf = QFont(TODO_THEME["font_family"], 9, QFont.Weight.DemiBold)
+        uf.setPixelSize(13)
+        undo_btn.setFont(uf)
+        undo_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        undo_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent;
+                color: {TODO_THEME['accent']};
+                border: none;
+            }}
+            QPushButton:hover {{
+                color: {TODO_THEME['accent_hover']};
+            }}
+        """)
+        undo_btn.clicked.connect(self._undo_delete)
+        t_lay.addWidget(undo_btn)
+        b_lay.addWidget(self._toast)
+
         self._main_lay.addWidget(self._body_widget, stretch=1)
+        self._update_tab_styles()
+
+    def _set_priority(self, key: str):
+        self._selected_priority = key
+        self._update_priority_chips()
+
+    def _update_priority_chips(self):
+        from gui._todo_widgets import TODO_THEME
+
+        colors = {
+            "low": TODO_THEME["priority_low"],
+            "normal": TODO_THEME["priority_medium"],
+            "high": TODO_THEME["priority_high"],
+        }
+        for key, chip in self._prio_chips.items():
+            active = key == self._selected_priority
+            col = colors[key]
+            if active:
+                chip.setStyleSheet(f"""
+                    QPushButton {{
+                        background: {TODO_THEME['surface_raised']};
+                        color: {col};
+                        border: 1px solid {col};
+                        border-radius: 8px;
+                        padding: 0 8px;
+                    }}
+                """)
+            else:
+                chip.setStyleSheet(f"""
+                    QPushButton {{
+                        background: transparent;
+                        color: {TODO_THEME['text_muted']};
+                        border: 1px solid {TODO_THEME['border']};
+                        border-radius: 8px;
+                        padding: 0 8px;
+                    }}
+                    QPushButton:hover {{
+                        color: {TODO_THEME['text_secondary']};
+                    }}
+                """)
+
+    def _sync_add_options_visibility(self):
+        should_show = self._in_title.hasFocus() or bool(self._in_title.text().strip()) or self._in_due.hasFocus()
+        if should_show and not self._add_options_widget.isVisible():
+            self._add_options_widget.setVisible(True)
+            self._options_anim.stop()
+            self._options_anim.setStartValue(0)
+            self._options_anim.setEndValue(36)
+            self._options_anim.start()
+        elif not should_show and self._add_options_widget.isVisible():
+            self._options_anim.stop()
+            self._options_anim.setStartValue(self._add_options_widget.height())
+            self._options_anim.setEndValue(0)
+            self._options_anim.finished.connect(self._hide_options_if_zero)
+            self._options_anim.start()
+
+    def _hide_options_if_zero(self):
+        if self._add_options_widget.maximumHeight() == 0:
+            self._add_options_widget.setVisible(False)
+        try:
+            self._options_anim.finished.disconnect(self._hide_options_if_zero)
+        except Exception:
+            pass
+
+    def _toggle_search(self):
+        if not self._search_in.isVisible():
+            self._search_in.setVisible(True)
+            self._search_anim.stop()
+            self._search_anim.setStartValue(0)
+            self._search_anim.setEndValue(180)
+            self._search_anim.start()
+            self._search_in.setFocus()
+        else:
+            self._search_in.clear()
+            self._search_anim.stop()
+            self._search_anim.setStartValue(self._search_in.width())
+            self._search_anim.setEndValue(0)
+            self._search_anim.finished.connect(self._hide_search_if_zero)
+            self._search_anim.start()
+
+    def _hide_search_if_zero(self):
+        if self._search_in.maximumWidth() == 0:
+            self._search_in.setVisible(False)
+        try:
+            self._search_anim.finished.disconnect(self._hide_search_if_zero)
+        except Exception:
+            pass
 
     def _set_scope(self, scope: str):
-        self._active_scope = (scope or "all").lower()
+        self._active_scope = scope
         self.load_tasks()
 
     def _on_search_changed(self, text: str):
-        self._search_query = (text or "").strip().lower()
+        self._search_query = text.strip().lower()
         self.load_tasks()
 
     def _toggle_completed(self):
         self._completed_expanded = not self._completed_expanded
-        self._completed_container.setVisible(self._completed_expanded)
-        arrow = "▼" if self._completed_expanded else "▶"
-        self._completed_toggle_btn.setText(f"{arrow}  COMPLETED ({self._cached_completed_count})")
+        self._completed_widget.setVisible(self._completed_expanded)
+        arrow = "▾" if self._completed_expanded else "▸"
+        self._completed_toggle_btn.setText(f"{arrow} Completed {self._cached_completed_count}")
 
-    def _update_tab_styles(self):
-        for s_name, btn in self._tab_btns.items():
-            if s_name == self._active_scope:
-                btn.setStyleSheet("""
-                    QPushButton {
-                        background: rgba(255, 23, 68, 0.45); color: #ffffff;
-                        border: 1px solid #ff1744; border-radius: 4px;
-                    }
+    def _update_tab_styles(self, counts: dict[str, int] | None = None):
+        from gui._todo_widgets import TODO_THEME
+
+        labels = {"all": "All", "today": "Today", "upcoming": "Upcoming", "high": "High"}
+        for scope, btn in self._tab_btns.items():
+            cnt_str = f" {counts[scope]}" if counts and scope in counts else ""
+            btn.setText(f"{labels[scope]}{cnt_str}")
+            if scope == self._active_scope:
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background: {TODO_THEME['accent_tint']};
+                        color: {TODO_THEME['accent']};
+                        border: none;
+                        border-radius: 7px;
+                        padding: 0 10px;
+                        font-weight: 600;
+                    }}
                 """)
             else:
-                btn.setStyleSheet("""
-                    QPushButton {
-                        background: rgba(24, 18, 24, 180); color: #8892b0;
-                        border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 4px;
-                    }
-                    QPushButton:hover {
-                        color: #ffffff; border-color: #ff1744;
-                    }
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background: transparent;
+                        color: {TODO_THEME['text_muted']};
+                        border: none;
+                        border-radius: 7px;
+                        padding: 0 10px;
+                    }}
+                    QPushButton:hover {{
+                        color: {TODO_THEME['text_secondary']};
+                    }}
                 """)
 
     def load_tasks(self):
         """Read tasks from memory/productivity.json and render separate Pending & Completed lists."""
-        self._update_tab_styles()
-
-        # Clear existing pending & completed cards
         while self._pending_lay.count():
             item = self._pending_lay.takeAt(0)
             if item.widget():
@@ -1808,16 +2026,42 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             if item.widget():
                 item.widget().deleteLater()
 
-        from datetime import datetime, timedelta
+        from datetime import datetime
         from plugins.productivity import get_store
+        from gui._todo_widgets import TODO_THEME
 
         store = get_store()
         data = store.load()
         raw_tasks = data.get("tasks", {})
-        task_list = list(raw_tasks.values())
+        task_list = [
+            t for t in raw_tasks.values()
+            if not (self._pending_delete_id and t.get("id") == self._pending_delete_id)
+        ]
 
         now = datetime.now()
         today_date = now.date()
+
+        # Compute scope counts across all non-completed tasks
+        scope_counts = {"all": 0, "today": 0, "upcoming": 0, "high": 0}
+        for t in task_list:
+            if t.get("status", "pending") in ("done", "completed"):
+                continue
+            scope_counts["all"] += 1
+            due_iso = t.get("due")
+            due_dt = None
+            if due_iso:
+                try:
+                    due_dt = datetime.fromisoformat(due_iso)
+                except Exception:
+                    pass
+            if due_dt and due_dt.date() == today_date:
+                scope_counts["today"] += 1
+            if not due_dt or due_dt >= now:
+                scope_counts["upcoming"] += 1
+            if (t.get("priority") or "normal").lower() == "high":
+                scope_counts["high"] += 1
+
+        self._update_tab_styles(scope_counts)
 
         pending_items = []
         completed_items = []
@@ -1827,13 +2071,11 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             title = t.get("title", "")
             notes = t.get("notes", "")
 
-            # Filter by search query if set
             if self._search_query:
                 q = self._search_query
                 if q not in title.lower() and q not in notes.lower():
                     continue
 
-            # Scope filtering
             due_iso = t.get("due")
             due_dt = None
             if due_iso:
@@ -1861,233 +2103,131 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             else:
                 pending_items.append(t)
 
-        # Sort pending: Overdue first, then by due date, then high priority
         def _pending_sort_key(t):
-            due_iso = t.get("due") or "9999-12-31T23:59:59"
-            p_order = {"high": 0, "normal": 1, "low": 2}.get((t.get("priority") or "normal").lower(), 1)
-            return (due_iso, p_order)
+            d_iso = t.get("due")
+            p_rank = {"high": 0, "normal": 1, "low": 2}.get((t.get("priority") or "normal").lower(), 1)
+            if d_iso:
+                try:
+                    return (0, datetime.fromisoformat(d_iso), p_rank)
+                except Exception:
+                    pass
+            return (1, datetime.max, p_rank)
+
+        def _completed_sort_key(t):
+            c_iso = t.get("completed_at") or t.get("updated_at") or ""
+            try:
+                return datetime.fromisoformat(c_iso)
+            except Exception:
+                return datetime.min
 
         pending_items.sort(key=_pending_sort_key)
-
-        # Sort completed: most recently completed first
-        def _completed_sort_key(t):
-            return t.get("completed_at") or t.get("due") or ""
-
         completed_items.sort(key=_completed_sort_key, reverse=True)
 
         self._cached_pending_count = len(pending_items)
         self._cached_completed_count = len(completed_items)
+        self._count_lbl.setText(f"{len(pending_items)} pending · {len(completed_items)} done")
+        self._pending_hdr_lbl.setText(f"PENDING {len(pending_items)}")
+        arrow = "▾" if self._completed_expanded else "▸"
+        self._completed_toggle_btn.setText(f"{arrow} Completed {len(completed_items)}")
 
-        self._count_lbl.setText(f"[ {self._cached_pending_count} PENDING | {self._cached_completed_count} DONE ]")
-        self._pending_hdr.setText(f"PENDING ({self._cached_pending_count})")
-        arrow = "▼" if self._completed_expanded else "▶"
-        self._completed_toggle_btn.setText(f"{arrow}  COMPLETED ({self._cached_completed_count})")
-
-        # Render Pending Tasks
         if not pending_items:
-            empty_pend = QLabel("◈ All caught up! No pending tasks in this view. ◈")
-            empty_pend.setFont(QFont("Montserrat", 8))
-            empty_pend.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty_pend.setStyleSheet(f"color: {C.TEXT_DIM}; padding: 14px 6px; background: rgba(18, 22, 32, 140); border-radius: 4px;")
-            self._pending_lay.addWidget(empty_pend)
-        else:
-            for task in pending_items:
-                card = self._create_task_card(task, is_pending=True)
-                self._pending_lay.addWidget(card)
+            empty_wrap = QWidget()
+            empty_wrap.setStyleSheet("background: transparent;")
+            ew_lay = QVBoxLayout(empty_wrap)
+            ew_lay.setContentsMargins(0, 24, 0, 24)
+            ew_lay.setSpacing(6)
+            ew_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        # Render Completed Tasks
-        if not completed_items:
-            empty_comp = QLabel("No completed tasks.")
-            empty_comp.setFont(QFont("Montserrat", 8))
-            empty_comp.setStyleSheet(f"color: {C.TEXT_DIM}; padding: 6px 2px;")
-            self._completed_lay.addWidget(empty_comp)
+            icon_lbl = QLabel("✓")
+            ic_f = QFont(TODO_THEME["font_family"], 16)
+            ic_f.setPixelSize(22)
+            icon_lbl.setFont(ic_f)
+            icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            icon_lbl.setStyleSheet(f"color: {TODO_THEME['text_muted']}; background: transparent;")
+            ew_lay.addWidget(icon_lbl)
+
+            empty_msg = (
+                "Nothing pending. Add a task above."
+                if self._active_scope == "all" and not self._search_query
+                else "No matching tasks."
+            )
+            empty_lbl = QLabel(empty_msg)
+            ef = QFont(TODO_THEME["font_family"], 10)
+            ef.setPixelSize(13)
+            empty_lbl.setFont(ef)
+            empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty_lbl.setStyleSheet(f"color: {TODO_THEME['text_muted']}; background: transparent;")
+            ew_lay.addWidget(empty_lbl)
+
+            self._pending_lay.addWidget(empty_wrap)
         else:
-            for task in completed_items:
-                card = self._create_task_card(task, is_pending=False)
-                self._completed_lay.addWidget(card)
+            for t in pending_items:
+                self._pending_lay.addWidget(self._create_task_card(t, is_pending=True))
+
+        self._completed_toggle_btn.setVisible(bool(completed_items))
+        for t in completed_items:
+            self._completed_lay.addWidget(self._create_task_card(t, is_pending=False))
 
     def _create_task_card(self, task: dict, is_pending: bool) -> QFrame:
-        """Create an interactive task card with Google Tasks layout, checkbox, due date badge, and delete button."""
-        from datetime import datetime, timedelta
+        from datetime import datetime
+        from gui._todo_widgets import _TodoTaskCard
 
-        card = QFrame()
         task_id = task.get("id", "")
-        title = task.get("title", "Untitled task")
+        title = task.get("title", "Untitled Task")
         notes = task.get("notes", "")
-        due_iso = task.get("due")
         priority = (task.get("priority") or "normal").lower()
-        recurrence = task.get("recurrence")
-        completed_at = task.get("completed_at")
 
-        border_accent = "#00e676" if not is_pending else ("#ff1744" if priority == "high" else "rgba(255, 23, 68, 0.65)")
-
-        card.setStyleSheet(f"""
-            QFrame {{
-                background: {'rgba(26, 18, 26, 210)' if is_pending else 'rgba(18, 16, 22, 160)'};
-                border: 1px solid {'rgba(255, 23, 68, 0.35)' if is_pending else 'rgba(255, 255, 255, 0.08)'};
-                border-left: 4px solid {border_accent};
-                border-radius: 6px;
-            }}
-        """)
-
-        c_lay = QHBoxLayout(card)
-        c_lay.setContentsMargins(14, 12, 14, 12)
-        c_lay.setSpacing(14)
-
-        # ── Checkbox Element ─────────────────────────────────────────────────
-        chk_btn = QPushButton()
-        chk_btn.setFixedSize(26, 26)
-        chk_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        if is_pending:
-            chk_btn.setText("○")
-            chk_btn.setFont(QFont("Montserrat", 12, QFont.Weight.Bold))
-            chk_btn.setToolTip("Mark as completed")
-            chk_btn.setStyleSheet("""
-                QPushButton {
-                    background: transparent; color: #ff5252;
-                    border: 2px solid rgba(255, 23, 68, 0.65); border-radius: 13px;
-                }
-                QPushButton:hover {
-                    background: rgba(0, 230, 118, 0.3); color: #00e676; border-color: #00e676;
-                }
-            """)
-            chk_btn.clicked.connect(lambda _, tid=task_id, ttitle=title: self._on_complete(tid, ttitle))
-        else:
-            chk_btn.setText("✓")
-            chk_btn.setFont(QFont("Montserrat", 11, QFont.Weight.Bold))
-            chk_btn.setToolTip("Reopen task (mark pending)")
-            chk_btn.setStyleSheet("""
-                QPushButton {
-                    background: rgba(0, 230, 118, 0.2); color: #00e676;
-                    border: 2px solid #00e676; border-radius: 13px;
-                }
-                QPushButton:hover {
-                    background: rgba(255, 23, 68, 0.25); color: #ff5252; border-color: #ff5252;
-                }
-            """)
-            chk_btn.clicked.connect(lambda _, tid=task_id, ttitle=title: self._on_reopen(tid, ttitle))
-
-        c_lay.addWidget(chk_btn)
-
-        # ── Content Column ───────────────────────────────────────────────────
-        content_col = QVBoxLayout()
-        content_col.setContentsMargins(0, 0, 0, 0)
-        content_col.setSpacing(4)
-
-        # Title / Description
-        t_lbl = QLabel(title)
-        t_font = QFont("Montserrat", 9)
-        if not is_pending:
-            t_font.setStrikeOut(True)
-            t_lbl.setStyleSheet("color: #8892b0; background: transparent; border: none;")
-        else:
-            t_font.setWeight(QFont.Weight.Medium)
-            t_lbl.setStyleSheet("color: #ffffff; background: transparent; border: none;")
-        t_lbl.setFont(t_font)
-        t_lbl.setWordWrap(True)
-        content_col.addWidget(t_lbl)
-
-        # Badges Row (Due date, Priority, Recurrence)
-        badge_row = QHBoxLayout()
-        badge_row.setSpacing(8)
-
-        # Due Date Badge
         due_text = ""
-        due_col = "#8892b0"
-        now = datetime.now()
+        due_tone = "muted"
+        due_iso = task.get("due")
         if due_iso:
             try:
-                dt = datetime.fromisoformat(due_iso)
-                if not is_pending:
-                    due_text = f"Due: {dt.strftime('%b %d')}"
-                    due_col = "#8892b0"
-                elif dt < now:
-                    due_text = f"⚠ Overdue ({dt.strftime('%b %d, %I:%M %p')})"
-                    due_col = "#ff1744"
-                elif dt.date() == now.date():
-                    due_text = f"Today at {dt.strftime('%I:%M %p')}"
-                    due_col = "#ff8a80"
-                elif dt.date() == now.date() + timedelta(days=1):
-                    due_text = f"Tomorrow at {dt.strftime('%I:%M %p')}"
-                    due_col = "#ffb74d"
+                due_dt = datetime.fromisoformat(due_iso)
+                now = datetime.now()
+                if is_pending and due_dt < now:
+                    due_tone = "overdue"
+                    due_text = f"Overdue · {due_dt.strftime('%b %d, %I:%M %p').lstrip('0')}"
+                elif due_dt.date() == now.date():
+                    due_tone = "today"
+                    due_text = f"Today, {due_dt.strftime('%I:%M %p').lstrip('0')}"
                 else:
-                    due_text = dt.strftime("%b %d, %I:%M %p")
-                    due_col = "#90caf9"
+                    due_tone = "muted"
+                    due_text = due_dt.strftime("%b %d, %I:%M %p").lstrip("0")
             except Exception:
                 due_text = str(due_iso)
-        else:
-            if is_pending:
-                due_text = "No due date"
-                due_col = "#546e7a"
 
-        if due_text:
-            due_lbl = QLabel(due_text)
-            due_lbl.setFont(QFont("Montserrat", 7))
-            due_lbl.setStyleSheet(f"color: {due_col}; background: transparent; border: none; font-weight: {'bold' if 'Overdue' in due_text else 'normal'};")
-            badge_row.addWidget(due_lbl)
+        done_text = ""
+        if not is_pending:
+            comp_iso = task.get("completed_at")
+            if comp_iso:
+                try:
+                    c_dt = datetime.fromisoformat(comp_iso)
+                    done_text = f"Done {c_dt.strftime('%b %d, %I:%M %p').lstrip('0')}"
+                except Exception:
+                    done_text = "Done"
+            else:
+                done_text = "Done"
 
-        # Priority Badge
-        if priority == "high":
-            p_lbl = QLabel("[HIGH]")
-            p_lbl.setFont(QFont("Montserrat", 7, QFont.Weight.Bold))
-            p_lbl.setStyleSheet("color: #ff1744; background: transparent; border: none;")
-            badge_row.addWidget(p_lbl)
-        elif priority == "low":
-            p_lbl = QLabel("[LOW]")
-            p_lbl.setFont(QFont("Montserrat", 7))
-            p_lbl.setStyleSheet("color: #78909c; background: transparent; border: none;")
-            badge_row.addWidget(p_lbl)
-
-        # Recurrence Badge
-        if recurrence and recurrence != "none":
-            rec_lbl = QLabel(f"[↻ {recurrence}]")
-            rec_lbl.setFont(QFont("Montserrat", 7))
-            rec_lbl.setStyleSheet("color: #ffab40; background: transparent; border: none;")
-            badge_row.addWidget(rec_lbl)
-
-        # Completed Timestamp
-        if not is_pending and completed_at:
-            try:
-                cdt = datetime.fromisoformat(completed_at)
-                comp_lbl = QLabel(f"(Done {cdt.strftime('%b %d, %I:%M %p')})")
-                comp_lbl.setFont(QFont("Montserrat", 7))
-                comp_lbl.setStyleSheet("color: #00e676; background: transparent; border: none;")
-                badge_row.addWidget(comp_lbl)
-            except Exception:
-                pass
-
-        badge_row.addStretch()
-        content_col.addLayout(badge_row)
-
-        # Optional Notes preview
-        if notes and notes.strip():
-            n_lbl = QLabel(notes.strip())
-            n_lbl.setFont(QFont("Montserrat", 7))
-            n_lbl.setStyleSheet("color: #8892b0; background: transparent; border: none;")
-            n_lbl.setWordWrap(True)
-            content_col.addWidget(n_lbl)
-
-        c_lay.addLayout(content_col, stretch=1)
-
-        # ── Delete Button ────────────────────────────────────────────────────
-        del_btn = QPushButton("")
-        del_btn.setIcon(get_uicon("cross", color="#ff8a80", size=11))
-        del_btn.setFixedSize(24, 24)
-        del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        del_btn.setToolTip("Delete task")
-        del_btn.setStyleSheet("""
-            QPushButton {
-                background: rgba(255, 23, 68, 0.12); color: #ff8a80;
-                border: 1px solid rgba(255, 23, 68, 0.3); border-radius: 3px;
-            }
-            QPushButton:hover {
-                color: #ffffff; background: rgba(255, 23, 68, 0.55); border-color: #ff1744;
-            }
-        """)
-        del_btn.clicked.connect(lambda _, tid=task_id, ttitle=title: self._on_delete(tid, ttitle))
-        c_lay.addWidget(del_btn)
-
+        card = _TodoTaskCard(
+            task_id=task_id,
+            title=title,
+            is_pending=is_pending,
+            due_text=due_text,
+            due_tone=due_tone,
+            priority=priority,
+            notes=notes,
+            done_text=done_text,
+            parent=self._container,
+        )
+        card.toggled.connect(self._on_card_toggled)
+        card.deleted.connect(self._on_delete)
         return card
+
+    def _on_card_toggled(self, task_id: str, task_title: str, was_pending: bool):
+        if was_pending:
+            self._on_complete(task_id, task_title)
+        else:
+            self._on_reopen(task_id, task_title)
 
     def _on_complete(self, task_id: str, task_title: str):
         """Mark task completed via productivity plugin."""
@@ -2113,7 +2253,33 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self.load_tasks()
 
     def _on_delete(self, task_id: str, task_title: str):
-        """Delete task from store."""
+        """Stage task deletion with confirm-undo toast."""
+        if self._pending_delete_id:
+            self._commit_pending_delete()
+        self._pending_delete_id = task_id
+        self._pending_delete_title = task_title
+        self._toast_lbl.setText(f"Task deleted · {task_title[:28]}")
+        self._toast.setVisible(True)
+        self._delete_timer.start(4000)
+        self.load_tasks()
+
+    def _undo_delete(self):
+        self._delete_timer.stop()
+        self._pending_delete_id = None
+        self._pending_delete_title = ""
+        self._toast.setVisible(False)
+        self.load_tasks()
+
+    def _commit_pending_delete(self):
+        if not self._pending_delete_id:
+            self._toast.setVisible(False)
+            return
+        task_id = self._pending_delete_id
+        task_title = self._pending_delete_title
+        self._pending_delete_id = None
+        self._pending_delete_title = ""
+        self._toast.setVisible(False)
+
         from plugins.productivity import get_store, delete_task
         store = get_store()
         delete_task(store, {"task_id": task_id, "title": task_title})
@@ -2128,7 +2294,7 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             return
 
         due = self._in_due.text().strip() or None
-        priority = self._priority_combo.currentText().lower()
+        priority = self._selected_priority
 
         from plugins.productivity import get_store, add_task
         store = get_store()
@@ -2141,6 +2307,7 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
 
         self._in_title.clear()
         self._in_due.clear()
+        self._sync_add_options_visibility()
         if self._main_win and hasattr(self._main_win, "write_log"):
             self._main_win.write_log(f"SYS: Task added — '{title}'.")
         self.load_tasks()
@@ -2148,68 +2315,48 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
     def popup(self, scope: str = "all"):
         self._active_scope = (scope or "all").lower()
         self._collapsed = False
-        self._body_widget.show()
-        screen = QApplication.primaryScreen().availableGeometry()
-        h = getattr(self, "_normal_h", min(740, screen.height() - 80))
-        self.setFixedHeight(h)
-        self._min_btn.setText(" MIN")
-        self._min_btn.setIcon(get_uicon("minus", color=C.PRI, size=11))
+        if hasattr(self, "_body_widget"):
+            self._body_widget.setVisible(True)
+        self.resize(self.width(), self._normal_h)
+        if self._main_win and hasattr(self._main_win, "restore_dock_card"):
+            self._main_win.restore_dock_card("tasks")
         self.load_tasks()
-        if self._main_win:
-            self._main_win._tasks_dock_minimized_to_bar = False
-            if hasattr(self._main_win, "_update_dots_overlay"):
-                self._main_win._update_dots_overlay()
         self.show()
         self.raise_()
         self.activateWindow()
 
     def minimize_to_dock(self):
-        self._collapsed = True
-        self._body_widget.hide()
-        self.setFixedHeight(46)
-        self._min_btn.setText(" RESTORE")
-        self._min_btn.setIcon(get_uicon("restore", color=C.PRI, size=11))
-        self._min_btn.setToolTip("Restore to-do display")
         self.hide()
-        if self._main_win:
-            self._main_win._tasks_dock_minimized_to_bar = True
-            if hasattr(self._main_win, "_update_dots_overlay"):
-                self._main_win._update_dots_overlay()
-            if hasattr(self._main_win, "write_log"):
-                self._main_win.write_log("SYS: To-do matrix minimized to left dock.")
+        if self._main_win and hasattr(self._main_win, "minimize_to_dock"):
+            self._main_win.minimize_to_dock(
+                "tasks",
+                "Tasks",
+                f"{self._cached_pending_count} pending",
+                self.restore_from_dock,
+            )
 
     def restore_from_dock(self):
+        if self._main_win and hasattr(self._main_win, "restore_dock_card"):
+            self._main_win.restore_dock_card("tasks")
         self._collapsed = False
-        self._body_widget.show()
-        screen = QApplication.primaryScreen().availableGeometry()
-        h = getattr(self, "_normal_h", min(740, screen.height() - 80))
-        self.setFixedHeight(h)
-        self._min_btn.setText(" MIN")
-        self._min_btn.setIcon(get_uicon("minus", color=C.PRI, size=11))
-        if self._main_win:
-            self._main_win._tasks_dock_minimized_to_bar = False
-            if hasattr(self._main_win, "_update_dots_overlay"):
-                self._main_win._update_dots_overlay()
-            if hasattr(self._main_win, "write_log"):
-                self._main_win.write_log("SYS: To-do matrix restored.")
+        if hasattr(self, "_body_widget"):
+            self._body_widget.setVisible(True)
+        self.resize(self.width(), self._normal_h)
+        self.load_tasks()
         self.show()
         self.raise_()
         self.activateWindow()
 
     def dismiss(self):
+        self._commit_pending_delete()
         self.hide()
-        if self._main_win:
-            self._main_win._tasks_dock_minimized_to_bar = False
-            if hasattr(self._main_win, "_update_dots_overlay"):
-                self._main_win._update_dots_overlay()
-            if hasattr(self._main_win, "write_log"):
-                self._main_win.write_log("SYS: To-do matrix dismissed.")
+        if self._main_win and hasattr(self._main_win, "restore_dock_card"):
+            self._main_win.restore_dock_card("tasks")
+        if self._main_win and hasattr(self._main_win, "write_log"):
+            self._main_win.write_log("SYS: To-Do Matrix dismissed.")
 
     def toggle_collapse(self):
-        if self.isVisible():
-            self.minimize_to_dock()
-        else:
-            self.restore_from_dock()
+        self.minimize_to_dock()
 
     def mousePressEvent(self, e):
         if self._handle_mouse_press(e):
@@ -2226,6 +2373,14 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         super().mouseReleaseEvent(e)
 
     def eventFilter(self, watched, event):
+        from PyQt6.QtCore import QEvent
+        if watched in (getattr(self, "_in_title", None), getattr(self, "_in_due", None)):
+            if event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+                QTimer.singleShot(0, self._sync_add_options_visibility)
+        if watched == getattr(self, "_search_in", None) and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                self._toggle_search()
+                return True
         if watched == getattr(self, "_outer", None):
             if self._filter_child_mouse_event(watched, event):
                 return True

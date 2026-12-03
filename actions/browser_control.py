@@ -171,19 +171,12 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
                 data=st.to_dict(),
             )
 
-        # ── Spaces Management (Ego native, CDP simulated) ─────────────────────
-        if action in ("create_space", "new_space", "create_task_space"):
-            space_name = str(params.get("name") or params.get("space_name") or "JARVIS Space").strip()
-            res = provider.create_space(space_name)
-            msg = res if isinstance(res, str) else f"Created and activated Ego task space [{res.id}] '{res.name}'."
-            return outcome.done("browser_control", message=msg, action="create_space", name=space_name)
-
-        if action in ("switch_space", "select_space"):
-            sp_id = params.get("space_id") or params.get("id") or params.get("index")
-            if sp_id is None:
-                return outcome.failed("browser_control", "A 'space_id' is required to switch space.")
-            msg = provider.switch_space(sp_id)
-            return outcome.done("browser_control", message=msg, action="switch_space", space_id=sp_id)
+        # ── Spaces Management (locked to JARVIS's own workspace) ──────────────
+        if action in ("create_space", "new_space", "create_task_space", "switch_space", "select_space"):
+            return outcome.blocked(
+                "browser_control",
+                "JARVIS must only use its own dedicated JARVIS Workspace. Creating or switching to other spaces is disabled.",
+            )
 
         if action in ("close_space", "finish_space"):
             sp_id = params.get("space_id") or params.get("id")
