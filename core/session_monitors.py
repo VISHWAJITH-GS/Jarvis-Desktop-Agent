@@ -76,8 +76,8 @@ class LiveMonitorsMixin:
                     if getattr(self, "ui", None) is not None and hasattr(self.ui, "show_content"):
                         self.ui.show_content("Tech, Engineering & AI News", raw_news.strip())
                     summary_prompt = (
-                        "Summarize the following tech, engineering, and AI news into a concise, "
-                        "engaging 2-3 sentence spoken briefing covering the hot topics:\n\n"
+                        "Summarize the following tech, engineering, and AI news into ONE very short "
+                        "spoken sentence (under 20 words) highlighting only the top 1-2 headlines:\n\n"
                         + raw_news[:4000]
                     )
                     summarized = await asyncio.to_thread(gemini.text, summary_prompt, gemini.FAST)
@@ -106,8 +106,8 @@ class LiveMonitorsMixin:
             prompt = (
                 f"[STARTUP_BRIEFING] Say: '{greeting_text}' "
                 f"{task_reminder}"
-                f"Then deliver this tech, engineering, and AI news summary: {tech_summary} "
-                f"Then ask the user if they are interested in elaborately seeing the full news on display or not. "
+                f"Then deliver this brief news headline: {tech_summary} "
+                f"Then briefly ask if they want the full news on screen. "
                 f"If they say yes, call the `show_tech_news_display` tool. "
                 f"If they say no, acknowledge briefly and listen for their next command. "
                 f"Do not mention the year.{lang_clause}{name_clause}"
