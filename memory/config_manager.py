@@ -1069,6 +1069,50 @@ def set_output_device(name: str) -> None:
     save_output_device(name)
 
 
+def get_bt_mic_policy() -> str:
+    """Bluetooth mic routing policy: 'auto' (default), 'always_builtin', or 'follow_selection'."""
+    keys = load_api_keys()
+    audio_sec = keys.get("audio", {})
+    val = ""
+    if isinstance(audio_sec, dict) and "bt_mic_policy" in audio_sec:
+        val = str(audio_sec.get("bt_mic_policy") or "")
+    else:
+        val = str(keys.get("bt_mic_policy") or "")
+    norm = val.strip().lower()
+    if norm in ("auto", "always_builtin", "follow_selection"):
+        return norm
+    return "auto"
+
+
+def save_bt_mic_policy(policy: str) -> None:
+    """Save Bluetooth mic routing policy ('auto', 'always_builtin', or 'follow_selection')."""
+    norm = str(policy or "").strip().lower()
+    if norm not in ("auto", "always_builtin", "follow_selection"):
+        norm = "auto"
+    keys = load_api_keys()
+    audio_sec = dict(keys.get("audio", {})) if isinstance(keys.get("audio"), dict) else {}
+    audio_sec["bt_mic_policy"] = norm
+    _patch_config(audio=audio_sec, bt_mic_policy=norm)
+
+
+def get_input_device_explicit() -> bool:
+    """Whether the user explicitly picked a Bluetooth input device in the UI."""
+    keys = load_api_keys()
+    audio_sec = keys.get("audio", {})
+    if isinstance(audio_sec, dict) and "input_device_explicit" in audio_sec:
+        return bool(audio_sec.get("input_device_explicit"))
+    return bool(keys.get("input_device_explicit", False))
+
+
+def save_input_device_explicit(explicit: bool) -> None:
+    """Persist whether the user explicitly picked a Bluetooth input device."""
+    flag = bool(explicit)
+    keys = load_api_keys()
+    audio_sec = dict(keys.get("audio", {})) if isinstance(keys.get("audio"), dict) else {}
+    audio_sec["input_device_explicit"] = flag
+    _patch_config(audio=audio_sec, input_device_explicit=flag)
+
+
 def set_voice_name(voice_name: str) -> None:
     """Alias for save_voice."""
     save_voice(voice_name)

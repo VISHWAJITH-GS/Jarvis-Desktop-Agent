@@ -1160,11 +1160,20 @@ class AudioManager:
             self._preferred_input = matched
             if persist:
                 try:
-                    from memory.config_manager import save_input_device
+                    from memory.config_manager import save_input_device, save_input_device_explicit
 
                     save_input_device(matched)
+                    save_input_device_explicit(bool(matched and audio_devices.is_bluetooth_device(matched)))
                 except Exception as exc:
                     logger.warning("[AudioManager] Could not persist input device: %s", exc)
+
+            # Switching from a Bluetooth mic back to a built-in/non-BT mic (user-persisted):
+            # reopen the output stream so the OS returns from HFP to A2DP stereo.
+            if persist and prev_in and audio_devices.is_bluetooth_device(prev_in) and not audio_devices.is_bluetooth_device(matched):
+                if self._out_stream is not None:
+                    cur_out = self._preferred_output or self._active_output_name
+                    self._close_output_locked()
+                    self._open_output_locked(cur_out, reason="restore_a2dp")
 
             self._update_bluetooth_presence()
             with self._state_lock:
