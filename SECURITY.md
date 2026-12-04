@@ -30,6 +30,11 @@ Every tool is classified into explicit security tiers (`core/permissions.py`):
 - `config/api_keys.json` is strictly ignored by version control (`.gitignore`).
 - Templates (`config/api_keys.template.json`) contain only placeholders and are verified by automated tests (`tests/test_config_template_sync.py`).
 
+### 4. Unattended Automation Policy
+- Scheduled jobs (`core/scheduler.py`) may execute only `READ_ONLY` and `NORMAL` actions unattended by default.
+- `SENSITIVE` and `DESTRUCTIVE` steps are refused unattended unless explicitly pre-approved at job creation (`pre_approved=True`).
+- A global kill switch (`scheduler.kill_all()`) immediately halts all scheduled and background runs.
+
 ---
 
 ## Reporting a Vulnerability

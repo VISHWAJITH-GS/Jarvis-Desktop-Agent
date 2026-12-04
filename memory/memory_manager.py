@@ -1,9 +1,12 @@
+import difflib
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from threading import Lock
 from pathlib import Path
 import sys
+
+SCHEMA_VERSION = 2
 
 
 def get_base_dir() -> Path:
@@ -96,13 +99,58 @@ def clear_task_history() -> None:
 
 def _empty_memory() -> dict:
     return {
+        "schema_version": SCHEMA_VERSION,
         "identity": {},
         "preferences": {},
         "projects": {},
         "relationships": {},
         "wishes": {},
         "notes": {},
+        "_superseded": [],
+        "_inferred_observations": {},
     }
+
+
+def migrate_memory_schema(data: dict) -> dict:
+    """Upgrade legacy long_term.json to schema_version=2 without deleting any user facts."""
+    if not isinstance(data, dict):
+        return _empty_memory()
+    base = _empty_memory()
+    for key in base:
+        if key not in data:
+            data[key] = base[key]
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for cat in ("identity", "preferences", "projects", "relationships", "wishes", "notes"):
+        bucket = data.get(cat)
+        if not isinstance(bucket, dict):
+            data[cat] = {}
+            continue
+        for k, v in list(bucket.items()):
+            if isinstance(v, dict) and "value" in v:
+                v.setdefault("category", cat)
+                v.setdefault("source", "user_said")
+                v.setdefault("confidence", 0.95)
+                v.setdefault("first_seen", v.get("updated_at", now_iso))
+                v.setdefault("last_confirmed", v.get("updated_at", now_iso))
+                v.setdefault("evidence_count", 1)
+                v.setdefault("supersedes", None)
+                v.setdefault("approved", True)
+            else:
+                val_str = str(v) if v is not None else ""
+                bucket[k] = {
+                    "value": val_str,
+                    "category": cat,
+                    "source": "imported",
+                    "confidence": 0.9,
+                    "first_seen": now_iso,
+                    "last_confirmed": now_iso,
+                    "updated_at": now_iso,
+                    "evidence_count": 1,
+                    "supersedes": None,
+                    "approved": True,
+                }
+    data["schema_version"] = SCHEMA_VERSION
+    return data
 
 
 def load_memory() -> dict:
@@ -112,11 +160,7 @@ def load_memory() -> dict:
         try:
             data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                base = _empty_memory()
-                for key in base:
-                    if key not in data:
-                        data[key] = {}
-                return data
+                return migrate_memory_schema(data)
             return _empty_memory()
         except Exception as e:
             print(f"[Memory] ⚠️ Load error: {e}")
@@ -536,3 +580,172 @@ def pop_last_session() -> dict | None:
         except Exception as e:
             print(f"[Memory] ⚠️ pop_last_session error: {e}")
             return None
+
+
+def record_fact(
+    key: str,
+    value: str,
+    category: str = "notes",
+    source: str = "user_said",
+    confidence: float = 0.95,
+    approved: bool = True,
+) -> dict:
+    """Store or update a structured fact, versioning contradictions instead of silently overwriting."""
+    from memory.config_manager import redact_secret
+
+    clean_key = str(key or "").strip()
+    clean_val = _truncate_value(redact_secret(str(value or "").strip()))
+    cat = category if category in ("identity", "preferences", "projects", "relationships", "wishes", "notes") else "notes"
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    mem = load_memory()
+    bucket = mem.setdefault(cat, {})
+    existing = bucket.get(clean_key)
+
+    if isinstance(existing, dict) and existing.get("value") == clean_val:
+        existing["last_confirmed"] = now_iso
+        existing["updated_at"] = now_iso
+        existing["evidence_count"] = int(existing.get("evidence_count", 1)) + 1
+        existing["confidence"] = min(1.0, max(float(existing.get("confidence", 0.5)), float(confidence)))
+        save_memory(mem)
+        return {"changed": False, "key": clean_key, "value": clean_val, "superseded": None}
+
+    superseded_info = None
+    if existing is not None:
+        old_val = existing.get("value") if isinstance(existing, dict) else str(existing)
+        superseded_info = {
+            "category": cat,
+            "key": clean_key,
+            "old_value": old_val,
+            "superseded_at": now_iso,
+            "superseded_by": clean_val,
+        }
+        mem.setdefault("_superseded", []).append(superseded_info)
+
+    bucket[clean_key] = {
+        "value": clean_val,
+        "category": cat,
+        "source": source,
+        "confidence": float(confidence),
+        "first_seen": (existing.get("first_seen") if isinstance(existing, dict) else None) or now_iso,
+        "last_confirmed": now_iso,
+        "updated_at": now_iso,
+        "evidence_count": (int(existing.get("evidence_count", 1)) + 1) if isinstance(existing, dict) and not superseded_info else 1,
+        "supersedes": superseded_info["old_value"] if superseded_info else None,
+        "approved": bool(approved),
+    }
+    save_memory(mem)
+    return {
+        "changed": True,
+        "key": clean_key,
+        "value": clean_val,
+        "superseded": superseded_info,
+    }
+
+
+def record_inferred_observation(category: str, key: str, value: str) -> dict:
+    """Record an inferred preference observation; promotes to pending inferred fact after 3 consistent observations."""
+    mem = load_memory()
+    obs_map = mem.setdefault("_inferred_observations", {})
+    obs_key = f"{category}:{key}"
+    entry = obs_map.get(obs_key, {"value": value, "count": 0})
+    if entry.get("value") == value:
+        entry["count"] = int(entry.get("count", 0)) + 1
+    else:
+        entry = {"value": value, "count": 1}
+    obs_map[obs_key] = entry
+    save_memory(mem)
+
+    if entry["count"] >= 3:
+        res = record_fact(
+            key=key,
+            value=value,
+            category=category,
+            source="inferred",
+            confidence=0.6,
+            approved=False,
+        )
+        return {"promoted": True, "count": entry["count"], "fact": res}
+    return {"promoted": False, "count": entry["count"]}
+
+
+def list_inferred_pending() -> list[dict]:
+    """Return inferred facts awaiting user approval."""
+    mem = load_memory()
+    pending: list[dict] = []
+    for cat in ("identity", "preferences", "projects", "relationships", "wishes", "notes"):
+        for k, v in (mem.get(cat) or {}).items():
+            if isinstance(v, dict) and v.get("source") == "inferred" and not v.get("approved", True):
+                pending.append({"category": cat, "key": k, **v})
+    return pending
+
+
+def approve_inferred_fact(key: str, category: str = "preferences") -> bool:
+    """Approve an inferred fact so it can enter the prompt core."""
+    mem = load_memory()
+    bucket = mem.get(category, {})
+    entry = bucket.get(key)
+    if isinstance(entry, dict):
+        entry["approved"] = True
+        entry["last_confirmed"] = datetime.now(timezone.utc).isoformat()
+        save_memory(mem)
+        return True
+    return False
+
+
+def consolidate_facts(stale_days: int = 90) -> dict:
+    """Dedupe near-duplicate keys via difflib, decay unconfirmed inferred facts, and mark stale entries."""
+    mem = load_memory()
+    now = datetime.now(timezone.utc)
+    merged_count = 0
+    decayed_count = 0
+    stale_count = 0
+
+    for cat in ("identity", "preferences", "projects", "relationships", "wishes", "notes"):
+        bucket = mem.get(cat)
+        if not isinstance(bucket, dict):
+            continue
+        keys = list(bucket.keys())
+        # Dedupe near-duplicate keys
+        seen: list[str] = []
+        for k in keys:
+            if k not in bucket:
+                continue
+            norm_k = k.lower().replace("_", " ").strip()
+            matched_k = None
+            for s in seen:
+                norm_s = s.lower().replace("_", " ").strip()
+                if difflib.SequenceMatcher(None, norm_k, norm_s).ratio() >= 0.90:
+                    matched_k = s
+                    break
+            if matched_k and matched_k in bucket:
+                cur_e = bucket[k]
+                tgt_e = bucket[matched_k]
+                if isinstance(cur_e, dict) and isinstance(tgt_e, dict) and cur_e.get("value") == tgt_e.get("value"):
+                    tgt_e["evidence_count"] = int(tgt_e.get("evidence_count", 1)) + int(cur_e.get("evidence_count", 1))
+                    del bucket[k]
+                    merged_count += 1
+                    continue
+            seen.append(k)
+
+        # Decay unconfirmed inferred facts & mark stale
+        for k, v in bucket.items():
+            if not isinstance(v, dict):
+                continue
+            if v.get("source") == "inferred" and not v.get("approved", True):
+                v["confidence"] = round(max(0.1, float(v.get("confidence", 0.6)) * 0.9), 3)
+                decayed_count += 1
+            lc = v.get("last_confirmed") or v.get("updated_at")
+            if lc:
+                try:
+                    dt = datetime.fromisoformat(str(lc).replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    if (now - dt).days >= stale_days:
+                        v["stale"] = True
+                        stale_count += 1
+                except Exception:
+                    pass
+
+    save_memory(mem)
+    return {"merged": merged_count, "decayed": decayed_count, "stale": stale_count}

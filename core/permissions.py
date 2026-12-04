@@ -78,6 +78,9 @@ PERMISSION_LEVELS = {READ_ONLY, NORMAL, SENSITIVE, DESTRUCTIVE, FORBIDDEN}
 ACTION_PERMISSIONS: dict[str, str] = {
     # Read-only tools (Immediate)
     "web_search": READ_ONLY,
+    "history": READ_ONLY,
+    "learned_skills": NORMAL,
+    "scheduler": NORMAL,
     "system_status": READ_ONLY,
     "recall_memory": READ_ONLY,
     "file_processor": READ_ONLY,
