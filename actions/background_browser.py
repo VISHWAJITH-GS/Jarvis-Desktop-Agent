@@ -462,6 +462,7 @@ async def run_silent_subprocess(
     except asyncio.TimeoutError:
         try:
             proc.kill()
+            await proc.wait()
         except Exception:
             pass
         return 124, "", "Subprocess timed out."

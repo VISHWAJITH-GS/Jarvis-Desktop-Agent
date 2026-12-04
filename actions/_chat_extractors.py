@@ -265,11 +265,14 @@ def verify_written_file(path: Path, expected_messages: List[Dict[str, str]], min
     if not path.exists():
         return False, f"Target file '{path.name}' was not found on disk after write."
 
-    size = path.stat().st_size
-    if size == 0:
-        return False, f"Target file '{path.name}' is empty (0 bytes)."
+    try:
+        size = path.stat().st_size
+        if size == 0:
+            return False, f"Target file '{path.name}' is empty (0 bytes)."
 
-    file_text = path.read_text(encoding="utf-8")
+        file_text = path.read_text(encoding="utf-8")
+    except Exception as exc:
+        return False, f"Failed to read file '{path.name}' for verification: {exc}"
     if len(file_text) < min_chars * 0.8:
         return (
             False,
