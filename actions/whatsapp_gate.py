@@ -35,7 +35,11 @@ import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core import confirm, outcome
-from plugins._whatsapp_selectors import SELECTORS
+
+try:
+    from plugins._whatsapp_selectors import SELECTORS
+except ImportError:
+    SELECTORS = {}
 
 logger = logging.getLogger("whatsapp_gate")
 
