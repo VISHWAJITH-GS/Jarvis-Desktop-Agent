@@ -188,31 +188,41 @@ class WindowPanelsMixin:
 
     def _show_content(self, payload):
         """Slot — runs on Qt main thread. Builds and displays a structured content renderer."""
+        import logging as _logging
         import time as _time
         from core.domain.display import DisplayPayload
         from gui.display_renderers import build_content_widget
 
-        if not isinstance(payload, DisplayPayload):
-            from ui.display_parse import sniff
+        try:
+            if not isinstance(payload, DisplayPayload):
+                from ui.display_parse import sniff
 
-            payload = sniff(str(payload or ""), title="")
+                payload = sniff(str(payload or ""), title="")
 
-        title = payload.title or "BRIEFING"
-        self.hud.glance(0.0, -0.85, hold=1.3)
-        self._content_title_lbl.setText(title.replace("//", "-").upper()[:48])
-        self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
+            title = payload.title or "BRIEFING"
+            self.hud.glance(0.0, -0.85, hold=1.3)
+            self._content_title_lbl.setText(title.replace("//", "-").upper()[:48])
+            self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
 
-        while self._content_host_lay.count():
-            child = self._content_host_lay.takeAt(0)
-            if child.widget() is not None:
-                child.widget().deleteLater()
+            while self._content_host_lay.count():
+                child = self._content_host_lay.takeAt(0)
+                if child.widget() is not None:
+                    child.widget().deleteLater()
 
-        widget = build_content_widget(payload, self._content_host)
-        self._content_host_lay.addWidget(widget)
+            widget = build_content_widget(payload, self._content_host)
+            widget.setVisible(True)
+            self._content_host_lay.addWidget(widget)
 
-        self._content_panel.show()
-        if hasattr(self, "left_search_dock"):
-            self.left_search_dock.popup(title, _time.strftime("%I:%M:%S %p"))
+            self._content_panel.show()
+            if hasattr(self, "left_search_dock"):
+                self.left_search_dock.popup(title, _time.strftime("%I:%M:%S %p"))
+        except Exception as exc:
+            _logging.getLogger(__name__).exception("_show_content failed: %s", exc)
+            err_lbl = QLabel(f"Display error: {exc}", self._content_host)
+            err_lbl.setWordWrap(True)
+            err_lbl.setStyleSheet(f"color: {C.ERR}; background: {C.DARK}; padding: 12px;")
+            self._content_host_lay.addWidget(err_lbl)
+            self._content_panel.show()
 
     def _toggle_search_dock_minimize(self):
         if hasattr(self, "left_search_dock") and self.left_search_dock:
@@ -355,9 +365,24 @@ class WindowPanelsMixin:
         first = self._content_title_lbl.text() != title.upper()[:48]
         self._content_title_lbl.setText(title.replace("//", "-").upper()[:48])
         self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
-        bar = self._content_display.verticalScrollBar()
+
+        display = getattr(self, "_code_job_display", None)
+        if display is None or display.parent() is not self._content_host:
+            while self._content_host_lay.count():
+                child = self._content_host_lay.takeAt(0)
+                if child.widget() is not None:
+                    child.widget().deleteLater()
+            from PyQt6.QtWidgets import QTextEdit
+            display = QTextEdit(self._content_host)
+            display.setReadOnly(True)
+            display.setFrameShape(QFrame.Shape.NoFrame)
+            display.setStyleSheet("background: transparent; border: none;")
+            self._content_host_lay.addWidget(display)
+            self._code_job_display = display
+
+        bar = display.verticalScrollBar()
         keep = 0 if first else bar.value()
-        self._content_display.setHtml("".join(parts))
+        display.setHtml("".join(parts))
         # setHtml jumps to the top; put the reader back where they were.
         bar.setValue(keep)
         if task_win is None and not self._content_panel.isVisible():

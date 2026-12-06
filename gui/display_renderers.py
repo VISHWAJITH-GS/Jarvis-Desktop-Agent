@@ -579,6 +579,11 @@ def render_text(payload: DisplayPayload, parent: QWidget | None = None) -> QWidg
         return scroll
 
     text = payload.raw or (str(items[0]) if items else "")
+    if not text.strip():
+        lbl = QLabel("No content received.", parent)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: {C.DARK}; padding: 16px; font-size: 12px;")
+        return lbl
     return _build_prose_widget(text, text, parent)
 
 
@@ -593,10 +598,16 @@ RENDERERS: dict[str, Callable[[DisplayPayload, QWidget | None], QWidget]] = {
 
 
 def build_content_widget(payload: DisplayPayload, parent: QWidget | None = None) -> QWidget:
-    """Build a renderer widget for payload, falling back to render_text on any error."""
+    """Build a renderer widget for payload, falling back to render_text or an error label."""
     fn = RENDERERS.get(payload.kind, render_text)
     try:
         return fn(payload, parent)
     except Exception as exc:
         logger.exception("Renderer %s failed, falling back to render_text: %s", payload.kind, exc)
-        return render_text(DisplayPayload(kind="text", title=payload.title, raw=payload.raw), parent)
+        if (payload.raw or "").strip():
+            return render_text(DisplayPayload(kind="text", title=payload.title, raw=payload.raw), parent)
+        lbl = QLabel(f"Display error: {exc}", parent)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl.setWordWrap(True)
+        lbl.setStyleSheet(f"color: {C.ERR}; background: {C.DARK}; padding: 16px; font-size: 12px;")
+        return lbl

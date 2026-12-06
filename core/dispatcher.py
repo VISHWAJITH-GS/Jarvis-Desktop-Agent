@@ -50,6 +50,8 @@ STATE_DONE = "DONE"
 STATE_FAILED = "FAILED"
 STATE_CANCELLED = "CANCELLED"
 
+APPROVAL_TIMEOUT_S = 60.0
+
 SENSITIVE_ACTIONS = {
     "send_email",
     "send_message",
@@ -172,13 +174,20 @@ class GeminiPoolManager:
             key = get_gemini_key()
         elif target == "worker_1":
             key = get_gemini_worker_key_1()
+            if not key:
+                logger.warning("[GeminiPool] Missing GEMINI_KEY_WORKER_1; falling back to main Gemini key.")
+                key = get_gemini_key()
         elif target == "worker_2":
             key = get_gemini_worker_key_2()
+            if not key:
+                logger.warning("[GeminiPool] Missing GEMINI_KEY_WORKER_2; falling back to main Gemini key.")
+                key = get_gemini_key()
         else:
             key = get_gemini_key()
 
         if not key:
-            key = "DUMMY_KEY_FOR_TESTING"
+            logger.warning(f"[GeminiPool] No Gemini API key available for {pool_id}.")
+            return None, None
 
         try:
             from google import genai
@@ -240,10 +249,13 @@ class BackgroundWorkflowDispatcher:
 
     def start(self, loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
         """Spawn the 2 persistent background asyncio worker loops."""
-        if self._running:
+        target_loop = loop or asyncio.get_event_loop()
+        if self._running and self._loop is target_loop and all(not f.done() for f in self._worker_futures):
             return
+        if self._running:
+            self.stop()
         self._running = True
-        self._loop = loop or asyncio.get_event_loop()
+        self._loop = target_loop
 
         self._worker_futures = [
             self._loop.create_task(self._worker_loop("Worker-1"), name="jarvis-worker-1"),
@@ -305,8 +317,8 @@ class BackgroundWorkflowDispatcher:
         task = WorkflowTask(task_id=task_id, goal=goal, steps=norm_steps)
         self.tasks[task_id] = task
 
-        # Push into queue
-        self.queue.put_nowait(task)
+        # Push into queue (thread-safe when called from executor threads)
+        self._enqueue_threadsafe(task)
 
         # Determine target worker assignment preview
         w1_busy = self.workers["Worker-1"]["active_task"] is not None
@@ -439,8 +451,18 @@ class BackgroundWorkflowDispatcher:
                 self._emit_spoken_alert(f"{worker_name} requires confirmation. {prompt_txt}")
                 self._write_player_log(f"GATE: {worker_name} paused on '{step.title}' awaiting confirmation.")
 
-                # Wait for resolve_worker_approval
-                await task.approval_event.wait()
+                # Wait for resolve_worker_approval with timeout
+                try:
+                    await asyncio.wait_for(task.approval_event.wait(), timeout=APPROVAL_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    step.status = STATE_CANCELLED
+                    step.error = f"Approval timeout after {APPROVAL_TIMEOUT_S:.0f}s."
+                    task.status = STATE_CANCELLED
+                    task.error = step.error
+                    self._emit_spoken_alert(f"{worker_name} cancelled '{step.title}' due to approval timeout.")
+                    self._write_player_log(f"TIMEOUT: {worker_name} '{step.title}' approval timed out.")
+                    self._update_ui_task(task)
+                    return
 
                 if not task.approved:
                     step.status = STATE_CANCELLED
@@ -515,8 +537,8 @@ class BackgroundWorkflowDispatcher:
             bm = BackgroundBrowserManager.get_instance()
             return await bm.execute_task(action, params)
 
-        # 2. Gemini Analysis/Drafting Step via Dedicated Worker Quota Pool
-        if action in ("analyze_text", "synthesize_report", "draft_reply", "reasoning_step") or not action:
+        # 2. Gemini Analysis/Drafting/Generic Step via Dedicated Worker Quota Pool
+        if action in ("analyze_text", "synthesize_report", "draft_reply", "reasoning_step", "generic_step") or not action:
             model_name = "gemini-2.5-flash"
             key_idx, client = self.pool.get_client_with_index(worker_name, model=model_name)
             if client and hasattr(client, "aio") and hasattr(client.aio, "models"):
@@ -563,15 +585,55 @@ class BackgroundWorkflowDispatcher:
                             pool.report_failure(key_idx, model_name, "rest", "unavailable")
                     logger.warning(f"[{worker_name}] Gemini model generate error: {pool.redact(err_str)}")
 
-        # 3. Execution of other actions via action loader / silent runner
-        return {
-            "status": "completed",
-            "action": action,
-            "title": step.title,
-            "output": f"Executed {step.title} successfully in background.",
-        }
+        # 3. Execution of other actions via action loader / ActionRegistry
+        try:
+            from core.action_loader import get_default_registry
+            from core.domain.result import ActionResult, normalize_legacy_return
+        except Exception as imp_err:
+            raise RuntimeError(f"Action loader unavailable: {imp_err}") from imp_err
+
+        registry = get_default_registry()
+        if not registry.has(action):
+            raise RuntimeError(f"Unsupported worker action '{action}' for step '{step.title}'")
+
+        exec_params = {k: v for k, v in params.items() if k != "_context"}
+        loop = asyncio.get_running_loop()
+        raw_res = await loop.run_in_executor(
+            None,
+            lambda: registry.execute(action, exec_params, player=self.player, session_memory=None),
+        )
+        res = normalize_legacy_return(raw_res, action=action)
+        if isinstance(res, ActionResult):
+            if res.status in ("failed", "blocked"):
+                raise RuntimeError(res.error or res.message or f"Action '{action}' {res.status}")
+            return res.to_dict() if hasattr(res, "to_dict") else {"status": res.status, "message": res.message, "data": res.data}
+        return res
 
     # ── Approval & Control API ────────────────────────────────────────────────
+
+    def _enqueue_threadsafe(self, task: WorkflowTask) -> None:
+        """Push a task onto self.queue safely from any thread."""
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+
+        if self._loop and self._loop.is_running() and running_loop is not self._loop:
+            self._loop.call_soon_threadsafe(self.queue.put_nowait, task)
+        else:
+            self.queue.put_nowait(task)
+
+    def _set_event_threadsafe(self, ev: asyncio.Event) -> None:
+        """Set an asyncio.Event safely from any thread."""
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+
+        if self._loop and self._loop.is_running() and running_loop is not self._loop:
+            self._loop.call_soon_threadsafe(ev.set)
+        else:
+            ev.set()
 
     def resolve_worker_approval(self, task_id: str, approved: bool) -> Dict[str, Any]:
         """Resolves paused human-in-the-loop approval on a worker."""
@@ -588,7 +650,7 @@ class BackgroundWorkflowDispatcher:
             }
 
         task.approved = bool(approved)
-        task.approval_event.set()
+        self._set_event_threadsafe(task.approval_event)
         logger.info(f"[Dispatcher] Approval resolved for task {task_id}: approved={approved}")
 
         return {
@@ -607,7 +669,7 @@ class BackgroundWorkflowDispatcher:
         task.cancel_requested = True
         if task.approval_event:
             task.approved = False
-            task.approval_event.set()
+            self._set_event_threadsafe(task.approval_event)
 
         task.status = STATE_CANCELLED
         self._update_ui_task(task)

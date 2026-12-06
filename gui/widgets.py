@@ -158,7 +158,7 @@ class LogWidget(QTextEdit):
         # Deduplicate startup greetings and identical system status announcements within 12 seconds
         is_greeting = any(
             g in clean.lower()
-            for g in ["good morning", "good afternoon", "good evening", "listening for commands", "systems online", "voice session active"]
+            for g in ["good morning", "good afternoon", "good evening", "listening for commands", "listening (", "systems online", "voice session active"]
         )
         if is_greeting and self._last_greeting == clean and (now_ts - self._last_greeting_time < 12.0):
             return
