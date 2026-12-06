@@ -383,10 +383,10 @@ def clipboard_manager(
         if not content:
             return ActionResult.failed("clipboard_manager", "Clipboard is empty.")
         try:
-            out_path = Path(path_arg).expanduser().resolve()
-            out_path.parent.mkdir(parents=True, exist_ok=True)
+            from core.workspace import resolve_workspace_path
+            out_path = resolve_workspace_path(path_arg, default_subdir="Documents")
             out_path.write_text(content, encoding="utf-8")
-            return ActionResult.done("clipboard_manager", message=f"Saved {len(content)} characters to {out_path.name}.")
+            return ActionResult.done("clipboard_manager", message=f"Saved {len(content)} characters to {out_path}.")
         except Exception as e:
             return ActionResult.failed("clipboard_manager", f"Failed to save clipboard to file: {e}")
 
@@ -444,10 +444,10 @@ def clipboard_manager(
             if not path_arg:
                 return ActionResult.failed("clipboard_manager", "No file path provided for saving image.")
             try:
-                out_path = Path(path_arg).expanduser().resolve()
-                out_path.parent.mkdir(parents=True, exist_ok=True)
+                from core.workspace import resolve_workspace_path
+                out_path = resolve_workspace_path(path_arg, default_subdir="Images")
                 img.save(str(out_path))
-                return ActionResult.done("clipboard_manager", message=f"Saved clipboard image to {out_path.name}.")
+                return ActionResult.done("clipboard_manager", message=f"Saved clipboard image to {out_path}.")
             except Exception as e:
                 return ActionResult.failed("clipboard_manager", f"Failed to save image: {e}")
         else:  # describe_image
