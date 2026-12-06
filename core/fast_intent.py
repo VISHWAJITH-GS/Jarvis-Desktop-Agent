@@ -27,6 +27,9 @@ _PATTERNS: list[tuple[re.Pattern[str], str, str, str]] = [
     (re.compile(r"^(?:mute|unmute)(?:\s+volume)?$", re.I), "toggle_mute", "NORMAL", ""),
     (re.compile(r"^delete\s+(?P<target>.+)$", re.I), "delete_file", "DESTRUCTIVE", "target"),
     (re.compile(r"^send\s+(?:a\s+)?(?:whatsapp|message|email)\s+to\s+(?P<target>.+)$", re.I), "send_message", "SENSITIVE", "target"),
+    (re.compile(r"^(?:read\s+(?:my\s+)?clipboard|what(?:'s| is)\s+(?:in|on)\s+(?:my\s+)?clipboard)\??$", re.I), "clipboard_manager", "READ_ONLY", ""),
+    (re.compile(r"^clear\s+(?:the\s+|my\s+)?clipboard$", re.I), "clipboard_manager", "NORMAL", ""),
+    (re.compile(r"^copy\s+that$", re.I), "clipboard_manager", "NORMAL", ""),
 ]
 
 

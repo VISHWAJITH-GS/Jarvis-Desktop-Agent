@@ -7,6 +7,14 @@ from __future__ import annotations
 import asyncio
 import sys
 import threading
+import time
+
+_STARTUP_T0 = time.perf_counter()
+
+
+def startup_mark(label: str) -> None:
+    elapsed = time.perf_counter() - _STARTUP_T0
+    print(f"[T+{elapsed:.2f}s] {label}")
 
 # ── 1. Configure runtime environment ─────────────────────────────────────────
 from core.runtime_env import ensure_windows_subprocess_patch, ensure_utf8_console
@@ -60,9 +68,11 @@ def main():
         print(f"[JARVIS] Focus mode crash recovery note: {e}")
 
     ui = JarvisUI("face.png")
+    startup_mark("UI shown")
 
     def runner():
         ui.wait_for_api_key()
+        startup_mark("API key ready")
         jarvis = JarvisLive(ui)
         platform_hooks.register_hook("request_session_reconnect", jarvis.request_reconnect)
         platform_hooks.register_hook("speak", jarvis.speak)
