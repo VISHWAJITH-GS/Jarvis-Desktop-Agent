@@ -91,3 +91,4 @@ trace.jsonl*
 memory/*.db-shm
 memory/*.db-wal
 vendor_reference/
+tools/

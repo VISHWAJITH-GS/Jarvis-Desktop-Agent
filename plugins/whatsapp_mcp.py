@@ -134,8 +134,19 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         from services.whatsapp_mcp.supervisor import WhatsAppBridgeSupervisor, redact_phone_and_token
 
         install_dir = str(get_plugin_setting("whatsapp_mcp", "install_dir", "") or "")
+        auto_start = bool(get_plugin_setting("whatsapp_mcp", "auto_start", True))
         sup = WhatsAppBridgeSupervisor(install_dir=install_dir)
         health = sup.health_check()
+        if not health.get("ready") and health.get("state") == "offline" and auto_start and install_dir:
+            sup.start()
+        if not health.get("ready") and health.get("state") in ("offline", "connecting", "reconnecting", "disconnected"):
+            for _ in range(6):
+                time.sleep(1.0)
+                sup._consecutive_failures = 0
+                sup._circuit_open_until = 0.0
+                health = sup.health_check()
+                if health.get("ready") or health.get("state") in ("needs_qr", "logged_out"):
+                    break
 
         if action == "wa_status":
             state = health.get("state", "offline")
@@ -150,7 +161,10 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         if not health.get("ready"):
             return outcome.blocked("whatsapp_mcp", f"WhatsApp bridge is {health.get('state', 'offline')}.")
 
-        client = WhatsAppMCPClient(server_dir=install_dir, bridge_token=sup.ensure_token())
+        from pathlib import Path as _Path
+        _srv_dir = _Path(install_dir) / "whatsapp-mcp-server"
+        server_dir = str(_srv_dir) if _srv_dir.exists() else install_dir
+        client = WhatsAppMCPClient(server_dir=server_dir, bridge_token=sup.ensure_token())
         tools = client.list_tools()
 
         if action == "wa_find_contact":

@@ -113,11 +113,8 @@ class WhatsAppBridgeSupervisor:
 
             self._cleanup_stale_pid()
             tok = self.ensure_token()
-            env = {
-                "PATH": os.environ.get("PATH", ""),
-                "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
-                "WHATSAPP_BRIDGE_TOKEN": tok,
-            }
+            env = os.environ.copy()
+            env["WHATSAPP_BRIDGE_TOKEN"] = tok
             exe = bridge_dir / ("whatsapp-bridge.exe" if sys.platform == "win32" else "whatsapp-bridge")
             cmd = [str(exe)] if exe.exists() else ["go", "run", "main.go"]
 
@@ -162,16 +159,25 @@ class WhatsAppBridgeSupervisor:
         if now < self._circuit_open_until:
             return {"state": "circuit_open", "ready": False}
         try:
+            tok = self.ensure_token()
+            headers = {"Authorization": f"Bearer {tok}"} if tok else {}
             with httpx.Client(trust_env=False, timeout=2.0) as client:
-                resp = client.get(f"{self.base_url}/api/status")
-                if resp.status_code == 200:
+                resp = client.get(f"{self.base_url}/api/health", headers=headers)
+                if resp.status_code in (200, 503):
                     data = resp.json() if resp.text.strip() else {}
                     self._consecutive_failures = 0
+                    if resp.status_code == 200 and data.get("connected", True):
+                        return {"state": "ready", "ready": True, "data": data}
                     if data.get("needs_qr"):
                         return {"state": "needs_qr", "ready": False, "qr": data.get("qr", "")}
                     if data.get("logged_out"):
                         return {"state": "logged_out", "ready": False}
-                    return {"state": "ready", "ready": True, "data": data}
+                    return {
+                        "state": data.get("state", "reconnecting"),
+                        "ready": False,
+                        "paired": bool(data.get("paired")),
+                        "message": data.get("message", ""),
+                    }
         except Exception:
             pass
 
