@@ -143,6 +143,10 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
     # Action-aware starter agent tools (unknown or missing action fails closed to MEDIUM)
     if tool == "gmail_status":
         return RiskTier.LOW
+    if tool == "whatsapp_mcp":
+        if action in ("wa_status", "wa_find_contact", "wa_read_messages", "wa_list_chats", "wa_mark_read"):
+            return RiskTier.LOW
+        return RiskTier.MEDIUM
     if tool == "vscode_operator":
         if action in ("status", "open", "diagnostics", "code_info"):
             return RiskTier.LOW

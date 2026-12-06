@@ -4919,6 +4919,92 @@
         }
       ]
     },
+    "plugins/vscode_operator.py": {
+      "mtime": 1796545640.2234855,
+      "size": 13152,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "Control live VS Code: open files, diagnostics, LSP, edits, commands, debug.",
+          "description": "Operate a live Visual Studio Code instance via VSCode Operator MCP (open files, diagnostics, hover/LSP info, edits, commands, debugger). Use this for VS Code; use antigravity_* tools for Antigravity IDE.",
+          "file": "vscode_operator.py",
+          "name": "vscode_operator",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "Operation to perform in VS Code.",
+                "enum": [
+                  "status",
+                  "open",
+                  "diagnostics",
+                  "code_info",
+                  "edit",
+                  "command",
+                  "debug",
+                  "terminal",
+                  "raw_tool"
+                ],
+                "type": "STRING"
+              },
+              "arguments": {
+                "description": "Arguments for command/raw_tool/debug.",
+                "type": "OBJECT"
+              },
+              "character": {
+                "description": "1-based column/character.",
+                "type": "INTEGER"
+              },
+              "command_id": {
+                "description": "VS Code command ID for action='command'.",
+                "type": "STRING"
+              },
+              "content": {
+                "description": "New content for edit.",
+                "type": "STRING"
+              },
+              "debug_action": {
+                "description": "Debugger operation.",
+                "enum": [
+                  "start",
+                  "stop",
+                  "step_over",
+                  "step_into",
+                  "step_out",
+                  "continue",
+                  "inspect",
+                  "breakpoints"
+                ],
+                "type": "STRING"
+              },
+              "file_path": {
+                "description": "File path for open/edit/diagnostics/code_info.",
+                "type": "STRING"
+              },
+              "line": {
+                "description": "1-based line number.",
+                "type": "INTEGER"
+              },
+              "tool_name": {
+                "description": "MCP tool name for action='raw_tool'.",
+                "type": "STRING"
+              },
+              "workspace_path": {
+                "description": "Optional workspacePath override.",
+                "type": "STRING"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "OBJECT"
+          },
+          "permissions": null,
+          "scheduling": null,
+          "settings": null,
+          "tier": "core"
+        }
+      ]
+    },
     "plugins/weather_travel.py": {
       "mtime": 1796193287.424714,
       "size": 10492,
@@ -5012,6 +5098,65 @@
           "scheduling": null,
           "settings": null,
           "tier": null
+        }
+      ]
+    },
+    "plugins/whatsapp_mcp.py": {
+      "mtime": 1796545942.9942272,
+      "size": 9315,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "WhatsApp MCP: status, find contact, read/list chats, send (no undo/calls).",
+          "description": "Read, search, and send WhatsApp messages via whatsapp-mcp. Messaging only (no calls). Sent messages cannot be undone.",
+          "file": "whatsapp_mcp.py",
+          "name": "whatsapp_mcp",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "WhatsApp MCP operation.",
+                "enum": [
+                  "wa_status",
+                  "wa_find_contact",
+                  "wa_read_messages",
+                  "wa_list_chats",
+                  "wa_send",
+                  "wa_mark_read",
+                  "wa_send_media",
+                  "wa_download_media"
+                ],
+                "type": "STRING"
+              },
+              "limit": {
+                "description": "Max messages/chats to return.",
+                "type": "INTEGER"
+              },
+              "message": {
+                "description": "Message text to send.",
+                "type": "STRING"
+              },
+              "query": {
+                "description": "Contact name or phone query.",
+                "type": "STRING"
+              },
+              "recipient": {
+                "description": "Recipient JID, phone, or contact name.",
+                "type": "STRING"
+              },
+              "reply_to": {
+                "description": "Optional message ID for quoted reply.",
+                "type": "STRING"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "OBJECT"
+          },
+          "permissions": null,
+          "scheduling": null,
+          "settings": null,
+          "tier": "core"
         }
       ]
     }
