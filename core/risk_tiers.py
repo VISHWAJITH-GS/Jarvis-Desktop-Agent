@@ -143,6 +143,24 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
     # Action-aware starter agent tools (unknown or missing action fails closed to MEDIUM)
     if tool == "gmail_status":
         return RiskTier.LOW
+    if tool == "vscode_operator":
+        if action in ("status", "open", "diagnostics", "code_info"):
+            return RiskTier.LOW
+        if action == "debug":
+            dbg_act = str(params.get("debug_action") or "inspect").strip().lower()
+            return RiskTier.LOW if dbg_act in ("inspect", "breakpoints") else RiskTier.MEDIUM
+        if action == "command":
+            cmd_id = str(params.get("command_id") or "").strip()
+            safe_cmds = {
+                "workbench.action.quickOpen",
+                "editor.action.formatDocument",
+                "workbench.action.files.save",
+                "workbench.action.toggleSidebarVisibility",
+                "workbench.action.showCommands",
+                "workbench.action.problems.focus",
+            }
+            return RiskTier.LOW if cmd_id in safe_cmds else RiskTier.HIGH
+        return RiskTier.MEDIUM
     if tool == "notes_manager":
         if action in (
             "list",
