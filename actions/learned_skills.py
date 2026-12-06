@@ -9,27 +9,6 @@ import json
 from core import outcome
 from core.skill_learner import get_skill_learner
 
-TOOL = {
-    "name": "learned_skills",
-    "description": "Manage and replay learned multi-step skills.",
-    "brief": "Manage learned skills (list, show, run, rename, delete, enable, disable, export).",
-    "tier": "core",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "action": {
-                "type": "STRING",
-                "enum": ["list", "show", "run", "rename", "delete", "enable", "disable", "export"],
-                "description": "Action to perform.",
-            },
-            "name": {"type": "STRING", "description": "Skill name."},
-            "new_name": {"type": "STRING", "description": "New skill name for rename."},
-            "params": {"type": "OBJECT", "description": "Optional placeholder parameters for run."},
-        },
-        "required": ["action"],
-    },
-}
-
 
 def execute(parameters: dict, player=None, session_memory=None):
     action = str((parameters or {}).get("action", "")).strip().lower()
@@ -93,3 +72,26 @@ def execute(parameters: dict, player=None, session_memory=None):
         return outcome.failed("learned_skills", res.get("error", "Skill execution failed"))
 
     return outcome.failed("learned_skills", f"Unknown action '{action}'")
+
+
+TOOL = {
+    "name": "learned_skills",
+    "description": "Manage and replay learned multi-step skills.",
+    "brief": "Manage learned skills (list, show, run, rename, delete, enable, disable, export).",
+    "tier": "core",
+    "handler": execute,
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "action": {
+                "type": "STRING",
+                "enum": ["list", "show", "run", "rename", "delete", "enable", "disable", "export"],
+                "description": "Action to perform.",
+            },
+            "name": {"type": "STRING", "description": "Skill name."},
+            "new_name": {"type": "STRING", "description": "New skill name for rename."},
+            "params": {"type": "OBJECT", "description": "Optional placeholder parameters for run."},
+        },
+        "required": ["action"],
+    },
+}

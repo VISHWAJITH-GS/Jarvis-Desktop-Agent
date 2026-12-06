@@ -35,6 +35,24 @@ def test_core_domain_imports_only_stdlib():
         _check_source_stdlib_only(py_file.read_text(encoding="utf-8"), py_file.name)
 
 
+def test_core_genui_imports_only_stdlib():
+    genui_dir = Path(__file__).resolve().parent.parent / "core" / "genui"
+    for py_file in genui_dir.glob("*.py"):
+        src = py_file.read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        stdlib = sys.stdlib_module_names
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    assert top in stdlib or alias.name.startswith("core.genui"), f"{py_file.name} imports {alias.name}"
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if py_file.name == "generator.py" and node.module == "core":
+                    continue  # lazy import of core.gemini inside generate_spec
+                top = node.module.split(".")[0]
+                assert top in stdlib or node.module.startswith("core.genui"), f"{py_file.name} imports {node.module}"
+
+
 def test_catches_function_level_and_conditional_imports():
     bad_src = """
 def helper():

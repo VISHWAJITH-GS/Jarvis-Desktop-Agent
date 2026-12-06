@@ -9,32 +9,6 @@ import json
 from core import outcome
 from core.scheduler import get_scheduler
 
-TOOL = {
-    "name": "scheduler",
-    "description": "Create, manage, dry-run, and inspect scheduled automations and background tasks.",
-    "brief": "Manage scheduled automations (create, list, pause, resume, delete, run_now, history, dry_run).",
-    "tier": "core",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "action": {
-                "type": "STRING",
-                "enum": ["create", "list", "pause", "resume", "delete", "run_now", "history", "dry_run", "kill_all"],
-                "description": "Action to perform.",
-            },
-            "job_id": {"type": "STRING", "description": "Job ID for pause/resume/delete/run_now/history."},
-            "name": {"type": "STRING", "description": "Human-readable job name."},
-            "schedule_type": {"type": "STRING", "enum": ["once", "interval", "daily", "weekly"]},
-            "schedule_spec": {"type": "OBJECT", "description": "Schedule parameters (e.g. {time: '09:00'})."},
-            "action_type": {"type": "STRING", "enum": ["tool", "skill", "prompt", "workflow"]},
-            "action_payload": {"type": "OBJECT", "description": "Action payload."},
-            "missed_policy": {"type": "STRING", "enum": ["skip", "run_once", "run_all"]},
-            "confirmed": {"type": "BOOLEAN", "description": "Must be true after user confirms the echoed schedule."},
-        },
-        "required": ["action"],
-    },
-}
-
 
 def execute(parameters: dict, player=None, session_memory=None):
     action = str((parameters or {}).get("action", "")).strip().lower()
@@ -92,3 +66,31 @@ def execute(parameters: dict, player=None, session_memory=None):
         return outcome.done("scheduler", dry_run=json.dumps(job, ensure_ascii=False)) if job else outcome.failed("scheduler", "Job not found")
 
     return outcome.failed("scheduler", f"Unknown action '{action}'")
+
+
+TOOL = {
+    "name": "scheduler",
+    "description": "Create, manage, dry-run, and inspect scheduled automations and background tasks.",
+    "brief": "Manage scheduled automations (create, list, pause, resume, delete, run_now, history, dry_run).",
+    "tier": "core",
+    "handler": execute,
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "action": {
+                "type": "STRING",
+                "enum": ["create", "list", "pause", "resume", "delete", "run_now", "history", "dry_run", "kill_all"],
+                "description": "Action to perform.",
+            },
+            "job_id": {"type": "STRING", "description": "Job ID for pause/resume/delete/run_now/history."},
+            "name": {"type": "STRING", "description": "Human-readable job name."},
+            "schedule_type": {"type": "STRING", "enum": ["once", "interval", "daily", "weekly"]},
+            "schedule_spec": {"type": "OBJECT", "description": "Schedule parameters (e.g. {time: '09:00'})."},
+            "action_type": {"type": "STRING", "enum": ["tool", "skill", "prompt", "workflow"]},
+            "action_payload": {"type": "OBJECT", "description": "Action payload."},
+            "missed_policy": {"type": "STRING", "enum": ["skip", "run_once", "run_all"]},
+            "confirmed": {"type": "BOOLEAN", "description": "Must be true after user confirms the echoed schedule."},
+        },
+        "required": ["action"],
+    },
+}

@@ -499,6 +499,28 @@ class JarvisUI:
         except (RuntimeError, AttributeError):
             pass
 
+    def show_genui(self, spec: dict) -> str:
+        """Thread-safe: emit signal to display a validated GenUI panel. Returns window_id."""
+        import uuid
+
+        window_id = f"genui_{uuid.uuid4().hex[:8]}"
+        try:
+            if not self._is_alive():
+                return ""
+            self._win._genui_sig.emit(window_id, dict(spec or {}))
+            return window_id
+        except (RuntimeError, AttributeError):
+            return ""
+
+    def update_genui(self, window_id: str, patch: dict) -> None:
+        """Thread-safe: emit signal to patch an open GenUI panel's state."""
+        try:
+            if not self._is_alive():
+                return
+            self._win._genui_update_sig.emit(str(window_id or ""), dict(patch or {}))
+        except (RuntimeError, AttributeError):
+            pass
+
     def hide_quiz(self) -> None:
         """Thread-safe: clear any quiz currently on the board."""
         try:

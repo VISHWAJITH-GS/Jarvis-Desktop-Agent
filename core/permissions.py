@@ -81,6 +81,8 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "history": READ_ONLY,
     "learned_skills": NORMAL,
     "scheduler": NORMAL,
+    "create_interactive_display": NORMAL,
+    "update_interactive_display": NORMAL,
     "system_status": READ_ONLY,
     "recall_memory": READ_ONLY,
     "file_processor": READ_ONLY,

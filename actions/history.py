@@ -10,40 +10,6 @@ from typing import Any
 from core import outcome
 from memory.session_store import get_session_store
 
-TOOL = {
-    "name": "history",
-    "description": "Search or inspect past conversation history and session summaries.",
-    "brief": "Search past conversations (search, recent, session_summary).",
-    "tier": "core",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "action": {
-                "type": "STRING",
-                "enum": ["search", "recent", "session_summary"],
-                "description": "Action to perform.",
-            },
-            "query": {
-                "type": "STRING",
-                "description": "Search query for action='search'.",
-            },
-            "days": {
-                "type": "INTEGER",
-                "description": "Optional lookback window in days for action='search'.",
-            },
-            "limit": {
-                "type": "INTEGER",
-                "description": "Max results (default 10).",
-            },
-            "session_id": {
-                "type": "STRING",
-                "description": "Session ID for action='session_summary'.",
-            },
-        },
-        "required": ["action"],
-    },
-}
-
 
 def _wrap_untrusted(data: Any) -> str:
     payload = json.dumps(data, ensure_ascii=False, default=str)
@@ -76,3 +42,39 @@ def execute(parameters: dict, player=None, session_memory=None):
         return outcome.done("history", session_id=sid, summary=_wrap_untrusted(summary))
 
     return outcome.failed("history", f"Unknown action '{action}'")
+
+
+TOOL = {
+    "name": "history",
+    "description": "Search or inspect past conversation history and session summaries.",
+    "brief": "Search past conversations (search, recent, session_summary).",
+    "tier": "core",
+    "handler": execute,
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "action": {
+                "type": "STRING",
+                "enum": ["search", "recent", "session_summary"],
+                "description": "Action to perform.",
+            },
+            "query": {
+                "type": "STRING",
+                "description": "Search query for action='search'.",
+            },
+            "days": {
+                "type": "INTEGER",
+                "description": "Optional lookback window in days for action='search'.",
+            },
+            "limit": {
+                "type": "INTEGER",
+                "description": "Max results (default 10).",
+            },
+            "session_id": {
+                "type": "STRING",
+                "description": "Session ID for action='session_summary'.",
+            },
+        },
+        "required": ["action"],
+    },
+}
