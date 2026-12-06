@@ -175,47 +175,41 @@ class WindowPanelsMixin:
         lay.addWidget(sep)
         self._content_sep = sep
 
-        # ── text display ──────────────────────────────────────────────────────
-        self._content_display = QTextEdit()
-        self._content_display.setReadOnly(True)
-        self._content_display.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._content_display.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._content_display.setFont(QFont("Montserrat", 8))
-        self._content_display.setMinimumHeight(60)
-        self._content_display.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._content_display.setStyleSheet(f"""
-            QTextEdit {{
-                background: {C.DARK};
-                color: {C.TEXT};
-                border: 1px solid {C.BORDER};
-                border-radius: 3px;
-                padding: 6px 8px;
-                selection-background-color: {C.PRI_GHO};
-            }}
-            QScrollBar:vertical, QScrollBar:horizontal {{
-                background: transparent; width: 0px; height: 0px; border: none;
-            }}
-            QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
-                background: transparent; width: 0px; height: 0px;
-            }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-                width: 0; height: 0; border: none;
-            }}
-        """)
-        lay.addWidget(self._content_display)
+        # ── structured content host ───────────────────────────────────────────
+        self._content_host = QWidget()
+        self._content_host.setMinimumHeight(60)
+        self._content_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._content_host_lay = QVBoxLayout(self._content_host)
+        self._content_host_lay.setContentsMargins(0, 0, 0, 0)
+        self._content_host_lay.setSpacing(0)
+        lay.addWidget(self._content_host)
 
         return w
 
-    def _show_content(self, title: str, text: str):
-        """Slot — runs on Qt main thread. Updates and shows the content panel with visual HTML interpretation."""
+    def _show_content(self, payload):
+        """Slot — runs on Qt main thread. Builds and displays a structured content renderer."""
         import time as _time
+        from core.domain.display import DisplayPayload
+        from gui.display_renderers import build_content_widget
 
+        if not isinstance(payload, DisplayPayload):
+            from ui.display_parse import sniff
+
+            payload = sniff(str(payload or ""), title="")
+
+        title = payload.title or "BRIEFING"
         self.hud.glance(0.0, -0.85, hold=1.3)
         self._content_title_lbl.setText(title.replace("//", "-").upper()[:48])
         self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
-        visual_html = format_visual_content_html(text)
-        self._content_display.setHtml(visual_html)
-        self._content_display.moveCursor(self._content_display.textCursor().MoveOperation.Start)
+
+        while self._content_host_lay.count():
+            child = self._content_host_lay.takeAt(0)
+            if child.widget() is not None:
+                child.widget().deleteLater()
+
+        widget = build_content_widget(payload, self._content_host)
+        self._content_host_lay.addWidget(widget)
+
         self._content_panel.show()
         if hasattr(self, "left_search_dock"):
             self.left_search_dock.popup(title, _time.strftime("%I:%M:%S %p"))

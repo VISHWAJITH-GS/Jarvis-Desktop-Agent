@@ -137,7 +137,10 @@ def deep_research(
 
     if player and hasattr(player, "show_content"):
         try:
-            player.show_content(f"Research: {clean_topic}", full_report[:2000])
+            if sources and hasattr(player, "show_links"):
+                player.show_links(f"Research: {clean_topic}", sources, kind="search")
+            else:
+                player.show_content(f"Research: {clean_topic}", full_report[:2000])
         except Exception:
             pass
 

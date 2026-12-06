@@ -997,45 +997,30 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             self._task_log_edit.verticalScrollBar().setValue(self._task_log_edit.verticalScrollBar().maximum())
 
     def _setup_text(self, lay: QVBoxLayout):
-        self._text_edit = QTextEdit()
-        self._text_edit.setReadOnly(True)
-        self._text_edit.setFrameShape(QFrame.Shape.NoFrame)
-        self._text_edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._text_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._text_edit.setFont(QFont("Montserrat", 10))
-        self._text_edit.setStyleSheet(f"""
-            QTextEdit {{
-                background: transparent;
-                color: {C.TEXT};
-                border: none;
-                padding: 10px 12px;
-                selection-background-color: rgba(255, 23, 68, 0.35);
-            }}
-            QScrollBar:vertical, QScrollBar:horizontal {{
-                background: transparent;
-                width: 0px;
-                height: 0px;
-                border: none;
-                margin: 0px;
-            }}
-            QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
-                background: transparent;
-                width: 0px;
-                height: 0px;
-            }}
-        """)
         raw_text = self.source
-        if os.path.exists(self.source) and os.path.isfile(self.source):
+        if isinstance(self.source, str) and os.path.exists(self.source) and os.path.isfile(self.source):
             try:
                 with open(self.source, "r", encoding="utf-8", errors="replace") as f:
                     raw_text = f.read()
             except Exception:
                 pass
 
-        if hasattr(self._text_edit, "setMarkdown"):
-            self._text_edit.setMarkdown(raw_text)
-        else:
-            self._text_edit.setPlainText(raw_text)
+        try:
+            from gui.display_renderers import build_content_widget
+            from ui.display_parse import sniff
+
+            payload = sniff(str(raw_text or ""), title=getattr(self, "display_title", ""))
+            widget = build_content_widget(payload, self)
+            lay.addWidget(widget)
+            return
+        except Exception:
+            pass
+
+        self._text_edit = QTextEdit()
+        self._text_edit.setReadOnly(True)
+        self._text_edit.setFrameShape(QFrame.Shape.NoFrame)
+        self._text_edit.setFont(QFont("Montserrat", 10))
+        self._text_edit.setPlainText(str(raw_text or ""))
         lay.addWidget(self._text_edit)
 
     def _setup_image(self, lay: QVBoxLayout):

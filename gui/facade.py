@@ -472,14 +472,77 @@ class JarvisUI:
         while not self._is_alive() or not self._win._ready:
             time.sleep(0.1)
 
-    def show_content(self, title: str, text: str):
-        """Thread-safe: display content in the panel below the HUD."""
+    def show_content(
+        self,
+        title: str,
+        text: str = "",
+        payload=None,
+        content_type: str | None = None,
+        language: str | None = None,
+    ):
+        """Thread-safe: display structured or plain content in the panel below the HUD."""
         try:
             if not self._is_alive():
                 return
-            self._win._content_sig.emit(title[:48], text[:4000])
+            if payload is None:
+                from ui.display_parse import sniff
+
+                payload = sniff(
+                    str(text or ""),
+                    title=str(title or "")[:48],
+                    content_type=content_type,
+                    language=language,
+                )
+            self._win._content_sig.emit(payload)
         except (RuntimeError, AttributeError):
             pass
+
+    def show_links(self, title: str, links: list, kind: str = "search") -> None:
+        """Thread-safe: display structured search/news Link cards."""
+        from core.domain.display import DisplayPayload, Link
+
+        norm_links = [
+            item if isinstance(item, Link) else Link(
+                title=str(item.get("title", "")),
+                url=str(item.get("url", "")),
+                source=str(item.get("source", "")),
+                snippet=str(item.get("snippet", "")),
+                published=str(item.get("published", "")),
+            )
+            for item in (links or [])
+        ]
+        raw = "\n".join(f"{i}. {l.title} [{l.source}]\n{l.url}" for i, l in enumerate(norm_links, 1))
+        self.show_content(title, payload=DisplayPayload(kind=kind, title=title[:48], items=norm_links, raw=raw))
+
+    def show_code(self, title: str, code: str, language: str = "") -> None:
+        """Thread-safe: display syntax-highlighted code."""
+        from core.domain.display import DisplayPayload
+
+        self.show_content(
+            title,
+            payload=DisplayPayload(kind="code", title=title[:48], items=[code], language=language, raw=code),
+        )
+
+    def show_table(self, title: str, columns: list[str], rows: list[list]) -> None:
+        """Thread-safe: display a sortable table."""
+        from core.domain.display import DisplayPayload
+
+        raw_lines = ["\t".join(str(c) for c in columns)] + ["\t".join(str(v) for v in r) for r in rows]
+        self.show_content(
+            title,
+            payload=DisplayPayload(
+                kind="table", title=title[:48], columns=list(columns), items=list(rows), raw="\n".join(raw_lines)
+            ),
+        )
+
+    def show_images(self, title: str, paths: list[str]) -> None:
+        """Thread-safe: display a clickable 2-column image grid."""
+        from core.domain.display import DisplayPayload
+
+        self.show_content(
+            title,
+            payload=DisplayPayload(kind="images", title=title[:48], items=list(paths or []), raw="\n".join(paths or [])),
+        )
 
     def show_code_job(self, job: dict) -> None:
         """Thread-safe: draw the coding agent's live progress in the panel."""

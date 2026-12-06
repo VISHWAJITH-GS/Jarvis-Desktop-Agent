@@ -71,7 +71,7 @@ class MainWindow(
 ):
     _log_sig = pyqtSignal(str)
     _state_sig = pyqtSignal(str)
-    _content_sig = pyqtSignal(str, str)  # (title, text) — thread-safe content display
+    _content_sig = pyqtSignal(object)  # DisplayPayload — thread-safe content display
     _codejob_sig = pyqtSignal(object)  # dev_agent job state — live coding panel
     _reconfig_sig = pyqtSignal()  # trigger setup overlay from any thread
     _video_open_sig = pyqtSignal(str, str, bool, str)  # video, title, muted, audio
