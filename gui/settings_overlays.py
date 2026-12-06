@@ -169,7 +169,17 @@ class PluginSettingsOverlay(QWidget):
                 border-radius: 6px;
             }}
         """)
-        self._sections = sections or []
+        self._sections = list(sections or [])
+        if not any((s.get("namespace") or s.get("plugin")) == "startup_actions" for s in self._sections):
+            self._sections.insert(0, {
+                "namespace": "startup_actions",
+                "title": "Start up actions",
+                "fields": [
+                    {"key": "greeting", "label": "Startup Greeting", "type": "bool", "default": True},
+                    {"key": "news", "label": "Fetch Startup News (Tech & Regional)", "type": "bool", "default": True},
+                    {"key": "task_reminder", "label": "Uncompleted Task Reminder", "type": "bool", "default": True},
+                ],
+            })
         self._widgets: dict[tuple, object] = {}  # (namespace, key) -> input widget
         self._types: dict[tuple, str] = {}  # (namespace, key) -> field type
         self._status_labels: dict[str, QLabel] = {}  # namespace -> status QLabel

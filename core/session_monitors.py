@@ -57,10 +57,13 @@ class LiveMonitorsMixin:
 
         await asyncio.to_thread(pop_last_session)
 
+        from memory.config_manager import get_startup_actions_config
+        startup_cfg = await asyncio.to_thread(get_startup_actions_config)
+
         # Fetch startup tech, engineering, AI, and regional news
         tech_summary = ""
         try:
-            fetch_news = platform_hooks.get_hook("fetch_news_sync")
+            fetch_news = platform_hooks.get_hook("fetch_news_sync") if startup_cfg.get("news", True) else None
             if fetch_news:
                 def _is_valid_news(res: object) -> bool:
                     return (
@@ -98,20 +101,24 @@ class LiveMonitorsMixin:
 
         # Check uncompleted tasks from ProductivityStore
         task_reminder = ""
-        try:
-            from plugins.productivity import ProductivityStore
-            store = await asyncio.to_thread(ProductivityStore)
-            data = await asyncio.to_thread(store.load)
-            tasks = data.get("tasks", {}) if isinstance(data, dict) else {}
-            uncompleted = [
-                t for t in tasks.values()
-                if isinstance(t, dict) and t.get("status") not in ("done", "skipped")
-            ]
-            if uncompleted:
-                n = len(uncompleted)
-                task_reminder = f"Sir, you have {n} uncompleted task{'s' if n != 1 else ''}. "
-        except Exception as e:
-            print(f"[JARVIS] Startup task check skipped: {e}")
+        if startup_cfg.get("task_reminder", True):
+            try:
+                from plugins.productivity import ProductivityStore
+                store = await asyncio.to_thread(ProductivityStore)
+                data = await asyncio.to_thread(store.load)
+                tasks = data.get("tasks", {}) if isinstance(data, dict) else {}
+                uncompleted = [
+                    t for t in tasks.values()
+                    if isinstance(t, dict) and t.get("status") not in ("done", "skipped")
+                ]
+                if uncompleted:
+                    n = len(uncompleted)
+                    task_reminder = f"Sir, you have {n} uncompleted task{'s' if n != 1 else ''}. "
+            except Exception as e:
+                print(f"[JARVIS] Startup task check skipped: {e}")
+
+        if not startup_cfg.get("greeting", True) and not tech_summary and not task_reminder:
+            return
 
         if tech_summary:
             prompt = (

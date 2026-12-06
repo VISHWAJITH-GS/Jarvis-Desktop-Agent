@@ -2272,3 +2272,30 @@ def is_phone_link_feature_enabled(group: str) -> bool:
 
 
 
+
+
+_STARTUP_ACTION_DEFAULTS = {
+    "greeting": True,
+    "news": True,
+    "task_reminder": True,
+}
+
+
+def get_startup_actions_config() -> dict[str, bool]:
+    """Return startup action toggles (greeting, news, task_reminder)."""
+    out = dict(_STARTUP_ACTION_DEFAULTS)
+    for k in _STARTUP_ACTION_DEFAULTS:
+        val = get_plugin_setting("startup_actions", k, _STARTUP_ACTION_DEFAULTS[k])
+        out[k] = bool(val)
+    return out
+
+
+def save_startup_actions_config(values: dict[str, Any]) -> None:
+    """Persist startup action toggles."""
+    if not isinstance(values, dict):
+        raise ValueError("startup_actions must be a dict")
+    current = get_startup_actions_config()
+    for k in _STARTUP_ACTION_DEFAULTS:
+        if k in values:
+            current[k] = bool(values[k])
+    save_plugin_config("startup_actions", current)

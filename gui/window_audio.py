@@ -1238,12 +1238,64 @@ class WindowAudioMixin:
         c_lay.addWidget(_action_btn("APPEARANCE & IDENTITY CUSTOMIZATION", self._open_customize, "palette"))
         c_lay.addWidget(_action_btn("PAIR PHONE WEB DASHBOARD", self._open_remote))
         c_lay.addWidget(_action_btn("PHONE LINK (WINDOWS) CONTROLS", self._open_phone_link_settings, "settings"))
+        c_lay.addWidget(_action_btn("START UP ACTIONS", self._open_startup_actions_settings, "settings"))
         c_lay.addWidget(_action_btn("BIG SCREEN HUD MODE (F11)", self._toggle_fullscreen, "expand"))
 
         c_lay.addStretch(1)
         scroll.setWidget(content)
         lay.addWidget(scroll, stretch=1)
         return w
+
+    def _open_startup_actions_settings(self):
+        from memory import config_manager
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Start up actions")
+        dlg.setMinimumWidth(380)
+        dlg.setStyleSheet("""
+            QDialog { background: #0A0406; color: #F2E9EC; border: 1px solid #4A1522; }
+            QLabel { color: #F2E9EC; background: transparent; }
+            QCheckBox { color: #F2E9EC; spacing: 8px; padding: 4px; }
+            QPushButton {
+                background: #14070B; color: #F2E9EC;
+                border: 1px solid #4A1522; border-radius: 4px; padding: 6px 14px;
+            }
+            QPushButton:hover { border-color: #FF1744; }
+        """)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(8)
+
+        cfg = config_manager.get_startup_actions_config()
+        cb_greeting = QCheckBox("Startup Greeting")
+        cb_greeting.setChecked(cfg.get("greeting", True))
+        cb_news = QCheckBox("Fetch Startup News (Tech & Regional)")
+        cb_news.setChecked(cfg.get("news", True))
+        cb_tasks = QCheckBox("Uncompleted Task Reminder")
+        cb_tasks.setChecked(cfg.get("task_reminder", True))
+
+        for cb in (cb_greeting, cb_news, cb_tasks):
+            lay.addWidget(cb)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        save_btn = QPushButton("Save")
+        cancel_btn = QPushButton("Cancel")
+        btns.addWidget(cancel_btn)
+        btns.addWidget(save_btn)
+        lay.addLayout(btns)
+
+        def _save():
+            config_manager.save_startup_actions_config({
+                "greeting": cb_greeting.isChecked(),
+                "news": cb_news.isChecked(),
+                "task_reminder": cb_tasks.isChecked(),
+            })
+            dlg.accept()
+
+        save_btn.clicked.connect(_save)
+        cancel_btn.clicked.connect(dlg.reject)
+        dlg.exec()
 
     def _open_phone_link_settings(self):
         from memory import config_manager
