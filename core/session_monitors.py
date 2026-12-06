@@ -57,31 +57,42 @@ class LiveMonitorsMixin:
 
         await asyncio.to_thread(pop_last_session)
 
-        # Fetch startup tech, engineering, and AI news
+        # Fetch startup tech, engineering, AI, and regional news
         tech_summary = ""
         try:
             fetch_news = platform_hooks.get_hook("fetch_news_sync")
             if fetch_news:
-                raw_news = await asyncio.to_thread(
-                    fetch_news, "technology engineering AI news"
+                def _is_valid_news(res: object) -> bool:
+                    return (
+                        isinstance(res, str)
+                        and bool(res.strip())
+                        and not res.strip().lower().startswith(("no news", "search failed"))
+                    )
+
+                raw_tech, raw_regional = await asyncio.gather(
+                    asyncio.to_thread(fetch_news, "technology engineering AI news"),
+                    asyncio.to_thread(fetch_news, "Madurai Tamil Nadu India news"),
                 )
-                if (
-                    raw_news
-                    and isinstance(raw_news, str)
-                    and raw_news.strip()
-                    and not raw_news.strip().lower().startswith(("no news", "search failed"))
-                ):
+
+                sections = []
+                if _is_valid_news(raw_tech):
+                    sections.append(f"=== Tech, Engineering & AI News ===\n{raw_tech.strip()}")
+                if _is_valid_news(raw_regional):
+                    sections.append(f"=== Regional News (Madurai, Tamil Nadu) ===\n{raw_regional.strip()}")
+
+                if sections:
+                    combined_news = "\n\n".join(sections)
                     from plugins.tech_news_display import set_latest_tech_news
-                    set_latest_tech_news(raw_news.strip())
+                    set_latest_tech_news(combined_news)
                     if getattr(self, "ui", None) is not None and hasattr(self.ui, "show_content"):
-                        self.ui.show_content("Tech, Engineering & AI News", raw_news.strip())
+                        self.ui.show_content("Tech & Regional News", combined_news)
                     summary_prompt = (
-                        "Summarize the following tech, engineering, and AI news into ONE very short "
-                        "spoken sentence (under 20 words) highlighting only the top 1-2 headlines:\n\n"
-                        + raw_news[:4000]
+                        "Summarize the following tech, engineering, AI, and regional (Madurai/Tamil Nadu) news "
+                        "into ONE very short spoken sentence (under 25 words) highlighting 1 top tech headline and 1 regional headline:\n\n"
+                        + combined_news[:4000]
                     )
                     summarized = await asyncio.to_thread(gemini.text, summary_prompt, gemini.FAST)
-                    tech_summary = (summarized or raw_news[:300]).strip()
+                    tech_summary = (summarized or combined_news[:300]).strip()
         except Exception as e:
             print(f"[JARVIS] Startup tech news fetch skipped: {e}")
 
