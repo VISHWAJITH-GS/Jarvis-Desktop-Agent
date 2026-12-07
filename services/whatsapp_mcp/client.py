@@ -58,11 +58,8 @@ class WhatsAppMCPClient:
     def _spawn(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
             return
-        env = {
-            "PATH": os.environ.get("PATH", ""),
-            "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
-            "WHATSAPP_BRIDGE_TOKEN": self.bridge_token,
-        }
+        env = os.environ.copy()
+        env["WHATSAPP_BRIDGE_TOKEN"] = self.bridge_token
         kw: dict[str, Any] = {
             "stdin": subprocess.PIPE,
             "stdout": subprocess.PIPE,

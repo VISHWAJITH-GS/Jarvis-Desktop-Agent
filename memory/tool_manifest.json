@@ -1844,6 +1844,68 @@
         }
       ]
     },
+    "actions/gmail_compose.py": {
+      "mtime": 1796639275.2257476,
+      "size": 6561,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "Read Gmail, compose/send emails, and generate AI reply drafts.",
+          "description": "Read an email, compose/send an email, or generate an AI reply draft.",
+          "file": "gmail_compose.py",
+          "handler_name": "gmail_compose",
+          "name": "gmail_compose",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "Action to perform.",
+                "enum": [
+                  "read",
+                  "compose",
+                  "generate_reply"
+                ],
+                "type": "STRING"
+              },
+              "body": {
+                "description": "Email body for compose.",
+                "type": "STRING"
+              },
+              "email_text": {
+                "description": "Optional email text to reply to.",
+                "type": "STRING"
+              },
+              "instructions": {
+                "description": "Tone/instructions for generate_reply.",
+                "type": "STRING"
+              },
+              "message_id": {
+                "description": "Optional Gmail message ID.",
+                "type": "STRING"
+              },
+              "query": {
+                "description": "Gmail search query for read/generate_reply.",
+                "type": "STRING"
+              },
+              "subject": {
+                "description": "Email subject for compose.",
+                "type": "STRING"
+              },
+              "to": {
+                "description": "Recipient email for compose.",
+                "type": "STRING"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "OBJECT"
+          },
+          "permission": "sensitive",
+          "scheduling": null,
+          "tier": "core"
+        }
+      ]
+    },
     "actions/gmail_tools.py": {
       "mtime": 1796219928.9404776,
       "size": 26194,
