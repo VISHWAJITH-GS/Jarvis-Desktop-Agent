@@ -1,8 +1,8 @@
 {
   "files": {
     "actions/action_executor.py": {
-      "mtime": 1796205769.9448364,
-      "size": 33586,
+      "mtime": 1796654505.5262153,
+      "size": 32846,
       "tools": [
         {
           "behavior": null,
@@ -553,8 +553,8 @@
       "tools": []
     },
     "actions/browser_control.py": {
-      "mtime": 1796304832.9871938,
-      "size": 29793,
+      "mtime": 1796655032.4072218,
+      "size": 31330,
       "tools": [
         {
           "behavior": null,
@@ -572,6 +572,10 @@
               "amount": {
                 "description": "Scroll amount in pixels (default: 500).",
                 "type": "INTEGER"
+              },
+              "description": {
+                "description": "Accessible label, placeholder, or name of target element to click or type into when index is omitted.",
+                "type": "STRING"
               },
               "direction": {
                 "description": "Scroll direction: 'up' or 'down'.",
@@ -603,6 +607,10 @@
               },
               "provider": {
                 "description": "Target engine name: 'ego' | 'chrome' | 'auto'. Note: Microsoft Edge is not supported.",
+                "type": "STRING"
+              },
+              "selector": {
+                "description": "Target field label/placeholder/selector when index is omitted.",
                 "type": "STRING"
               },
               "space_id": {
@@ -1443,8 +1451,8 @@
       ]
     },
     "actions/dom_distiller.py": {
-      "mtime": 1796193199.7445357,
-      "size": 17409,
+      "mtime": 1796654513.2368562,
+      "size": 17702,
       "tools": []
     },
     "actions/file_controller.py": {
@@ -2478,8 +2486,8 @@
       ]
     },
     "actions/open_app.py": {
-      "mtime": 1796210615.7304032,
-      "size": 25149,
+      "mtime": 1796655032.441046,
+      "size": 25880,
       "tools": [
         {
           "behavior": null,
@@ -5163,8 +5171,8 @@
       ]
     },
     "plugins/whatsapp_mcp.py": {
-      "mtime": 1796557686.045966,
-      "size": 10140,
+      "mtime": 1796654269.531442,
+      "size": 9940,
       "tools": [
         {
           "behavior": null,

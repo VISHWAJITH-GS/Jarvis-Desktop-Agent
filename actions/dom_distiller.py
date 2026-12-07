@@ -79,7 +79,7 @@ class DistilledElement:
 
         if self.href and tag_or_role in ("link", "a"):
             parts.append(f'href="{self.href[:60]}"')
-        if self.value and tag_or_role in ("textbox", "input", "searchbox"):
+        if (self.value and tag_or_role in ("textbox", "input", "textarea", "searchbox", "combobox")):
             val_clean = str(self.value)[:40].replace('"', '\\"')
             parts.append(f'value="{val_clean}"')
 
@@ -119,13 +119,15 @@ _SCANNER_JS = """
         // ARIA roles
         const role = el.getAttribute('role');
         const interactiveRoles = [
-            'button', 'link', 'tab', 'menuitem', 'checkbox', 'radio', 
-            'textbox', 'combobox', 'switch', 'searchbox', 'option', 'treeitem'
+            'button', 'link', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
+            'checkbox', 'radio', 'textbox', 'combobox', 'listbox', 'switch',
+            'searchbox', 'option', 'treeitem', 'spinbutton', 'slider', 'gridcell'
         ];
         if (role && interactiveRoles.includes(role)) return true;
 
-        // Custom SPA interactive triggers
-        if (el.getAttribute('contenteditable') === 'true') return true;
+        // Custom SPA interactive triggers (supports contenteditable="", "true", "plaintext-only")
+        const ce = el.getAttribute('contenteditable');
+        if (ce !== null && ce.toLowerCase() !== 'false') return true;
         if (el.hasAttribute('onclick') || el.hasAttribute('data-action')) return true;
         if (el.hasAttribute('tabindex') && el.getAttribute('tabindex') !== '-1') return true;
 
@@ -190,7 +192,7 @@ _SCANNER_JS = """
             tempIdx: i,
             tag: el.tagName.toLowerCase(),
             role: el.getAttribute('role') || el.tagName.toLowerCase(),
-            ariaLabel: el.getAttribute('aria-label') || '',
+            ariaLabel: el.getAttribute('aria-label') || el.getAttribute('data-tooltip') || el.getAttribute('title') || '',
             placeholder: el.getAttribute('placeholder') || '',
             name: el.getAttribute('name') || '',
             text: txt,

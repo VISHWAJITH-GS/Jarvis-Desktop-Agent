@@ -1230,6 +1230,55 @@ class WindowAudioMixin:
         cl_lay.addWidget(self._combo_clock_style)
         c_lay.addWidget(clock_row)
 
+        # Allowed Browser selector (Ego / Chrome)
+        browser_row = QFrame()
+        browser_row.setStyleSheet("QFrame { background: #14070B; border: 1px solid #4A1522; border-radius: 4px; }")
+        br_lay = QHBoxLayout(browser_row)
+        br_lay.setContentsMargins(10, 6, 10, 6)
+        br_lay.setSpacing(8)
+        br_lbl = QLabel("ALLOWED BROWSER")
+        br_lbl.setFont(keena_font(8, True))
+        br_lbl.setStyleSheet("color: #F2E9EC; background: transparent; border: none;")
+        br_lay.addWidget(br_lbl, stretch=1)
+        self._combo_allowed_browser = QComboBox()
+        self._combo_allowed_browser.setStyleSheet(f"""
+            QComboBox {{
+                background: #0A0406; color: #F2E9EC;
+                border: 1px solid #4A1522; border-radius: 3px;
+                padding: 3px 18px 3px 8px;
+                font-family: 'Montserrat', sans-serif; font-size: 8pt;
+            }}
+            QComboBox QAbstractItemView {{
+                background: #0d0205; color: #ffffff;
+                selection-background-color: {C.PRI};
+            }}
+        """)
+        self._combo_allowed_browser.addItem("Ego", "ego")
+        self._combo_allowed_browser.addItem("Chrome", "chrome")
+        try:
+            from memory.config_manager import get_allowed_browser
+            cur_br = get_allowed_browser()
+            idx_br = self._combo_allowed_browser.findData(cur_br)
+            self._combo_allowed_browser.setCurrentIndex(idx_br if idx_br >= 0 else 0)
+        except Exception:
+            pass
+
+        def _on_allowed_browser_changed(idx: int):
+            br = self._combo_allowed_browser.currentData() or "ego"
+            try:
+                from memory.config_manager import save_allowed_browser
+                selected = save_allowed_browser(br)
+                if hasattr(self, "_refresh_browser_btns"):
+                    self._refresh_browser_btns(selected)
+                if hasattr(self, "_log"):
+                    self._log.append_log(f"SYS: Allowed browser set to {selected.upper()} ONLY.")
+            except Exception as exc:
+                print(f"[UI] Save allowed browser error: {exc}")
+
+        self._combo_allowed_browser.currentIndexChanged.connect(_on_allowed_browser_changed)
+        br_lay.addWidget(self._combo_allowed_browser)
+        c_lay.addWidget(browser_row)
+
         c_lay.addWidget(_action_btn("TO-DO MATRIX", lambda: self._show_tasks("all"), "calendar"))
         c_lay.addWidget(
             _action_btn("MEMORY & ACTIONS PLATFORM", lambda: self._show_memory_actions("memory"), "database")

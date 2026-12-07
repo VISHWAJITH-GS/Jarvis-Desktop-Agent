@@ -1548,19 +1548,15 @@ class ActionPermissionManager:
                 if any(k in target_url for k in financial_keywords):
                     return ActionRiskLevel.HIGH_IMPACT
 
-                # Per-site read-only guards: Gmail read-only
+                # Per-site guard for Gmail: allow composing/typing/replying freely,
+                # and require confirmation only for irreversible send/delete clicks.
                 if "mail.google.com" in target_url:
+                    if sub_act in ("type", "input", "smart_type", "fill_form", "observe", "get_elements", "get_text", "read", "inspect"):
+                        return ActionRiskLevel.IMMEDIATE
                     text_param = str(params.get("text") or params.get("description") or "").lower()
-                    blocked_gmail = ("send", "reply", "forward", "delete", "archive", "move", "compose")
-                    if any(w in text_param for w in blocked_gmail) or sub_act in (
-                        "send",
-                        "reply",
-                        "forward",
-                        "delete",
-                        "archive",
-                        "move",
-                    ):
-                        return ActionRiskLevel.FORBIDDEN
+                    irreversible_gmail = ("send", "delete")
+                    if any(w in text_param for w in irreversible_gmail) or sub_act in ("send", "delete"):
+                        return ActionRiskLevel.CONFIRMATION_REQUIRED
 
             if act in ("whatsapp_send", "whatsapp"):
                 return ActionRiskLevel.CONFIRMATION_REQUIRED

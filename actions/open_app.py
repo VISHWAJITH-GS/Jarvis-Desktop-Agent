@@ -396,6 +396,25 @@ def open_app(parameters=None, response=None, player=None, session_memory=None) -
     if clean_spoken in ("msedge", "edge", "microsoft edge", "microsoft-edge"):
         return outcome.failed("open_app", "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome.")
 
+    try:
+        from memory import config_manager as _cm
+        _allowed_browser = _cm.get_explicit_allowed_browser()
+    except Exception:
+        _allowed_browser = None
+
+    if _allowed_browser == "ego" and clean_spoken in ("chrome", "google chrome", "google-chrome"):
+        return outcome.failed(
+            "open_app",
+            "Google Chrome is not allowed in Settings. Only Ego browser is allowed.",
+            app=spoken,
+        )
+    if _allowed_browser == "chrome" and clean_spoken in ("ego", "ego browser", "ego lite", "egobrowser"):
+        return outcome.failed(
+            "open_app",
+            "Ego browser is not allowed in Settings. Only Google Chrome is allowed.",
+            app=spoken,
+        )
+
     if clean_spoken.startswith(("http://", "https://", "www.")):
         try:
             from actions.browser import get_browser_provider_manager

@@ -1256,6 +1256,36 @@ class MainWindow(
                 if hasattr(self, "_BTN_DIM"):
                     self._gesture_btn.setStyleSheet(self._BTN_DIM)
 
+    def _set_allowed_browser(self, browser: str):
+        try:
+            from memory import config_manager
+            selected = config_manager.save_allowed_browser(browser)
+            self._refresh_browser_btns(selected)
+            combo = getattr(self, "_combo_allowed_browser", None)
+            if combo is not None:
+                idx = combo.findData(selected)
+                if idx >= 0 and combo.currentIndex() != idx:
+                    combo.blockSignals(True)
+                    combo.setCurrentIndex(idx)
+                    combo.blockSignals(False)
+            if hasattr(self, "_log"):
+                self._log.append_log(f"SYS: Allowed browser set to {selected.upper()} ONLY.")
+        except Exception as e:
+            print(f"[JARVIS] Browser setting error: {e}")
+
+    def _refresh_browser_btns(self, selected: str):
+        sel = (selected or "ego").strip().lower()
+        for name, btn in getattr(self, "_browser_btns", {}).items():
+            on = name == sel
+            btn.setChecked(on)
+            if on:
+                btn.setStyleSheet(
+                    f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI}; "
+                    f"border: 1px solid {C.PRI}; border-radius: 3px; }}"
+                )
+            elif hasattr(self, "_BTN_DIM"):
+                btn.setStyleSheet(self._BTN_DIM)
+
     def _build_left_panel(self) -> QWidget:
         w = QWidget()
         w.setFixedWidth(_LEFT_W)
@@ -1538,6 +1568,31 @@ class MainWindow(
         self._gesture_btn.setStyleSheet(_BTN_STYLE_DIM)
         self._gesture_btn.clicked.connect(self._toggle_gesture_mode)
         lay.addWidget(self._gesture_btn)
+
+        # ── Allowed Browser (Ego or Chrome only) ────────────────────────────
+        br_lbl = QLabel("🌐  ALLOWED BROWSER")
+        br_lbl.setFont(QFont("Montserrat", 7, QFont.Weight.Bold))
+        br_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; padding-top: 3px;")
+        lay.addWidget(br_lbl)
+
+        self._browser_btns: dict[str, QPushButton] = {}
+        br_row = QHBoxLayout()
+        br_row.setSpacing(4)
+        for _b_key, _b_label in (("ego", "EGO"), ("chrome", "CHROME")):
+            b = QPushButton(_b_label)
+            b.setCheckable(True)
+            b.setFixedHeight(26)
+            b.setFont(QFont("Montserrat", 7, QFont.Weight.Bold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, bk=_b_key: self._set_allowed_browser(bk))
+            self._browser_btns[_b_key] = b
+            br_row.addWidget(b)
+        lay.addLayout(br_row)
+        try:
+            from memory import config_manager
+            self._refresh_browser_btns(config_manager.get_allowed_browser())
+        except Exception:
+            self._refresh_browser_btns("ego")
 
         w.adjustSize()
         return w

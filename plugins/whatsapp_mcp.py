@@ -130,7 +130,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         return outcome.blocked("whatsapp_mcp", "WhatsApp MCP supports messaging only; calls are unsupported.")
 
     try:
-        from services.whatsapp_mcp.client import WhatsAppMCPClient
+        from services.whatsapp_mcp.direct_client import DirectWhatsAppClient
         from services.whatsapp_mcp.supervisor import WhatsAppBridgeSupervisor, redact_phone_and_token
 
         install_dir = str(get_plugin_setting("whatsapp_mcp", "install_dir", "") or "")
@@ -161,42 +161,35 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         if not health.get("ready"):
             return outcome.blocked("whatsapp_mcp", f"WhatsApp bridge is {health.get('state', 'offline')}.")
 
-        from pathlib import Path as _Path
-        _srv_dir = _Path(install_dir) / "whatsapp-mcp-server"
-        server_dir = str(_srv_dir) if _srv_dir.exists() else install_dir
-        client = WhatsAppMCPClient(server_dir=server_dir, bridge_token=sup.ensure_token())
-        tools = client.list_tools()
+        client = DirectWhatsAppClient(install_dir=install_dir, bridge_token=sup.ensure_token())
 
         if action == "wa_find_contact":
             q = str(parameters.get("query") or "").strip()
-            tname = _find_tool(tools, "search_contacts", "find_contact")
-            if not tname:
-                return outcome.blocked("whatsapp_mcp", "No contact search tool exposed.")
-            res = client.call_tool(tname, {"query": q})
-            return outcome.done("whatsapp_mcp", contacts=_extract_text(res))
+            matches = client.find_contact(q)
+            return outcome.done("whatsapp_mcp", count=len(matches), contacts=matches)
 
         if action == "wa_read_messages":
-            tname = _find_tool(tools, "list_messages", "get_messages", "read_messages")
-            if not tname:
-                return outcome.blocked("whatsapp_mcp", "No message read tool exposed.")
             limit = int(parameters.get("limit") or get_plugin_setting("whatsapp_mcp", "history_limit", 20) or 20)
-            args = {"chat_jid": str(parameters.get("recipient") or ""), "limit": limit}
-            res = client.call_tool(tname, args)
-            return outcome.done("whatsapp_mcp", messages=_wrap_untrusted(_extract_text(res)))
+            recipient = str(parameters.get("recipient") or parameters.get("query") or "").strip()
+            msgs = client.read_messages(recipient=recipient, limit=limit)
+            formatted = "\n".join(
+                f"[{m['timestamp']}] {m['sender']} ({m['chat_name']}): {m['content']}"
+                for m in msgs
+            ) or "No messages found."
+            return outcome.done("whatsapp_mcp", count=len(msgs), messages=_wrap_untrusted(formatted))
 
         if action == "wa_list_chats":
-            tname = _find_tool(tools, "list_chats")
-            if not tname:
-                return outcome.blocked("whatsapp_mcp", "No list_chats tool exposed.")
-            res = client.call_tool(tname, {"limit": int(parameters.get("limit") or 20)})
-            return outcome.done("whatsapp_mcp", chats=_extract_text(res))
+            limit = int(parameters.get("limit") or 20)
+            chats = client.list_chats(limit=limit)
+            return outcome.done("whatsapp_mcp", count=len(chats), chats=chats)
 
         if action == "wa_mark_read":
-            tname = _find_tool(tools, "mark_read", "mark_as_read")
-            if not tname:
-                return outcome.blocked("whatsapp_mcp", "No mark_read tool exposed.")
-            res = client.call_tool(tname, {"chat_jid": str(parameters.get("recipient") or "")})
-            return outcome.done("whatsapp_mcp", output=_extract_text(res))
+            recipient = str(parameters.get("recipient") or "").strip()
+            jid, matches = client.resolve_recipient(recipient)
+            if not jid:
+                return outcome.failed("whatsapp_mcp", f"Could not resolve chat '{recipient}'.")
+            client.mark_read(jid)
+            return outcome.done("whatsapp_mcp", chat_jid=jid, message="Marked as read.")
 
         if action == "wa_send":
             recipient = str(parameters.get("recipient") or "").strip()
@@ -204,25 +197,27 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             if not recipient or not message:
                 return outcome.failed("whatsapp_mcp", "Missing recipient or message.")
 
-            err = _check_rate_and_dedupe(recipient, message)
+            jid, matches = client.resolve_recipient(recipient)
+            if not jid:
+                if matches:
+                    cands = ", ".join(m["sender_display"] for m in matches)
+                    return outcome.blocked("whatsapp_mcp", f"Ambiguous recipient '{recipient}'. Matches: {cands}")
+                return outcome.failed("whatsapp_mcp", f"Contact '{recipient}' not found.")
+
+            err = _check_rate_and_dedupe(jid, message)
             if err:
                 return outcome.blocked("whatsapp_mcp", err)
 
-            tname = _find_tool(tools, "send_message")
-            if not tname:
-                return outcome.blocked("whatsapp_mcp", "No send_message tool exposed.")
-
-            args: dict[str, Any] = {"recipient": recipient, "message": message}
-            if parameters.get("reply_to"):
-                args["reply_to"] = str(parameters["reply_to"])
-            res = client.call_tool(tname, args)
-
+            res = client.send_message(jid, message, reply_to=str(parameters.get("reply_to") or ""))
             _SEND_TIMESTAMPS.append(time.monotonic())
             global _LAST_SEND
-            _LAST_SEND = (recipient, message, time.monotonic())
+            _LAST_SEND = (jid, message, time.monotonic())
 
-            logger.info("wa_send to %s: sent", redact_phone_and_token(recipient))
-            return outcome.unverified("whatsapp_mcp", "Message sent; delivery unverified.", output=_extract_text(res))
+            logger.info("wa_send to %s: sent", redact_phone_and_token(jid))
+            time.sleep(0.5)
+            if client.verify_sent_message(jid, message):
+                return outcome.done("whatsapp_mcp", recipient=jid, verified=True, message="Message sent and verified.")
+            return outcome.unverified("whatsapp_mcp", "Message sent; delivery unverified.", output=str(res))
 
         return outcome.failed("whatsapp_mcp", f"Unknown action '{action}'.")
     except Exception as exc:

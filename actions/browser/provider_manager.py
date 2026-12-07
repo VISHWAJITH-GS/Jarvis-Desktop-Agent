@@ -107,6 +107,18 @@ class BrowserProviderManager:
           - Strictly returns the explicitly configured provider.
         """
         with self._lock:
+            explicit_allowed = config_manager.get_explicit_allowed_browser()
+            if explicit_allowed:
+                prov = self._providers.get(explicit_allowed)
+                if prov is None and explicit_allowed == "chrome":
+                    prov = self._providers.get("cdp")
+                if prov is None:
+                    raise RuntimeError(f"Allowed browser '{explicit_allowed}' is not registered.")
+                self._mode = "manual"
+                self._active_provider_name = explicit_allowed
+                self._last_used_provider_name = prov.name
+                return prov
+
             cfg = config_manager.get_browser_provider_config()
             mode = cfg.get("mode", self._mode).lower()
             preferred = cfg.get("preferred", "ego").lower()
@@ -225,10 +237,22 @@ class BrowserProviderManager:
         if req_prov in ("edge", "msedge"):
             return outcome.failed("open_url", "Microsoft Edge is disabled. Jarvis only uses Ego or Chrome.")
 
-        cfg = config_manager.get_browser_provider_config()
-        mode = cfg.get("mode", self._mode).lower()
-        preferred = req_prov or (self._active_provider_name or cfg.get("preferred", "ego")).lower()
-        auto_fallback = bool(cfg.get("auto_fallback", True)) and not bool(req_prov)
+        explicit_allowed = config_manager.get_explicit_allowed_browser()
+        if explicit_allowed:
+            req_norm = "chrome" if req_prov == "cdp" else req_prov
+            if req_norm and req_norm != explicit_allowed:
+                return outcome.failed(
+                    "open_url",
+                    f"Browser '{req_prov}' is not allowed by Settings. Only '{explicit_allowed}' is allowed.",
+                )
+            mode = "manual"
+            preferred = explicit_allowed
+            auto_fallback = False
+        else:
+            cfg = config_manager.get_browser_provider_config()
+            mode = cfg.get("mode", self._mode).lower()
+            preferred = req_prov or (self._active_provider_name or cfg.get("preferred", "ego")).lower()
+            auto_fallback = bool(cfg.get("auto_fallback", True)) and not bool(req_prov)
 
         # 1. Try Ego when preferred is ego (or auto mode)
         if preferred == "ego":

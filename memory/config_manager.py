@@ -1726,6 +1726,47 @@ DEFAULT_BROWSER_PROVIDER = "ego"
 DEFAULT_BROWSER_FALLBACK = "chrome"
 VALID_BROWSER_PROVIDERS = ("ego", "chrome", "cdp")
 VALID_BROWSER_MODES = ("auto", "manual")
+VALID_ALLOWED_BROWSERS = ("ego", "chrome")
+
+
+def _normalize_allowed_browser(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    v = value.strip().lower()
+    if v == "cdp":
+        v = "chrome"
+    if v in VALID_ALLOWED_BROWSERS:
+        return v
+    return None
+
+
+def get_explicit_allowed_browser() -> Optional[str]:
+    """Return the explicitly configured allowed browser ('ego' or 'chrome'), or None if unset."""
+    return _normalize_allowed_browser(load_api_keys().get("allowed_browser"))
+
+
+def get_allowed_browser() -> str:
+    """Return the effective allowed browser ('ego' or 'chrome')."""
+    explicit = get_explicit_allowed_browser()
+    if explicit:
+        return explicit
+    pref = _normalize_allowed_browser(get_browser_provider_config().get("preferred"))
+    return pref or DEFAULT_BROWSER_PROVIDER
+
+
+def save_allowed_browser(browser: str) -> str:
+    """Persist the single allowed browser ('ego' or 'chrome') and lock provider config to it."""
+    normalized = _normalize_allowed_browser(browser)
+    if not normalized:
+        raise ValueError(f"Invalid browser '{browser}'. Must be 'ego' or 'chrome'.")
+    _save_flag("allowed_browser", normalized)
+    save_browser_provider_config(
+        preferred=normalized,
+        fallback=normalized,
+        auto_fallback=False,
+        mode="manual",
+    )
+    return normalized
 
 
 def get_browser_provider_config() -> dict[str, Any]:
