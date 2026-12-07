@@ -117,18 +117,51 @@ class LiveMonitorsMixin:
             except Exception as e:
                 print(f"[JARVIS] Startup task check skipped: {e}")
 
-        if not startup_cfg.get("greeting", True) and not tech_summary and not task_reminder:
+        # Check Classroom assessments and Gmail if enabled
+        briefing_summary = ""
+        want_sections = []
+        if startup_cfg.get("classroom_assessments", True):
+            want_sections.append("assessments")
+        if startup_cfg.get("check_gmail", True):
+            want_sections.append("mail")
+        if want_sections:
+            try:
+                from core.startup.student_briefing import run_student_briefing
+                b_report = await run_student_briefing(config={
+                    "sections": want_sections,
+                    "accounts": startup_cfg.get("gmail_accounts") or [],
+                    "timeout_s": 10.0,
+                })
+                if b_report and b_report.spoken_summary:
+                    briefing_summary = b_report.spoken_summary
+            except Exception as e:
+                print(f"[JARVIS] Startup student briefing skipped: {e}")
+
+        if not startup_cfg.get("greeting", True) and not tech_summary and not task_reminder and not briefing_summary:
             return
 
-        if tech_summary:
+        ordered_parts: list[str] = []
+        for step_key in (startup_cfg.get("order") or ["greeting", "task_reminder", "classroom_assessments", "check_gmail", "news"]):
+            if step_key == "greeting" and startup_cfg.get("greeting", True):
+                ordered_parts.append(f"Say: '{greeting_text}'")
+            elif step_key == "task_reminder" and task_reminder:
+                ordered_parts.append(task_reminder)
+            elif step_key in ("classroom_assessments", "check_gmail") and briefing_summary:
+                ordered_parts.append(briefing_summary)
+                briefing_summary = ""  # speak once
+            elif step_key == "news" and tech_summary:
+                ordered_parts.append(
+                    f"Then deliver this brief news headline: {tech_summary} "
+                    f"Then briefly ask if they want the full news on screen. "
+                    f"If they say yes, call the `show_tech_news_display` tool. "
+                    f"If they say no, acknowledge briefly and listen for their next command."
+                )
+
+        if ordered_parts:
             prompt = (
-                f"[STARTUP_BRIEFING] Say: '{greeting_text}' "
-                f"{task_reminder}"
-                f"Then deliver this brief news headline: {tech_summary} "
-                f"Then briefly ask if they want the full news on screen. "
-                f"If they say yes, call the `show_tech_news_display` tool. "
-                f"If they say no, acknowledge briefly and listen for their next command. "
-                f"Do not mention the year.{lang_clause}{name_clause}"
+                "[STARTUP_BRIEFING] "
+                + " ".join(ordered_parts)
+                + f" Do not mention the year.{lang_clause}{name_clause}"
             )
         else:
             prompt = (

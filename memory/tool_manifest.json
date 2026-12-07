@@ -3416,9 +3416,37 @@
       ]
     },
     "actions/student_briefing.py": {
-      "mtime": 1796634758.661495,
+      "mtime": 1796635479.432938,
       "size": 2002,
-      "tools": []
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "Student Startup Briefing: assessments, calendar events, mail, and news.",
+          "description": "Run the Student Startup Briefing (assessments, events, mail, news) on demand.",
+          "file": "student_briefing.py",
+          "handler_name": "student_briefing",
+          "name": "student_briefing",
+          "parameters": {
+            "properties": {
+              "section": {
+                "description": "Optional single section to check.",
+                "enum": [
+                  "assessments",
+                  "events",
+                  "mail",
+                  "news"
+                ],
+                "type": "STRING"
+              }
+            },
+            "required": [],
+            "type": "OBJECT"
+          },
+          "permission": "read_only",
+          "scheduling": null,
+          "tier": "core"
+        }
+      ]
     },
     "actions/system_monitor.py": {
       "mtime": 1796192252.9897325,

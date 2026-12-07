@@ -1266,16 +1266,53 @@ class WindowAudioMixin:
         lay.setContentsMargins(16, 16, 16, 16)
         lay.setSpacing(8)
 
-        cfg = config_manager.get_startup_actions_config()
-        cb_greeting = QCheckBox("Startup Greeting")
-        cb_greeting.setChecked(cfg.get("greeting", True))
-        cb_news = QCheckBox("Fetch Startup News (Tech & Regional)")
-        cb_news.setChecked(cfg.get("news", True))
-        cb_tasks = QCheckBox("Uncompleted Task Reminder")
-        cb_tasks.setChecked(cfg.get("task_reminder", True))
+        from PyQt6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem
+        from PyQt6.QtCore import Qt as _Qt
 
-        for cb in (cb_greeting, cb_news, cb_tasks):
-            lay.addWidget(cb)
+        cfg = config_manager.get_startup_actions_config()
+        _LABELS = {
+            "greeting": "Startup Greeting",
+            "task_reminder": "Uncompleted Tasks in To-Do Matrix",
+            "classroom_assessments": "Uncompleted Assessments in Student Account (Classroom)",
+            "check_gmail": "Check Gmail on Startup",
+            "news": "Latest News (Tech & Regional)",
+        }
+
+        hint = QLabel("Drag and drop to reorder, check/uncheck to enable:")
+        hint.setStyleSheet("color: #A89096; font-size: 11px;")
+        lay.addWidget(hint)
+
+        order_list = QListWidget()
+        order_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        order_list.setDefaultDropAction(_Qt.DropAction.MoveAction)
+        order_list.setStyleSheet(
+            "QListWidget { background: #14070B; color: #F2E9EC; border: 1px solid #4A1522; border-radius: 4px; padding: 4px; }"
+            "QListWidget::item { padding: 6px; }"
+        )
+        saved_order = list(cfg.get("order") or list(_LABELS.keys()))
+        for k in _LABELS:
+            if k not in saved_order:
+                saved_order.append(k)
+
+        for k in saved_order:
+            if k not in _LABELS:
+                continue
+            item = QListWidgetItem(_LABELS[k])
+            item.setData(_Qt.ItemDataRole.UserRole, k)
+            item.setFlags(item.flags() | _Qt.ItemFlag.ItemIsUserCheckable | _Qt.ItemFlag.ItemIsDragEnabled)
+            item.setCheckState(_Qt.CheckState.Checked if cfg.get(k, True) else _Qt.CheckState.Unchecked)
+            order_list.addItem(item)
+        lay.addWidget(order_list)
+
+        gmail_lbl = QLabel("Gmail Accounts to Check:")
+        lay.addWidget(gmail_lbl)
+        selected_gmails = set(cfg.get("gmail_accounts") or [])
+        gmail_cbs: dict[str, QCheckBox] = {}
+        for email, meta in config_manager.GOOGLE_ACCOUNTS_METADATA.items():
+            gcb = QCheckBox(f"  {email} ({meta['role']} — {meta['access']})")
+            gcb.setChecked(email in selected_gmails)
+            lay.addWidget(gcb)
+            gmail_cbs[email] = gcb
 
         btns = QHBoxLayout()
         btns.addStretch(1)
@@ -1286,11 +1323,17 @@ class WindowAudioMixin:
         lay.addLayout(btns)
 
         def _save():
-            config_manager.save_startup_actions_config({
-                "greeting": cb_greeting.isChecked(),
-                "news": cb_news.isChecked(),
-                "task_reminder": cb_tasks.isChecked(),
-            })
+            payload: dict[str, Any] = {
+                "gmail_accounts": [e for e, c in gmail_cbs.items() if c.isChecked()],
+            }
+            new_order: list[str] = []
+            for i in range(order_list.count()):
+                it = order_list.item(i)
+                key = it.data(_Qt.ItemDataRole.UserRole)
+                new_order.append(key)
+                payload[key] = it.checkState() == _Qt.CheckState.Checked
+            payload["order"] = new_order
+            config_manager.save_startup_actions_config(payload)
             dlg.accept()
 
         save_btn.clicked.connect(_save)

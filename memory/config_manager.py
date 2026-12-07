@@ -2281,6 +2281,7 @@ _STARTUP_ACTION_DEFAULTS = {
     "classroom_assessments": True,
     "check_gmail": True,
     "gmail_accounts": ["vishwajithgs006@gmail.com", "vishwajithgs@student.tce.edu", "vishwajiithofficial@gmail.com"],
+    "order": ["greeting", "task_reminder", "classroom_assessments", "check_gmail", "news"],
 }
 
 GOOGLE_ACCOUNTS_METADATA = {
@@ -2295,7 +2296,7 @@ def get_startup_actions_config() -> dict[str, Any]:
     out: dict[str, Any] = dict(_STARTUP_ACTION_DEFAULTS)
     for k, default in _STARTUP_ACTION_DEFAULTS.items():
         val = get_plugin_setting("startup_actions", k, default)
-        if k == "gmail_accounts":
+        if k in ("gmail_accounts", "order"):
             out[k] = list(val) if isinstance(val, list) else list(default)
         else:
             out[k] = bool(val)
@@ -2309,7 +2310,7 @@ def save_startup_actions_config(values: dict[str, Any]) -> None:
     current = get_startup_actions_config()
     for k in _STARTUP_ACTION_DEFAULTS:
         if k in values:
-            if k == "gmail_accounts":
+            if k in ("gmail_accounts", "order"):
                 current[k] = list(values[k]) if isinstance(values[k], list) else []
             else:
                 current[k] = bool(values[k])

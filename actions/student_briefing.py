@@ -45,7 +45,7 @@ def student_briefing(parameters: dict = None, player=None, **kwargs) -> str:
 TOOL = {
     "name": "student_briefing",
     "tier": "core",
-    "permission": "READ_ONLY",
+    "permission": "read_only",
     "description": "Run the Student Startup Briefing (assessments, events, mail, news) on demand.",
     "brief": "Student Startup Briefing: assessments, calendar events, mail, and news.",
     "parameters": {

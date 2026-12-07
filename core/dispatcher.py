@@ -539,7 +539,7 @@ class BackgroundWorkflowDispatcher:
 
         # 2. Gemini Analysis/Drafting/Generic Step via Dedicated Worker Quota Pool
         if action in ("analyze_text", "synthesize_report", "draft_reply", "reasoning_step", "generic_step") or not action:
-            model_name = "gemini-2.5-flash"
+            model_name = "gemini-3.5-flash-lite"
             key_idx, client = self.pool.get_client_with_index(worker_name, model=model_name)
             if client and hasattr(client, "aio") and hasattr(client.aio, "models"):
                 try:
