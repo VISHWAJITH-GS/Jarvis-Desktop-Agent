@@ -87,3 +87,28 @@ JARVIS includes 70+ action modules covering:
   - Applies an English-only prompt overlay mid-session with 6 interview scenarios (`self_intro`, `hr_round`, `project_explain`, `code_walkthrough`, `group_discussion`, `presentation`).
   - Limits feedback to `<= 2` corrections per turn (`Original`, `Polished Rewrite`, `Why`), tracks filler words, and saves flashcards to `memory/english_mistakes.json` for `player.show_quiz()`.
 - **Other Plugins**: `whatsapp_automation.py`, `whatsapp_reader.py`, `email_manager.py`, `gmail_status.py`, `telegram_manager.py`, `home_assistant.py`, `mcp_client.py`, `notes_manager.py`, `productivity.py`, `weather_travel.py`, `conversation_search.py`.
+
+---
+
+## 7. Spotify Voice Pipeline (`actions/spotify_control.py`, `actions/_spotify_*.py`)
+
+Spotify voice control is built across four import-light modules with strict verification and user-only confirmation:
+
+- **Query Parsing & Candidate Scoring (`actions/_spotify_match.py`)**:
+  - `parse_query()` extracts scope (`track`, `album`, `playlist`, `artist`), personal-library cues (`mine`, `"liked songs"`, `"discover weekly"`, `"daily mix N"`), `shuffle`, `queue`, and spoken variants (`live`, `remix`, `acoustic`, etc.).
+  - `norm()` is multilingual-safe (NFKC, `feat`/`&`/number normalization, preserves non-Latin scripts, falls back to raw text if emptied).
+  - `decide()` fetches up to 10 candidates (`market=from_token`), promotes playable editions if a candidate has `is_playable=False`, and classifies into confidence tiers:
+    - `auto` (`score >= 85` and `margin >= 8`): plays immediately.
+    - `ask` (`65 <= score < 85`, or close tie): parks a `PendingAction` with top candidates; user `"yes"`/`"confirm"` plays best, `"no"` or `"the second one"` selects the alternative.
+    - `reject` (`score < 65` or `REGION_UNAVAILABLE`): refuses to guess and speaks a clear reason.
+- **Typed Web API Client (`actions/_spotify_api.py`)**:
+  - Classifies failures into `SpotifyErrorKind`: `NO_ACTIVE_DEVICE`, `REGION_UNAVAILABLE`, `PREMIUM_REQUIRED`, `AUTH_EXPIRED`, `RATE_LIMITED`, `NETWORK`, `NOT_FOUND`, `UNKNOWN`.
+  - Handles `401` (OAuth token refresh + single retry), `429` (`Retry-After` bounded backoff up to ~5s then desktop-URI fallback), `404 NO_ACTIVE_DEVICE` (launch Spotify + poll `/v1/me/player/devices` up to ~8s + transfer playback), and `403 PREMIUM_REQUIRED` (desktop URI fallback with explanation).
+  - **Required OAuth Scopes**: `user-read-playback-state`, `user-modify-playback-state`, `playlist-read-private`, `playlist-modify-private`, `user-library-read`.
+- **Per-App Volume & Ducking (`actions/_spotify_volume.py`)**:
+  - `spotify_volume` parses natural text or `{action, percent}`, preferring Windows `pycaw` per-app `ISimpleAudioVolume` (with verified readback) and falling back to Spotify Connect `volume_percent`, or `unsupported` on other platforms.
+  - `SpotifyDucker` hooks into `set_speaking()` and `SessionState` transitions (controlled by `spotify_ducking` config toggle, default `True`), is idempotent and thread-safe, and skips restore if manual volume drift exceeds `5%`.
+- **Permissions, Undo & Observability**:
+  - Playback and volume tools are `NORMAL` (`allow`); `spotify_playlist` (`create`, `add`) is `SENSITIVE` (`confirm` by default).
+  - Volume changes, shuffle toggles, and playlist additions push reversible entries to `core/undo.py`.
+  - Match tier, score, and fallback tier are emitted via `telemetry_service` and recorded in `LocalTracer` with secret redaction.

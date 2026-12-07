@@ -1206,6 +1206,15 @@ def save_ducking_enabled(enabled: bool) -> None:
     _save_flag("ducking_enabled", bool(enabled))
 
 
+def get_spotify_ducking_enabled() -> bool:
+    """Whether JARVIS ducks Spotify while speaking/listening. Default True."""
+    return bool(load_api_keys().get("spotify_ducking", True))
+
+
+def save_spotify_ducking_enabled(enabled: bool) -> None:
+    _save_flag("spotify_ducking", bool(enabled))
+
+
 def get_ducking_level() -> int:
     """Target percentage volume for background apps while ducking (default 25%)."""
     val = load_api_keys().get("ducking_level", 25)

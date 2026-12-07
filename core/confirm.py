@@ -1050,15 +1050,28 @@ class ConfirmationManager:
         if is_status_query(utterance):
             return None
 
-        # Check if we are in WhatsApp draft review mode
+        # Check if we are in WhatsApp draft review mode or Spotify disambiguation mode
         with cls._lock:
             active_p = cls.get_pending_internal()
             in_draft_review = active_p is not None and active_p.tool in ("whatsapp_send", "whatsapp")
+            in_spotify_disambig = (
+                active_p is not None
+                and active_p.tool == "spotify_control"
+                and isinstance(active_p.params.get("candidates"), list)
+                and len(active_p.params.get("candidates") or []) > 1
+            )
+
+        is_conf = False
+        is_canc = False
+        if in_spotify_disambig:
+            low_u = re.sub(r"[^\w\s]", "", str(utterance or "").strip().lower())
+            if re.search(r"\b(second|2nd|two|alternative|other one|the second one)\b", low_u):
+                is_canc = True
 
         if in_draft_review:
             is_conf = is_strict_draft_confirm(utterance)
             is_canc = is_strict_draft_cancel(utterance)
-        else:
+        elif not (in_spotify_disambig and is_canc):
             is_conf = matches_confirm(utterance)
             is_canc = matches_cancel(utterance)
 

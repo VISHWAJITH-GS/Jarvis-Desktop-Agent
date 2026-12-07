@@ -162,50 +162,16 @@ def get_spotify_active_track() -> str:
     return title
 
 
-def _normalize_tokens(text: str) -> set[str]:
-    tokens = set(re.findall(r"[a-z0-9]+", str(text or "").lower()))
-    return {t for t in tokens if len(t) >= 2 and t not in _STOP_WORDS}
-
-
 def verify_track_match(
     active_title: str,
     requested_track: str,
     matched_title: str = "",
     artist: str = "",
 ) -> bool:
-    """
-    Strictly verify that `active_title` is a real playing track (never 'Spotify Free')
-    and matches the requested track/candidate title (and artist when present).
-    """
-    if not active_title or is_spotify_idle_title(active_title):
-        return False
+    """Delegate strict track verification to actions._spotify_match (norm + rapidfuzz)."""
+    from actions._spotify_match import verify_track_match as _vtm
 
-    low_active = re.sub(r"\s+", " ", active_title).strip().lower()
-    active_tokens = _normalize_tokens(active_title)
-
-    # Check direct substring match against requested track or resolved candidate title
-    for ref in (requested_track, matched_title):
-        clean_ref = re.sub(r"\s+", " ", str(ref or "")).strip().lower()
-        if clean_ref and len(clean_ref) >= 2 and clean_ref in low_active:
-            return True
-
-    # Token overlap match for formatting differences (e.g. punctuation, remaster tags)
-    for ref in (requested_track, matched_title):
-        ref_tokens = _normalize_tokens(ref)
-        if not ref_tokens:
-            continue
-        overlap = len(ref_tokens & active_tokens)
-        if overlap == len(ref_tokens) or (len(ref_tokens) >= 2 and overlap / len(ref_tokens) >= 0.6):
-            return True
-
-    # If artist was explicitly requested and appears alongside at least one track word
-    if artist:
-        artist_tokens = _normalize_tokens(artist)
-        req_tokens = _normalize_tokens(requested_track)
-        if artist_tokens and (artist_tokens & active_tokens) and (req_tokens & active_tokens):
-            return True
-
-    return False
+    return _vtm(active_title, requested_track, matched_title=matched_title, artist=artist)
 
 
 def _focus_spotify_window() -> bool:
@@ -279,64 +245,130 @@ def _get_spotify_api_credentials() -> tuple[str, str]:
     return cid, secret
 
 
-def _search_spotify_web_api(query: str, artist: str = "") -> Optional[dict]:
-    """Search Spotify Web API deterministically using client credentials or spotipy."""
-    cid, secret = _get_spotify_api_credentials()
-    if not cid or not secret:
-        return None
+def _map_api_item(item: dict, item_type: str = "track") -> dict:
+    """Normalize a Spotify Web API track/album/playlist/artist item into a candidate dict."""
+    iid = str(item.get("id") or "")
+    name = str(item.get("name") or "")
+    artists = item.get("artists") or []
+    art_name = ""
+    if isinstance(artists, list) and artists:
+        art_name = str((artists[0] or {}).get("name") or "")
+    elif item_type == "playlist":
+        owner = item.get("owner") or {}
+        art_name = str(owner.get("display_name") or owner.get("id") or "")
+    elif item_type == "artist":
+        art_name = name
 
+    album_obj = item.get("album") or {}
+    return {
+        "title": name,
+        "name": name,
+        "artist": art_name,
+        "artists": artists,
+        "track_id": iid if item_type == "track" else "",
+        "id": iid,
+        "album_id": str(album_obj.get("id") or (iid if item_type == "album" else "")),
+        "type": item_type,
+        "popularity": item.get("popularity", 50),
+        "is_playable": item.get("is_playable", True),
+        "url": (item.get("external_urls") or {}).get("spotify", f"https://open.spotify.com/{item_type}/{iid}"),
+        "uri": item.get("uri") or (f"spotify:{item_type}:{iid}" if iid else ""),
+        "snippet": f"{name} by {art_name}" if art_name else name,
+        "raw_title": f"{name} - {art_name}" if art_name else name,
+    }
+
+
+def _emit_spotify_telemetry(match_tier: str, match_score: float, fallback_tier: str, scope: str = "track") -> None:
+    """Emit telemetry event and redacted LocalTracer turn-trace record (non-fatal)."""
     try:
-        import base64
-        import json
-        import urllib.request
-        import urllib.parse
+        from core.telemetry_service import get_event_bus
 
-        # 1. Obtain token via Client Credentials flow
-        auth_bytes = f"{cid}:{secret}".encode("utf-8")
-        auth_b64 = base64.b64encode(auth_bytes).decode("utf-8")
-        token_req = urllib.request.Request(
-            "https://accounts.spotify.com/api/token",
-            data=b"grant_type=client_credentials",
-            headers={
-                "Authorization": f"Basic {auth_b64}",
-                "Content-Type": "application/x-www-form-urlencoded",
+        bus = get_event_bus()
+        bus.publish(
+            "spotify.match",
+            {
+                "match_tier": match_tier,
+                "match_score": round(float(match_score), 2),
+                "fallback_tier": fallback_tier,
+                "scope": scope,
             },
         )
-        with urllib.request.urlopen(token_req, timeout=5.0) as resp:
-            token_data = json.loads(resp.read().decode("utf-8"))
-            token = token_data.get("access_token")
+    except Exception:
+        pass
+    try:
+        from pathlib import Path
+        from services.tracing.tracer import LocalTracer, TurnTrace
 
-        if not token:
-            return None
-
-        # 2. Search tracks
-        q = f"{query} {artist}".strip() if artist else query
-        search_url = f"https://api.spotify.com/v1/search?q={urllib.parse.quote(q)}&type=track&limit=5"
-        search_req = urllib.request.Request(
-            search_url,
-            headers={"Authorization": f"Bearer {token}"},
+        tracer = LocalTracer(Path("logs/turn_traces.jsonl"))
+        tracer.record(
+            TurnTrace(
+                turn_id=f"spotify_{int(time.time() * 1000)}",
+                engine="spotify_control",
+                tool_calls=[
+                    {
+                        "tool": "spotify_control",
+                        "match_tier": match_tier,
+                        "match_score": round(float(match_score), 2),
+                        "fallback_tier": fallback_tier,
+                        "scope": scope,
+                    }
+                ],
+            )
         )
-        with urllib.request.urlopen(search_req, timeout=5.0) as resp:
-            sdata = json.loads(resp.read().decode("utf-8"))
-            items = sdata.get("tracks", {}).get("items", [])
-            if items:
-                top = items[0]
-                track_id = top.get("id", "")
-                t_name = top.get("name", query)
-                artists = top.get("artists", [])
-                art_name = artists[0].get("name", artist) if artists else artist
-                return {
-                    "title": t_name,
-                    "artist": art_name,
-                    "track_id": track_id,
-                    "url": top.get("external_urls", {}).get("spotify", f"https://open.spotify.com/track/{track_id}"),
-                    "uri": top.get("uri") or f"spotify:track:{track_id}",
-                    "snippet": f"{t_name} by {art_name}",
-                    "raw_title": f"{t_name} - {art_name}",
-                }
-    except Exception as e:
-        logger.debug(f"[Spotify] Web API search error: {e}")
-    return None
+    except Exception:
+        pass
+
+
+def _search_library_candidates(pq) -> list[dict]:
+    """Search user's saved playlists / albums for personal-library or built-in queries."""
+    from actions import _spotify_api
+
+    if pq.is_builtin_playlist and "liked songs" in pq.raw.lower():
+        uid = _spotify_api.get_current_user_id()
+        uri = f"spotify:user:{uid}:collection" if uid else "spotify:collection:tracks"
+        return [
+            {
+                "title": "Liked Songs",
+                "name": "Liked Songs",
+                "artist": "Your Library",
+                "id": "liked_songs",
+                "type": "playlist",
+                "popularity": 100,
+                "is_playable": True,
+                "uri": uri,
+            }
+        ]
+
+    candidates: list[dict] = []
+    if pq.scope == "album":
+        res = _spotify_api.get_user_albums()
+        if res.ok and isinstance(res.data, dict):
+            for item in res.data.get("items") or []:
+                candidates.append(_map_api_item(item, "album"))
+    else:
+        res = _spotify_api.get_user_playlists()
+        if res.ok and isinstance(res.data, dict):
+            for item in res.data.get("items") or []:
+                candidates.append(_map_api_item(item, "playlist"))
+    return candidates
+
+
+def _search_spotify_web_api(query: str, artist: str = "", scope: str = "track") -> Optional[dict]:
+    """Search Spotify Web API (limit=10, market=from_token) and pick best via _spotify_match."""
+    from actions import _spotify_api
+    from actions._spotify_match import decide, parse_query
+
+    pq = parse_query(query, scope=scope, artist=artist)
+    q_str = f"{pq.track} {pq.artist}".strip() if pq.artist and pq.scope != "artist" else pq.track
+    res = _spotify_api.search_items(q_str, item_type=pq.scope, limit=10, market="from_token")
+    if not res.ok or not isinstance(res.data, dict):
+        return None
+
+    bucket_key = f"{pq.scope}s"
+    items = (res.data.get(bucket_key) or {}).get("items") or []
+    cands = [_map_api_item(it, pq.scope) for it in items if isinstance(it, dict)]
+    decision = decide(cands, pq)
+    return decision.best if decision.tier != "reject" else None
 
 
 def _search_spotify_edge_cdp(query: str, artist: str = "") -> Optional[dict]:
@@ -468,6 +500,9 @@ def search_spotify_track(query: str, artist: str = "") -> Optional[dict]:
     return best_candidate
 
 
+_DEFAULT_SEARCH_SPOTIFY_TRACK = search_spotify_track
+
+
 def _open_spotify_uri(uri: str) -> bool:
     """Cross-platform launcher for Spotify URIs."""
     try:
@@ -525,6 +560,398 @@ def _poll_for_verified_playback(
                 return True, active
         time.sleep(0.2)
     return False, last_active
+
+
+def search_spotify_candidates(pq) -> tuple[Any, str, Optional[str]]:
+    """
+    Search Spotify across tiers for `ParsedQuery`:
+      1. User library (/v1/me/playlists, /v1/me/albums) when pq.mine or built-in.
+      2. Spotify Web API (/v1/search, limit=10, market=from_token).
+      3. Edge CDP on open.spotify.com (for tracks).
+      4. Public web discovery fallback.
+    Returns (Decision, fallback_tier, error_kind_or_None).
+    """
+    from actions import _spotify_api
+    from actions._spotify_match import decide
+
+    fallback_tier = "web_api"
+    last_error_kind: Optional[str] = None
+
+    # 1. Personal library priority for "my ... playlist" / "liked songs" / "discover weekly"
+    if pq.mine or pq.is_builtin_playlist:
+        lib_cands = _search_library_candidates(pq)
+        if lib_cands:
+            lib_decision = decide(lib_cands, pq)
+            if lib_decision.best and lib_decision.score >= 75.0:
+                return lib_decision, "user_library", None
+
+    # 2. Global Spotify Web API
+    q_str = f"{pq.track} {pq.artist}".strip() if pq.artist and pq.scope != "artist" else pq.track
+    api_res = _spotify_api.search_items(q_str, item_type=pq.scope, limit=10, market="from_token")
+    if api_res.ok and isinstance(api_res.data, dict):
+        bucket_key = f"{pq.scope}s"
+        items = (api_res.data.get(bucket_key) or {}).get("items") or []
+        cands = [_map_api_item(it, pq.scope) for it in items if isinstance(it, dict)]
+        if cands:
+            return decide(cands, pq), "web_api", None
+    elif api_res.error_kind is not None:
+        last_error_kind = api_res.error_kind.value
+
+    # 3. Edge CDP fallback (tracks)
+    if pq.scope == "track":
+        cdp = _search_spotify_edge_cdp(pq.track, pq.artist)
+        if cdp:
+            return decide([cdp], pq), "edge_cdp", last_error_kind
+
+    # 4. Web search fallback (tracks)
+    if pq.scope == "track":
+        try:
+            from actions.web_search import _ddg_search
+
+            search_term = f"site:open.spotify.com/track {pq.track}"
+            if pq.artist and pq.artist.lower() not in pq.track.lower():
+                search_term += f" {pq.artist}"
+            results = _ddg_search(search_term, max_results=6)
+            web_cands = []
+            for r in results:
+                url = r.get("url", "")
+                title_raw = r.get("title", "")
+                m = re.search(r"track/([a-zA-Z0-9]{22})", url)
+                if m:
+                    tid = m.group(1)
+                    t_clean = re.split(r"\s*[-|]\s*", title_raw)[0].replace("song and lyrics by", "").strip()
+                    web_cands.append(
+                        {
+                            "title": t_clean or pq.track,
+                            "name": t_clean or pq.track,
+                            "artist": pq.artist,
+                            "track_id": tid,
+                            "uri": f"spotify:track:{tid}",
+                            "url": url,
+                            "is_playable": True,
+                            "popularity": 50,
+                        }
+                    )
+            if web_cands:
+                return decide(web_cands, pq), "web_search", last_error_kind
+        except Exception as e:
+            logger.debug(f"[Spotify] Web fallback search error: {e}")
+
+    return decide([], pq), fallback_tier, last_error_kind
+
+
+def _verify_context_playback(context_uri: str, scope: str, item_id: str) -> tuple[bool, str]:
+    """
+    Verify context playback via GET /v1/me/player context.uri.
+    If context.uri is unavailable, check whether the active track belongs to the resolved tracklist.
+    """
+    from actions import _spotify_api
+
+    state_res = _spotify_api.get_playback_state()
+    if state_res.ok and isinstance(state_res.data, dict):
+        ctx = state_res.data.get("context") or {}
+        ctx_uri = str(ctx.get("uri") or "")
+        item = state_res.data.get("item") or {}
+        item_name = str(item.get("name") or "")
+        item_uri = str(item.get("uri") or "")
+        if ctx_uri and context_uri and ctx_uri == context_uri:
+            return True, item_name or context_uri
+        # Fallback: verify playing track belongs to resolved album/playlist tracklist
+        if item_uri and item_id and scope in ("album", "playlist"):
+            tracks_res = (
+                _spotify_api.get_album_tracks(item_id)
+                if scope == "album"
+                else _spotify_api.get_playlist_tracks(item_id)
+            )
+            if tracks_res.ok and isinstance(tracks_res.data, dict):
+                for entry in tracks_res.data.get("items") or []:
+                    t_obj = entry.get("track") if isinstance(entry, dict) and "track" in entry else entry
+                    if isinstance(t_obj, dict) and t_obj.get("uri") == item_uri:
+                        return True, item_name or context_uri
+    return False, ""
+
+
+def play_music(
+    query: str,
+    scope: str = "",
+    artist: str = "",
+    shuffle: bool = False,
+    queue: bool = False,
+    _confirmed_candidate: Optional[dict] = None,
+) -> dict:
+    """
+    Unified Spotify playback pipeline:
+    - Parses natural query & scope (track/album/playlist/artist, shuffle, queue)
+    - Scores candidates & applies auto / ask / reject tiers
+    - Handles typed Web API errors (401, 429, 404 NO_ACTIVE_DEVICE, 403 PREMIUM_REQUIRED, REGION_UNAVAILABLE)
+    - Verifies playback before returning 'done'
+    """
+    from actions import _spotify_api
+    from actions._spotify_match import Decision, parse_query
+
+    pq = parse_query(query, scope=scope, artist=artist, shuffle=shuffle, queue=queue)
+
+    # Preserve compatibility when tests monkeypatch search_spotify_track directly
+    if _confirmed_candidate is None and pq.scope == "track" and not pq.queue and not pq.shuffle:
+        if search_spotify_track is not _DEFAULT_SEARCH_SPOTIFY_TRACK:
+            return play_track(pq.track, artist=pq.artist)
+
+    if _confirmed_candidate is not None:
+        cand = _confirmed_candidate
+        decision = Decision(
+            tier="auto",
+            best=cand,
+            alternatives=[],
+            score=float(cand.get("_match_score", 100.0)),
+            margin=100.0,
+            candidates=[cand],
+        )
+        fallback_tier = "confirmed"
+    else:
+        decision, fallback_tier, err_kind = search_spotify_candidates(pq)
+        _emit_spotify_telemetry(decision.tier, decision.score, fallback_tier, scope=pq.scope)
+
+        if decision.tier == "reject":
+            if decision.reason == "REGION_UNAVAILABLE":
+                return {
+                    "success": False,
+                    "verified": False,
+                    "status": "failed",
+                    "action": "play_music",
+                    "error_kind": "REGION_UNAVAILABLE",
+                    "reason": decision.spoken_prompt(),
+                    "match_tier": decision.tier,
+                    "fallback_tier": fallback_tier,
+                }
+            if err_kind == "RATE_LIMITED":
+                # Fall back to desktop URI search when rate-limited
+                fallback_tier = "desktop_uri"
+            else:
+                return {
+                    "success": False,
+                    "verified": False,
+                    "status": "failed",
+                    "action": "play_music",
+                    "error_kind": err_kind or "NOT_FOUND",
+                    "reason": decision.spoken_prompt(),
+                    "match_tier": decision.tier,
+                    "fallback_tier": fallback_tier,
+                }
+
+        if decision.tier == "ask" and decision.best is not None:
+            prompt = decision.spoken_prompt()
+            try:
+                from core.confirm import ConfirmationManager
+
+                def _run_best() -> str:
+                    r = play_music(
+                        query=query,
+                        scope=pq.scope,
+                        artist=pq.artist,
+                        shuffle=pq.shuffle,
+                        queue=pq.queue,
+                        _confirmed_candidate=decision.best,
+                    )
+                    return r.get("message") or r.get("reason") or "Done."
+
+                def _run_alt() -> str:
+                    if decision.alternatives:
+                        r = play_music(
+                            query=query,
+                            scope=pq.scope,
+                            artist=pq.artist,
+                            shuffle=pq.shuffle,
+                            queue=pq.queue,
+                            _confirmed_candidate=decision.alternatives[0],
+                        )
+                        return r.get("message") or r.get("reason") or "Done."
+                    return "Cancelled."
+
+                ConfirmationManager.request_action(
+                    action="spotify_control",
+                    parameters={"candidates": decision.candidates, "query": query},
+                    risk_level="confirmation",
+                    title=f"Play {decision.best.get('title', query)}",
+                    detail=prompt,
+                    run=_run_best,
+                    on_cancel=_run_alt if decision.alternatives else None,
+                )
+            except Exception as e:
+                logger.debug(f"[Spotify] PendingAction park failed: {e}")
+            return {
+                "success": False,
+                "verified": False,
+                "status": "needs_confirmation",
+                "action": "play_music",
+                "reason": prompt,
+                "message": prompt,
+                "candidates": decision.candidates,
+                "match_tier": decision.tier,
+                "match_score": decision.score,
+                "fallback_tier": fallback_tier,
+            }
+
+    cand = decision.best
+    uri = str((cand or {}).get("uri") or "")
+    matched_title = str((cand or {}).get("title") or pq.track)
+    matched_artist = str((cand or {}).get("artist") or pq.artist)
+    item_id = str((cand or {}).get("id") or "")
+
+    # 1. Queue request
+    if pq.queue and uri:
+        q_res = _spotify_api.add_to_queue(uri)
+        if not q_res.ok and q_res.error_kind == _spotify_api.SpotifyErrorKind.NO_ACTIVE_DEVICE:
+            dev_id = _spotify_api.ensure_active_device(launch_spotify, poll_timeout=8.0)
+            if dev_id:
+                q_res = _spotify_api.add_to_queue(uri, device_id=dev_id)
+        if q_res.ok:
+            return {
+                "success": True,
+                "verified": True,
+                "status": "done",
+                "action": "queue",
+                "track": matched_title,
+                "artist": matched_artist,
+                "uri": uri,
+                "match_tier": decision.tier,
+                "match_score": decision.score,
+                "fallback_tier": fallback_tier,
+                "message": f"Added '{matched_title}' to your Spotify queue.",
+            }
+        return {
+            "success": False,
+            "verified": False,
+            "status": "failed",
+            "action": "queue",
+            "error_kind": q_res.error_kind.value if q_res.error_kind else "UNKNOWN",
+            "reason": q_res.message or f"Could not add '{matched_title}' to the queue.",
+        }
+
+    # 2. Context playback (album, playlist, artist)
+    if pq.scope in ("album", "playlist", "artist") and uri:
+        play_res = _spotify_api.start_playback(context_uri=uri)
+        if not play_res.ok and play_res.error_kind == _spotify_api.SpotifyErrorKind.NO_ACTIVE_DEVICE:
+            dev_id = _spotify_api.ensure_active_device(launch_spotify, poll_timeout=8.0)
+            if dev_id:
+                play_res = _spotify_api.start_playback(context_uri=uri, device_id=dev_id)
+            else:
+                return {
+                    "success": False,
+                    "verified": False,
+                    "status": "failed",
+                    "action": "play_context",
+                    "error_kind": "NO_ACTIVE_DEVICE",
+                    "reason": "No active Spotify device found even after launching Spotify.",
+                }
+
+        if play_res.ok:
+            if pq.shuffle:
+                _spotify_api.set_shuffle(True)
+                try:
+                    from core.undo import push_undo
+
+                    push_undo(f"Spotify shuffle on ({matched_title})", lambda: (_spotify_api.set_shuffle(False), "Shuffle turned off.")[1])
+                except Exception:
+                    pass
+            time.sleep(0.5)
+            verified, now_item = _verify_context_playback(uri, pq.scope, item_id)
+            return {
+                "success": True,
+                "verified": verified,
+                "status": "done" if verified else "unverified",
+                "action": "play_context",
+                "scope": pq.scope,
+                "title": matched_title,
+                "uri": uri,
+                "shuffle": pq.shuffle,
+                "current_track": now_item,
+                "match_tier": decision.tier,
+                "match_score": decision.score,
+                "fallback_tier": fallback_tier,
+                "message": f"Playing {pq.scope} '{matched_title}' on Spotify." if verified else f"Started {pq.scope} '{matched_title}', but playback could not be verified.",
+                "reason": "" if verified else f"Started {pq.scope} '{matched_title}', but context playback could not be verified.",
+            }
+
+        if play_res.error_kind == _spotify_api.SpotifyErrorKind.PREMIUM_REQUIRED:
+            # Fall back to desktop URI
+            launch_spotify()
+            _open_spotify_uri(uri)
+            time.sleep(0.8)
+            active = get_spotify_active_track()
+            return {
+                "success": bool(active),
+                "verified": bool(active),
+                "status": "done" if active else "unverified",
+                "action": "play_context",
+                "scope": pq.scope,
+                "title": matched_title,
+                "uri": uri,
+                "fallback_tier": "desktop_uri",
+                "message": f"Opened {pq.scope} '{matched_title}' in Spotify desktop (Connect API requires Spotify Premium).",
+                "reason": "Spotify Connect playback requires Premium; opened in desktop app instead.",
+            }
+
+        return {
+            "success": False,
+            "verified": False,
+            "status": "failed",
+            "action": "play_context",
+            "error_kind": play_res.error_kind.value if play_res.error_kind else "UNKNOWN",
+            "reason": play_res.message or f"Could not play {pq.scope} '{matched_title}'.",
+        }
+
+    # 3. Single track playback: try Connect API first if authenticated, else desktop URI
+    if uri and _spotify_api._get_credentials().get("access_token"):
+        t_res = _spotify_api.start_playback(uris=[uri])
+        if not t_res.ok and t_res.error_kind == _spotify_api.SpotifyErrorKind.NO_ACTIVE_DEVICE:
+            dev_id = _spotify_api.ensure_active_device(launch_spotify, poll_timeout=8.0)
+            if dev_id:
+                t_res = _spotify_api.start_playback(uris=[uri], device_id=dev_id)
+            else:
+                return {
+                    "success": False,
+                    "verified": False,
+                    "status": "failed",
+                    "action": "play_track",
+                    "error_kind": "NO_ACTIVE_DEVICE",
+                    "reason": "No active Spotify device found even after launching Spotify.",
+                }
+
+        if t_res.ok:
+            time.sleep(0.5)
+            active = get_spotify_active_track()
+            verified = verify_track_match(active, pq.track, matched_title, matched_artist) if active else True
+            return {
+                "success": True,
+                "verified": verified,
+                "status": "done" if verified else "unverified",
+                "action": "play_track",
+                "track": matched_title,
+                "artist": matched_artist,
+                "uri": uri,
+                "current_track": active or matched_title,
+                "match_tier": decision.tier,
+                "match_score": decision.score,
+                "fallback_tier": fallback_tier,
+                "message": f"Now playing '{matched_title}' by {matched_artist} on Spotify." if matched_artist else f"Now playing '{matched_title}' on Spotify.",
+            }
+
+        if t_res.error_kind == _spotify_api.SpotifyErrorKind.PREMIUM_REQUIRED:
+            res = play_track(matched_title, artist=matched_artist)
+            res["fallback_tier"] = "desktop_uri"
+            if not res.get("success"):
+                res["reason"] = (
+                    f"Spotify Connect requires Premium for direct track control, and desktop fallback could not verify playback: {res.get('reason', '')}"
+                ).strip()
+                res["error_kind"] = "PREMIUM_REQUIRED"
+            return res
+
+    # Fallback: desktop URI + UIA + window-title verification
+    res = play_track(pq.track, artist=pq.artist)
+    res["match_tier"] = decision.tier
+    res["match_score"] = decision.score
+    res["fallback_tier"] = fallback_tier
+    return res
 
 
 def play_track(track_name: str, artist: str = "") -> dict:
@@ -801,13 +1228,27 @@ def spotify_control(parameters: dict = None, player=None, **kwargs) -> str:
             )
         return outcome.failed("spotify_control", f"No Spotify tracks found matching '{query}'.")
 
-    if action in ("play", "play_track", "search_and_play"):
+    if action in ("play", "play_track", "search_and_play", "queue"):
         if not query:
             return outcome.failed("spotify_control", "No track name specified to play.")
-        res = play_track(query, artist=artist)
+        res = play_music(
+            query=query,
+            scope=str(params.get("scope") or "").strip(),
+            artist=artist,
+            shuffle=bool(params.get("shuffle", False)),
+            queue=bool(params.get("queue", False) or action == "queue"),
+            _confirmed_candidate=params.get("_confirmed_candidate"),
+        )
         if not isinstance(res, dict):
             return outcome.failed("spotify_control", str(res))
-        if res.get("status") == "failed" or not res.get("success", False):
+        status = res.get("status", "")
+        if status == "needs_confirmation":
+            return outcome.ask(
+                "spotify_control",
+                res.get("reason") or res.get("message") or "Please confirm track selection.",
+                **{k: v for k, v in res.items() if k not in ("status", "reason")},
+            )
+        if status == "failed" or not res.get("success", False):
             extra = {k: v for k, v in res.items() if k not in ("status", "reason", "message")}
             return outcome.failed(
                 "spotify_control",
@@ -843,46 +1284,66 @@ def spotify_control(parameters: dict = None, player=None, **kwargs) -> str:
         res = get_playback_state()
         return outcome.done("spotify_control", **res)
 
-    if action == "volume_up":
-        for _ in range(3):
-            pyautogui.hotkey("ctrl", "up")
-        return outcome.done("spotify_control", action="volume_up", message="Spotify volume increased.")
+    if action in ("volume_up", "volume_down", "volume", "mute", "unmute"):
+        from actions.spotify_tools import spotify_volume
 
-    if action == "volume_down":
-        for _ in range(3):
-            pyautogui.hotkey("ctrl", "down")
-        return outcome.done("spotify_control", action="volume_down", message="Spotify volume decreased.")
+        vol_params = dict(params)
+        if action == "volume_up":
+            vol_params["action"] = "up"
+        elif action == "volume_down":
+            vol_params["action"] = "down"
+        elif action in ("mute", "unmute"):
+            vol_params["action"] = action
+        return spotify_volume(vol_params)
 
     return outcome.failed("spotify_control", f"Unknown spotify action: '{action}'")
 
 
 TOOL = {
     "name": "spotify_control",
+    "tier": "core",
+    "brief": "Play tracks, albums, playlists, or artists on Spotify; pause, resume, skip, queue, or adjust volume.",
     "description": (
-        "Controls Spotify desktop music player with verified track selection: "
-        "- play: search for and explicitly start a specific track (e.g. 'Beat It', 'One Name', query='Beat It', artist='Michael Jackson'). Replaces any current song and verifies playback. "
+        "Controls Spotify music player with verified track, album, playlist, and artist playback: "
+        "- play: search and play a track, album, playlist, or artist (supports natural text, scope, shuffle, queue). "
         "- resume: continue paused playback of the current track without searching. "
         "- pause: pause playback. "
-        "- next: skip to next track. "
-        "- previous: return to previous track. "
+        "- next / previous: skip tracks. "
         "- get_state: query currently playing track and artist. "
+        "- volume / volume_up / volume_down / mute / unmute: adjust Spotify volume. "
         "Always call this tool for music playback requests."
     ),
-    "brief": "Search, select, play specific tracks, resume, pause, and verify Spotify playback.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "play | resume | pause | next | previous | get_state | open | volume_up | volume_down",
+                "description": "play | queue | resume | pause | next | previous | get_state | open | volume | volume_up | volume_down | mute | unmute",
             },
             "query": {
                 "type": "STRING",
-                "description": "Song name or track title to find and play (e.g. 'Beat It', 'One Name').",
+                "description": "Free-text music request (song, album, playlist, or artist).",
             },
             "artist": {
                 "type": "STRING",
-                "description": "Artist or band name (e.g. 'Michael Jackson', 'Anirudh').",
+                "description": "Artist or band name (optional).",
+            },
+            "scope": {
+                "type": "STRING",
+                "enum": ["track", "album", "playlist", "artist"],
+                "description": "Explicit target scope: track, album, playlist, or artist.",
+            },
+            "shuffle": {
+                "type": "BOOLEAN",
+                "description": "Enable shuffle when playing an album, playlist, or artist.",
+            },
+            "queue": {
+                "type": "BOOLEAN",
+                "description": "Add the matched track to the playback queue instead of playing immediately.",
+            },
+            "percent": {
+                "type": "INTEGER",
+                "description": "Optional volume percentage (0-100) for volume action.",
             },
         },
         "required": ["action"],

@@ -177,7 +177,7 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "spotify_now_playing": READ_ONLY,
     "spotify_volume": NORMAL,
     "spotify_like": NORMAL,
-    "spotify_playlist": NORMAL,
+    "spotify_playlist": SENSITIVE,
     "chatgpt_ask": SENSITIVE,
     "chatgpt_continue": SENSITIVE,
     "chatgpt_read_last": READ_ONLY,

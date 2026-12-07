@@ -670,6 +670,15 @@ class LiveVoiceMixin:
             notify_speech_activity(bool(value))
         except Exception:
             pass
+        try:
+            from actions._spotify_volume import duck as _sp_duck, restore as _sp_restore
+
+            if value:
+                _sp_duck()
+            else:
+                _sp_restore()
+        except Exception:
+            pass
         if value:
             self._tail_until = 0.0
         else:
@@ -791,6 +800,12 @@ class LiveVoiceMixin:
                 from core.ducking import restore_background_audio
 
                 restore_background_audio()
+            except Exception:
+                pass
+            try:
+                from actions._spotify_volume import restore as _sp_restore
+
+                _sp_restore()
             except Exception:
                 pass
             # The words we were about to mouth are never going to be spoken now.

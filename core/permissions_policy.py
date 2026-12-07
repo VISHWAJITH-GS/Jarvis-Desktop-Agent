@@ -18,6 +18,12 @@ DEFAULT_POLICIES: dict[str, str] = {
     "get_date": "allow",
     "open_app": "allow",
     "set_volume": "allow",
+    "spotify_control": "allow",
+    "spotify_search_play": "allow",
+    "spotify_now_playing": "allow",
+    "spotify_volume": "allow",
+    "spotify_like": "allow",
+    "spotify_playlist": "confirm",
     "gmail_status": "allow",
     "weather_report": "allow",
     "web_search": "allow",
@@ -59,6 +65,10 @@ _ACTION_POLICIES: dict[str, dict[str, str]] = {
         "restart": "deny",
         "reboot": "deny",
         "power_off": "deny",
+    },
+    "spotify_playlist": {
+        "create": "confirm",
+        "add": "confirm",
     },
 }
 

@@ -1103,6 +1103,16 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         except IllegalTransitionError:
             nxt = target
         self._session_state = nxt
+        try:
+            from core.domain.engine import SessionState
+            from actions._spotify_volume import duck as _sp_duck, restore as _sp_restore
+
+            if nxt in (SessionState.LISTENING, SessionState.SPEAKING):
+                _sp_duck()
+            elif nxt in (SessionState.IDLE, SessionState.SLEEPING):
+                _sp_restore()
+        except Exception:
+            pass
         self._event_bus.publish(
             "session.state",
             {"from": prev.value, "to": nxt.value},
