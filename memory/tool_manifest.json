@@ -2335,43 +2335,9 @@
       ]
     },
     "actions/leetcode_assistant.py": {
-      "mtime": 1795929006.396137,
-      "size": 19164,
-      "tools": [
-        {
-          "behavior": null,
-          "brief": "Context-aware LeetCode mentor: progressive hints, approaches, code debugging, and complexity analysis.",
-          "description": "Context-aware LeetCode coding assistant. Capabilities: - hint: progressive hints without revealing the full solution ('Give me a hint for this problem'). - approach: explains possible approaches from brute-force to optimal ('What approach should I use?'). - debug: inspects user's code, finds mistakes, and explains failing test cases ('Why is my code failing?', 'Find the mistake in my solution'). - complexity: explains time and space complexity ('Explain the time complexity'). - edge_cases: generates subtle test cases and edge cases ('Give me another test case'). Automatically identifies the active LeetCode problem from the browser window.",
-          "file": "leetcode_assistant.py",
-          "handler_name": "leetcode_assistant",
-          "name": "leetcode_assistant",
-          "parameters": {
-            "properties": {
-              "action": {
-                "description": "hint | approach | debug | complexity | edge_cases",
-                "type": "STRING"
-              },
-              "code": {
-                "description": "Optional user code snippet to inspect or debug.",
-                "type": "STRING"
-              },
-              "language": {
-                "description": "Programming language (e.g. 'Python3', 'Java', 'C++', 'JavaScript').",
-                "type": "STRING"
-              },
-              "problem": {
-                "description": "Optional LeetCode problem name or title (e.g. 'Two Sum', 'Valid Anagram'). Automatically detected if omitted.",
-                "type": "STRING"
-              }
-            },
-            "required": [],
-            "type": "OBJECT"
-          },
-          "permission": "read_only",
-          "scheduling": null,
-          "tier": null
-        }
-      ]
+      "mtime": 1796633117.4675329,
+      "size": 26589,
+      "tools": []
     },
     "actions/media_control.py": {
       "mtime": 1795929006.396137,
@@ -3448,6 +3414,11 @@
           "tier": null
         }
       ]
+    },
+    "actions/student_briefing.py": {
+      "mtime": 1796634758.661495,
+      "size": 2002,
+      "tools": []
     },
     "actions/system_monitor.py": {
       "mtime": 1796192252.9897325,

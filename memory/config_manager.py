@@ -2278,24 +2278,71 @@ _STARTUP_ACTION_DEFAULTS = {
     "greeting": True,
     "news": True,
     "task_reminder": True,
+    "classroom_assessments": True,
+    "check_gmail": True,
+    "gmail_accounts": ["vishwajithgs006@gmail.com", "vishwajithgs@student.tce.edu", "vishwajiithofficial@gmail.com"],
+}
+
+GOOGLE_ACCOUNTS_METADATA = {
+    "vishwajithgs006@gmail.com": {"role": "personal", "access": "browser"},
+    "vishwajithgs@student.tce.edu": {"role": "student", "access": "apis"},
+    "vishwajiithofficial@gmail.com": {"role": "professional", "access": "apis"},
 }
 
 
-def get_startup_actions_config() -> dict[str, bool]:
-    """Return startup action toggles (greeting, news, task_reminder)."""
-    out = dict(_STARTUP_ACTION_DEFAULTS)
-    for k in _STARTUP_ACTION_DEFAULTS:
-        val = get_plugin_setting("startup_actions", k, _STARTUP_ACTION_DEFAULTS[k])
-        out[k] = bool(val)
+def get_startup_actions_config() -> dict[str, Any]:
+    """Return startup action toggles and selected Gmail accounts."""
+    out: dict[str, Any] = dict(_STARTUP_ACTION_DEFAULTS)
+    for k, default in _STARTUP_ACTION_DEFAULTS.items():
+        val = get_plugin_setting("startup_actions", k, default)
+        if k == "gmail_accounts":
+            out[k] = list(val) if isinstance(val, list) else list(default)
+        else:
+            out[k] = bool(val)
     return out
 
 
 def save_startup_actions_config(values: dict[str, Any]) -> None:
-    """Persist startup action toggles."""
+    """Persist startup action toggles and selected Gmail accounts."""
     if not isinstance(values, dict):
         raise ValueError("startup_actions must be a dict")
     current = get_startup_actions_config()
     for k in _STARTUP_ACTION_DEFAULTS:
         if k in values:
-            current[k] = bool(values[k])
+            if k == "gmail_accounts":
+                current[k] = list(values[k]) if isinstance(values[k], list) else []
+            else:
+                current[k] = bool(values[k])
     save_plugin_config("startup_actions", current)
+
+
+_STARTUP_BRIEFING_DEFAULTS = {
+    "enabled": True,
+    "accounts": ["personal", "vishwajithgs@student.tce.edu"],
+    "lms_url": "https://classroom.google.com",
+    "sections": ["assessments", "events", "mail", "news"],
+    "timeout_s": 12.0,
+    "max_items_per_section": 3,
+    "event_window_days": 7,
+}
+
+
+def get_startup_briefing_config() -> dict[str, Any]:
+    """Return startup_briefing configuration with defaults."""
+    out = dict(_STARTUP_BRIEFING_DEFAULTS)
+    for k, default in _STARTUP_BRIEFING_DEFAULTS.items():
+        val = get_plugin_setting("startup_briefing", k, default)
+        if val is not None:
+            out[k] = val
+    return out
+
+
+def save_startup_briefing_config(values: dict[str, Any]) -> None:
+    """Persist startup_briefing configuration."""
+    if not isinstance(values, dict):
+        raise ValueError("startup_briefing must be a dict")
+    current = get_startup_briefing_config()
+    for k in _STARTUP_BRIEFING_DEFAULTS:
+        if k in values:
+            current[k] = values[k]
+    save_plugin_config("startup_briefing", current)
