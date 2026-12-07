@@ -84,6 +84,12 @@
       "[data-testid=\"search-input\"]",
       "input[role=\"searchbox\"]",
       "input[data-testid=\"search-input\"]"
+    ],
+    "play_button": [
+      "[data-testid=\"top-result-card\"] button[data-testid=\"play-button\"]",
+      "button[data-testid=\"play-button\"]",
+      "[data-testid=\"tracklist-row\"] button[aria-label*=\"Play\"]",
+      "div[data-testid=\"tracklist-row\"]"
     ]
   },
   "chatgpt": {
