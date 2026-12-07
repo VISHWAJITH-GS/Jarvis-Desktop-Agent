@@ -3322,29 +3322,51 @@
       ]
     },
     "actions/spotify_control.py": {
-      "mtime": 1795929006.4034219,
-      "size": 31489,
+      "mtime": 1796657305.250911,
+      "size": 51165,
       "tools": [
         {
           "behavior": null,
-          "brief": "Search, select, play specific tracks, resume, pause, and verify Spotify playback.",
-          "description": "Controls Spotify desktop music player with verified track selection: - play: search for and explicitly start a specific track (e.g. 'Beat It', 'One Name', query='Beat It', artist='Michael Jackson'). Replaces any current song and verifies playback. - resume: continue paused playback of the current track without searching. - pause: pause playback. - next: skip to next track. - previous: return to previous track. - get_state: query currently playing track and artist. Always call this tool for music playback requests.",
+          "brief": "Play tracks, albums, playlists, or artists on Spotify; pause, resume, skip, queue, or adjust volume.",
+          "description": "Controls Spotify music player with verified track, album, playlist, and artist playback: - play: search and play a track, album, playlist, or artist (supports natural text, scope, shuffle, queue). - resume: continue paused playback of the current track without searching. - pause: pause playback. - next / previous: skip tracks. - get_state: query currently playing track and artist. - volume / volume_up / volume_down / mute / unmute: adjust Spotify volume. Always call this tool for music playback requests.",
           "file": "spotify_control.py",
           "handler_name": "spotify_control",
           "name": "spotify_control",
           "parameters": {
             "properties": {
               "action": {
-                "description": "play | resume | pause | next | previous | get_state | open | volume_up | volume_down",
+                "description": "play | queue | resume | pause | next | previous | get_state | open | volume | volume_up | volume_down | mute | unmute",
                 "type": "STRING"
               },
               "artist": {
-                "description": "Artist or band name (e.g. 'Michael Jackson', 'Anirudh').",
+                "description": "Artist or band name (optional).",
                 "type": "STRING"
               },
+              "percent": {
+                "description": "Optional volume percentage (0-100) for volume action.",
+                "type": "INTEGER"
+              },
               "query": {
-                "description": "Song name or track title to find and play (e.g. 'Beat It', 'One Name').",
+                "description": "Free-text music request (song, album, playlist, or artist).",
                 "type": "STRING"
+              },
+              "queue": {
+                "description": "Add the matched track to the playback queue instead of playing immediately.",
+                "type": "BOOLEAN"
+              },
+              "scope": {
+                "description": "Explicit target scope: track, album, playlist, or artist.",
+                "enum": [
+                  "track",
+                  "album",
+                  "playlist",
+                  "artist"
+                ],
+                "type": "STRING"
+              },
+              "shuffle": {
+                "description": "Enable shuffle when playing an album, playlist, or artist.",
+                "type": "BOOLEAN"
               }
             },
             "required": [
@@ -3354,17 +3376,17 @@
           },
           "permission": "normal",
           "scheduling": null,
-          "tier": null
+          "tier": "core"
         }
       ]
     },
     "actions/spotify_tools.py": {
-      "mtime": 1796193263.4033444,
-      "size": 13320,
+      "mtime": 1796657289.6790998,
+      "size": 21394,
       "tools": [
         {
           "behavior": null,
-          "brief": null,
+          "brief": "Search and play a Spotify track, album, artist, or playlist.",
           "description": "Fast deep-link search and play on Spotify Web / desktop. Plays tracks, albums, artists, or playlists.",
           "file": "spotify_tools.py",
           "handler_name": "spotify_search_play",
@@ -3393,11 +3415,11 @@
           },
           "permission": "normal",
           "scheduling": null,
-          "tier": null
+          "tier": "core"
         },
         {
           "behavior": null,
-          "brief": null,
+          "brief": "Read the currently playing Spotify track and state.",
           "description": "Read the currently playing track title, artist, and playback state from Spotify.",
           "file": "spotify_tools.py",
           "handler_name": "spotify_now_playing",
@@ -3408,34 +3430,51 @@
           },
           "permission": "read_only",
           "scheduling": null,
-          "tier": null
+          "tier": "core"
         },
         {
           "behavior": null,
-          "brief": null,
-          "description": "Set Spotify playback volume level (0-100).",
+          "brief": "Set, adjust, mute, or read Spotify volume (0-100 or natural text).",
+          "description": "Set or adjust Spotify playback volume (0-100, relative up/down, mute/unmute, or natural text like 'half volume').",
           "file": "spotify_tools.py",
           "handler_name": "spotify_volume",
           "name": "spotify_volume",
           "parameters": {
             "properties": {
+              "action": {
+                "description": "Volume action.",
+                "enum": [
+                  "set",
+                  "up",
+                  "down",
+                  "mute",
+                  "unmute",
+                  "get"
+                ],
+                "type": "STRING"
+              },
               "level": {
+                "description": "Alias for percent (0-100).",
+                "type": "INTEGER"
+              },
+              "percent": {
                 "description": "Volume percentage (0-100).",
                 "type": "INTEGER"
+              },
+              "query": {
+                "description": "Natural-language volume command (e.g. 'turn it up a bit', 'half volume').",
+                "type": "STRING"
               }
             },
-            "required": [
-              "level"
-            ],
             "type": "OBJECT"
           },
           "permission": "normal",
           "scheduling": null,
-          "tier": null
+          "tier": "core"
         },
         {
           "behavior": null,
-          "brief": null,
+          "brief": "Save or unsave the currently playing track in Your Library.",
           "description": "Save or unsave the currently playing track to Your Library.",
           "file": "spotify_tools.py",
           "handler_name": "spotify_like",
@@ -3446,12 +3485,12 @@
           },
           "permission": "normal",
           "scheduling": null,
-          "tier": null
+          "tier": "core"
         },
         {
           "behavior": null,
-          "brief": null,
-          "description": "Manage Spotify playlists: 'create', 'add', 'remove', 'open', 'delete'. Deleting is GATED.",
+          "brief": "Create a Spotify playlist or add a track to a playlist (requires confirmation).",
+          "description": "Manage Spotify playlists: 'create' a new playlist or 'add' a track to an existing playlist.",
           "file": "spotify_tools.py",
           "handler_name": "spotify_playlist",
           "name": "spotify_playlist",
@@ -3461,15 +3500,16 @@
                 "description": "Playlist action.",
                 "enum": [
                   "create",
-                  "add",
-                  "remove",
-                  "open",
-                  "delete"
+                  "add"
                 ],
                 "type": "STRING"
               },
               "name": {
                 "description": "Playlist name.",
+                "type": "STRING"
+              },
+              "track": {
+                "description": "Track name to add (for 'add' action).",
                 "type": "STRING"
               }
             },
@@ -3479,9 +3519,9 @@
             ],
             "type": "OBJECT"
           },
-          "permission": "normal",
+          "permission": "sensitive",
           "scheduling": null,
-          "tier": null
+          "tier": "core"
         }
       ]
     },

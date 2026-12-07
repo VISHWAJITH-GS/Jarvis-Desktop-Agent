@@ -25,7 +25,7 @@ from memory.config_manager import redact_secret, save_plugin_config
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/calendar.readonly",
-    "https://www.googleapis.com/auth/tasks.readonly",
+    "https://www.googleapis.com/auth/tasks",
 ]
 
 CREDENTIALS_FILE = BASE_DIR / "credentials.json"

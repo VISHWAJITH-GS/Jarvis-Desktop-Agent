@@ -17,19 +17,23 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent.parent
 TOKEN_FILE = BASE_DIR / "token.json"
 
+TASKS_READONLY_SCOPE = "https://www.googleapis.com/auth/tasks.readonly"
+TASKS_WRITE_SCOPE = "https://www.googleapis.com/auth/tasks"
+
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/calendar.readonly",
-    "https://www.googleapis.com/auth/tasks.readonly",
+    TASKS_READONLY_SCOPE,
 ]
 
 
-def get_google_credentials() -> Tuple[Optional[Credentials], Optional[str]]:
+def get_google_credentials(scopes: Optional[list[str]] = None) -> Tuple[Optional[Credentials], Optional[str]]:
     """Load and refresh Google OAuth2 credentials from token.json or config."""
+    target_scopes = list(scopes) if scopes else list(SCOPES)
     creds: Optional[Credentials] = None
     try:
         if TOKEN_FILE.exists():
-            creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
+            creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), target_scopes)
         else:
             cfg = get_plugin_config("google_oauth") or {}
             client_id = str(cfg.get("client_id", "")).strip()
@@ -42,7 +46,7 @@ def get_google_credentials() -> Tuple[Optional[Credentials], Optional[str]]:
                     token_uri="https://oauth2.googleapis.com/token",
                     client_id=client_id,
                     client_secret=client_secret,
-                    scopes=SCOPES,
+                    scopes=target_scopes,
                 )
 
         if creds is None:
@@ -69,9 +73,13 @@ def get_google_credentials() -> Tuple[Optional[Credentials], Optional[str]]:
         return None, f"Failed to load Google credentials: {safe_err}"
 
 
-def build_google_service(api_name: str, version: str) -> Tuple[Optional[Any], Optional[str]]:
+def build_google_service(
+    api_name: str,
+    version: str,
+    scopes: Optional[list[str]] = None,
+) -> Tuple[Optional[Any], Optional[str]]:
     """Build a Google API client service for the given API name and version."""
-    creds, err = get_google_credentials()
+    creds, err = get_google_credentials(scopes=scopes)
     if err or creds is None:
         return None, err or "Missing Google credentials."
     try:
