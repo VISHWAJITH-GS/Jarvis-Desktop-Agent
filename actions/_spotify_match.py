@@ -119,6 +119,7 @@ class ParsedQuery:
     raw: str
     track: str
     artist: str = ""
+    album: str = ""
     scope: str = "track"  # track | album | playlist | artist
     mine: bool = False
     shuffle: bool = False
@@ -153,8 +154,9 @@ def parse_query(
         det_shuffle = True
         work = re.sub(r"^shuffle\s+", "", work, flags=re.IGNORECASE).strip()
 
-    # Strip leading "play "
+    # Strip leading "play " and trailing "in spotify" / "on spotify"
     work = re.sub(r"^play\s+", "", work, flags=re.IGNORECASE).strip()
+    work = re.sub(r"\s+(?:in|on)\s+spotify$", "", work, flags=re.IGNORECASE).strip()
 
     # Detect personal library cues
     if re.search(r"\bmy\b", work, re.IGNORECASE):
@@ -191,12 +193,18 @@ def parse_query(
     if det_scope == "artist":
         cleaned = re.sub(r"^(?:songs|music|tracks)\s+by\s+", "", cleaned, flags=re.IGNORECASE).strip()
 
-    # Extract "X by Y" if artist not explicitly supplied
+    # Extract "X by Y" or "X from Y" if artist/album not explicitly supplied
+    det_album = ""
     if not det_artist and det_scope in ("track", "album"):
-        m = re.match(r"^(.+?)\s+\bby\b\s+(.+)$", cleaned, flags=re.IGNORECASE)
-        if m:
-            cleaned = m.group(1).strip()
-            det_artist = m.group(2).strip()
+        m_by = re.match(r"^(.+?)\s+\bby\b\s+(.+)$", cleaned, flags=re.IGNORECASE)
+        if m_by:
+            cleaned = m_by.group(1).strip()
+            det_artist = m_by.group(2).strip()
+    if det_scope == "track":
+        m_from = re.match(r"^(.+?)\s+\bfrom\b\s+(?:the\s+(?:movie|album|film)\s+)?(.+)$", cleaned, flags=re.IGNORECASE)
+        if m_from:
+            cleaned = m_from.group(1).strip()
+            det_album = m_from.group(2).strip()
 
     if det_scope == "artist" and not det_artist:
         det_artist = cleaned
@@ -207,6 +215,7 @@ def parse_query(
         raw=raw,
         track=cleaned or raw,
         artist=det_artist,
+        album=det_album,
         scope=det_scope if det_scope in ("track", "album", "playlist", "artist") else "track",
         mine=det_mine,
         shuffle=det_shuffle,
@@ -263,6 +272,13 @@ def score_candidate(cand: dict[str, Any], pq: ParsedQuery) -> float:
     except Exception:
         pop_val = 50.0
     score = base_score + (pop_val / 100.0) * 10.0
+
+    # Album / movie context bonus when user specified "from <album/movie>"
+    if pq.album:
+        alb_norm = norm(pq.album)
+        cand_context = norm(f"{title_raw} {cand.get('album_name', '')} {cand.get('snippet', '')}")
+        if alb_norm and alb_norm in cand_context:
+            score += 8.0
 
     # Variant bonus vs. noise penalty
     cand_variants = _extract_variants(title_raw)

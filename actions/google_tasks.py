@@ -108,10 +108,15 @@ def google_tasks(parameters: dict | None = None, **kwargs) -> ActionResult:
         except Exception as exc:
             safe_err = redact_secret(str(exc))
             logger.error("Google Tasks create_task failed: %s", safe_err)
+            if "insufficient" in safe_err.lower() and ("scope" in safe_err.lower() or "permission" in safe_err.lower()):
+                return ActionResult.blocked(
+                    "google_tasks",
+                    "Google Tasks write permission is missing from token.json. "
+                    "Run 'python tools/google_auth.py' to re-authorize with Google Tasks write access.",
+                )
             return ActionResult.failed(
                 "google_tasks",
                 f"Failed to create Google Task: {safe_err}",
-                error=safe_err,
             )
 
     try:
@@ -180,7 +185,6 @@ def google_tasks(parameters: dict | None = None, **kwargs) -> ActionResult:
         return ActionResult.failed(
             "google_tasks",
             f"Failed to read Google Tasks: {safe_err}",
-            error=safe_err,
         )
 
 

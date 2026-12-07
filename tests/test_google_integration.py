@@ -102,3 +102,19 @@ def test_google_tasks_create_task_validation_and_errors():
     with patch("actions.google_tasks.build_google_service", return_value=(None, "Not authorized")):
         res_blk = google_tasks.google_tasks({"action": "create_task", "title": "Call Alex"})
     assert res_blk.status == "blocked"
+
+    # Blocked cleanly when token.json has insufficient scopes (403)
+    mock_service.tasks.return_value.insert.return_value.execute.side_effect = RuntimeError(
+        "HttpError 403: Request had insufficient authentication scopes (insufficientPermissions)"
+    )
+    with patch("actions.google_tasks.build_google_service", return_value=(mock_service, None)):
+        res_scope = google_tasks.google_tasks({"action": "create_task", "title": "Call Alex"})
+    assert res_scope.status == "blocked"
+    assert "google_auth.py" in res_scope.message
+
+    # Failed cleanly on generic API error (no ActionResult.failed TypeError)
+    mock_service.tasks.return_value.insert.return_value.execute.side_effect = RuntimeError("Backend 500")
+    with patch("actions.google_tasks.build_google_service", return_value=(mock_service, None)):
+        res_fail = google_tasks.google_tasks({"action": "create_task", "title": "Call Alex"})
+    assert res_fail.status == "failed"
+    assert "Backend 500" in res_fail.message

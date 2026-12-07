@@ -2194,29 +2194,38 @@
       ]
     },
     "actions/google_tasks.py": {
-      "mtime": 1796219901.6597476,
-      "size": 4817,
+      "mtime": 1796661045.5547304,
+      "size": 9105,
       "tools": [
         {
           "behavior": null,
-          "brief": "Read task lists and tasks from Google Tasks.",
-          "description": "Read-only Google Tasks tool to list task lists and tasks.",
+          "brief": "List task lists, list tasks, or create a new task in Google Tasks.",
+          "description": "Google Tasks integration to list task lists, list tasks, and create new tasks with title and due date.",
           "file": "google_tasks.py",
           "handler_name": "google_tasks",
           "name": "google_tasks",
           "parameters": {
             "properties": {
               "action": {
-                "description": "Read-only action to perform (default: list_tasks).",
+                "description": "Action to perform (default: list_tasks).",
                 "enum": [
                   "list_tasks",
-                  "list_tasklists"
+                  "list_tasklists",
+                  "create_task"
                 ],
+                "type": "STRING"
+              },
+              "due_date": {
+                "description": "Optional due date in YYYY-MM-DD or ISO-8601 format (for create_task).",
                 "type": "STRING"
               },
               "max_results": {
                 "description": "Maximum number of items to return (1-100, default: 20).",
                 "type": "INTEGER"
+              },
+              "notes": {
+                "description": "Optional task notes (for create_task).",
+                "type": "STRING"
               },
               "show_completed": {
                 "description": "Whether to include completed tasks (default: false).",
@@ -2224,6 +2233,10 @@
               },
               "tasklist_id": {
                 "description": "Task list ID (default: '@default').",
+                "type": "STRING"
+              },
+              "title": {
+                "description": "Task title (required for create_task).",
                 "type": "STRING"
               }
             },
@@ -3322,8 +3335,8 @@
       ]
     },
     "actions/spotify_control.py": {
-      "mtime": 1796657305.250911,
-      "size": 51165,
+      "mtime": 1796660964.6153846,
+      "size": 54319,
       "tools": [
         {
           "behavior": null,

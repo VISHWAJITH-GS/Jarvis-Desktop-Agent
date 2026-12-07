@@ -34,6 +34,11 @@ def test_parse_query_scope_routing():
     assert pq4.mine is True
     assert pq4.is_builtin_playlist is True
 
+    pq5 = parse_query("play putaapu gang from jailer 2 in spotify")
+    assert pq5.scope == "track"
+    assert pq5.track == "putaapu gang"
+    assert pq5.album == "jailer 2"
+
 
 def test_tiers_auto_ask_reject_and_empty():
     pq = parse_query("Blinding Lights", artist="The Weeknd")

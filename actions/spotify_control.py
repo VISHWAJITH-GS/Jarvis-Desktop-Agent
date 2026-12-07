@@ -201,21 +201,42 @@ def _focus_spotify_window() -> bool:
     return False
 
 
+def _is_hwnd_hung(hwnd: int) -> bool:
+    """Return True if a Windows HWND is reported as hung/unresponsive."""
+    if not _IS_WINDOWS or not hwnd:
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.IsHungAppWindow(hwnd))
+    except Exception:
+        return False
+
+
 def launch_spotify() -> bool:
-    """Launch or focus Spotify application."""
+    """Launch or focus Spotify application and verify a responsive window appears."""
     if is_spotify_running():
-        if _focus_spotify_window():
-            return True
+        hwnd = _find_spotify_hwnd()
+        if hwnd and not _is_hwnd_hung(hwnd):
+            if _focus_spotify_window():
+                return True
+        elif hwnd and _is_hwnd_hung(hwnd):
+            logger.warning("[Spotify] Existing Spotify window is unresponsive.")
+            return False
 
     try:
         if _IS_WINDOWS:
             subprocess.run(["cmd.exe", "/c", "start", "", "spotify:"], **_WIN_HIDE, timeout=5)
-            time.sleep(1.5)
-            return True
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
+                time.sleep(0.3)
+                hwnd = _find_spotify_hwnd()
+                if hwnd and not _is_hwnd_hung(hwnd):
+                    return True
+            return False
         else:
             subprocess.Popen(["spotify"], **_WIN_HIDE)
             time.sleep(1.5)
-            return True
+            return is_spotify_running()
     except Exception as e:
         logger.debug(f"[Spotify] Launch error: {e}")
         return False
@@ -268,6 +289,7 @@ def _map_api_item(item: dict, item_type: str = "track") -> dict:
         "track_id": iid if item_type == "track" else "",
         "id": iid,
         "album_id": str(album_obj.get("id") or (iid if item_type == "album" else "")),
+        "album_name": str(album_obj.get("name") or ""),
         "type": item_type,
         "popularity": item.get("popularity", 50),
         "is_playable": item.get("is_playable", True),
@@ -586,7 +608,12 @@ def search_spotify_candidates(pq) -> tuple[Any, str, Optional[str]]:
                 return lib_decision, "user_library", None
 
     # 2. Global Spotify Web API
-    q_str = f"{pq.track} {pq.artist}".strip() if pq.artist and pq.scope != "artist" else pq.track
+    q_parts = [pq.track]
+    if pq.album:
+        q_parts.append(pq.album)
+    if pq.artist and pq.scope != "artist":
+        q_parts.append(pq.artist)
+    q_str = " ".join(p for p in q_parts if p).strip()
     api_res = _spotify_api.search_items(q_str, item_type=pq.scope, limit=10, market="from_token")
     if api_res.ok and isinstance(api_res.data, dict):
         bucket_key = f"{pq.scope}s"
@@ -609,6 +636,8 @@ def search_spotify_candidates(pq) -> tuple[Any, str, Optional[str]]:
             from actions.web_search import _ddg_search
 
             search_term = f"site:open.spotify.com/track {pq.track}"
+            if pq.album and pq.album.lower() not in pq.track.lower():
+                search_term += f" {pq.album}"
             if pq.artist and pq.artist.lower() not in pq.track.lower():
                 search_term += f" {pq.artist}"
             results = _ddg_search(search_term, max_results=6)
@@ -625,6 +654,7 @@ def search_spotify_candidates(pq) -> tuple[Any, str, Optional[str]]:
                             "title": t_clean or pq.track,
                             "name": t_clean or pq.track,
                             "artist": pq.artist,
+                            "snippet": r.get("snippet", ""),
                             "track_id": tid,
                             "uri": f"spotify:track:{tid}",
                             "url": url,
@@ -726,6 +756,57 @@ def play_music(
             if err_kind == "RATE_LIMITED":
                 # Fall back to desktop URI search when rate-limited
                 fallback_tier = "desktop_uri"
+            elif err_kind == "AUTH_EXPIRED" and pq.scope == "track":
+                # No Spotify Web API credentials configured and web search had no confident match:
+                # let Spotify Desktop's own fuzzy search handle it directly.
+                fallback_tier = "desktop_search"
+                if launch_spotify():
+                    active_before = get_spotify_active_track()
+                    search_q = " ".join(p for p in (pq.track, pq.album, pq.artist) if p).strip()
+                    _open_spotify_uri(f"spotify:search:{urllib.parse.quote(search_q)}")
+                    time.sleep(0.8)
+                    _focus_spotify_window()
+                    if not _try_click_uia_play_button():
+                        _send_media_key("enter")
+                    is_v, active_after = _poll_for_verified_playback(pq.track, "", pq.artist, timeout_s=2.0)
+                    if is_v:
+                        return {
+                            "success": True,
+                            "verified": True,
+                            "status": "done",
+                            "action": "play_track",
+                            "track": pq.track,
+                            "artist": pq.artist,
+                            "current_track": active_after,
+                            "match_tier": "desktop_search",
+                            "fallback_tier": "desktop_search",
+                            "message": f"Now playing '{active_after}' on Spotify.",
+                        }
+                    if active_after and active_after != active_before:
+                        return {
+                            "success": True,
+                            "verified": False,
+                            "status": "unverified",
+                            "action": "play_track",
+                            "track": pq.track,
+                            "current_track": active_after,
+                            "match_tier": "desktop_search",
+                            "fallback_tier": "desktop_search",
+                            "reason": f"Searched Spotify Desktop for '{search_q}'; now playing '{active_after}'.",
+                        }
+                return {
+                    "success": False,
+                    "verified": False,
+                    "status": "failed",
+                    "action": "play_music",
+                    "error_kind": "AUTH_EXPIRED",
+                    "reason": (
+                        f"Opened Spotify search for '{pq.track}', but playback could not be started or verified "
+                        "(add Spotify API credentials in config/api_keys.json for exact track matching)."
+                    ),
+                    "match_tier": decision.tier,
+                    "fallback_tier": fallback_tier,
+                }
             else:
                 return {
                     "success": False,
