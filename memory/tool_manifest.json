@@ -4648,6 +4648,59 @@
         }
       ]
     },
+    "plugins/issue_todo.py": {
+      "mtime": 1796738093.8923068,
+      "size": 8135,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": null,
+          "description": "Log, list, resolve, or clear issues in JARVIS's persistent issue to-do list. Call this automatically with action='add' whenever you detect that something is broken, failing, unresponsive, or not working properly (e.g. a tool error, app crash, or missing feature), or when the user asks to view, complete, or clear the issue to-do list.",
+          "file": "issue_todo.py",
+          "name": "issue_todo",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "One of: 'add', 'list', 'resolve', 'clear'. Defaults to 'list'.",
+                "type": "STRING"
+              },
+              "component": {
+                "description": "Affected tool, app, or module name, e.g. 'spotify_control' (for 'add').",
+                "type": "STRING"
+              },
+              "details": {
+                "description": "Detailed error message, symptom, or reproduction context (for 'add').",
+                "type": "STRING"
+              },
+              "include_resolved": {
+                "description": "Whether 'list' should include resolved issues. Defaults to false.",
+                "type": "BOOLEAN"
+              },
+              "issue_id": {
+                "description": "Numeric ID of the issue to resolve (for 'resolve').",
+                "type": "INTEGER"
+              },
+              "severity": {
+                "description": "Issue severity: 'low', 'medium', 'high', or 'critical'. Defaults to 'medium'.",
+                "type": "STRING"
+              },
+              "title": {
+                "description": "Short summary of the broken item or issue (for 'add' or 'resolve').",
+                "type": "STRING"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "OBJECT"
+          },
+          "permissions": null,
+          "scheduling": null,
+          "settings": null,
+          "tier": null
+        }
+      ]
+    },
     "plugins/mcp_client.py": {
       "mtime": 1795929006.5030167,
       "size": 5376,

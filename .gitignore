@@ -34,6 +34,7 @@ credentials.json
 memory/long_term.json
 memory/*.db
 memory/productivity.json*
+memory/issue_todo.json*
 memory/research/
 
 # ── Python build noise ────────────────────────────────────────────────────────

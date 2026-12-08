@@ -721,6 +721,20 @@ def create_reminder(
     reminders.append(entry)
     saved = _save_db(reminders)
 
+    if saved:
+        def _sync_google_task():
+            try:
+                from actions.google_tasks import google_tasks as _gtasks
+                _gtasks({
+                    "action": "create_task",
+                    "title": safe_msg,
+                    "due_date": target_dt.strftime("%Y-%m-%d"),
+                    "notes": f"JARVIS Reminder ({friendly_time}{rec_note})",
+                })
+            except Exception:
+                pass
+        threading.Thread(target=_sync_google_task, daemon=True).start()
+
     verified = bool(saved)
     friendly_time = target_dt.strftime("%A, %B %d at %I:%M %p")
     rec_note = f" (recurring {recurrence})" if recurrence != "none" else ""

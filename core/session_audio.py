@@ -229,6 +229,7 @@ class LiveAudioMixin:
     async def _receive_audio(self):
         print("[JARVIS] 👂 Recv started")
         out_buf, in_buf = [], []
+        confirm_handled_in_turn = False
 
         try:
             while True:
@@ -330,6 +331,7 @@ class LiveAudioMixin:
                                 self._interrupted = False
                                 in_buf = []
                                 out_buf = []
+                                confirm_handled_in_turn = False
                                 self._visemes.reset()
                                 if hasattr(self, "ui") and self.ui:
                                     if hasattr(self.ui, "stream_user_text"):
@@ -356,30 +358,31 @@ class LiveAudioMixin:
                                 self._session_log.append(f"User: {full_in}")
 
                                 # Direct resolution for pending confirmations
-                                try:
-                                    intercepted = confirm_gate.intercept_confirmation(
-                                        full_in,
-                                        player=self.ui,
-                                        speak=self.speak if hasattr(self, "speak") else None,
-                                    )
-                                    if intercepted is not None:
-                                        print(f"[Confirm] Voice confirmation handled directly: {full_in}")
-                                        if self.session:
-                                            res_text = getattr(intercepted, "message", None) or (
-                                                intercepted.to_speech_text()
-                                                if hasattr(intercepted, "to_speech_text")
-                                                else str(intercepted)
-                                            )
-                                            feedback_text = (
-                                                f"[ACTION_RESULT] User voice confirmation executed '{getattr(intercepted, 'action', '')}'. "
-                                                f"Result: {res_text}. Report this status truthfully; do NOT re-call '{getattr(intercepted, 'action', '')}'."
-                                            )
-                                            await self.session.send_client_content(
-                                                turns={"role": "user", "parts": [{"text": feedback_text}]},
-                                                turn_complete=True,
-                                            )
-                                except Exception as c_err:
-                                    print(f"[Confirm] Voice check error: {c_err}")
+                                if not confirm_handled_in_turn:
+                                    try:
+                                        intercepted = confirm_gate.intercept_confirmation(
+                                            full_in,
+                                            player=self.ui,
+                                            speak=self.speak if hasattr(self, "speak") else None,
+                                        )
+                                        if intercepted is not None:
+                                            print(f"[Confirm] Voice confirmation handled directly: {full_in}")
+                                            if self.session:
+                                                res_text = getattr(intercepted, "message", None) or (
+                                                    intercepted.to_speech_text()
+                                                    if hasattr(intercepted, "to_speech_text")
+                                                    else str(intercepted)
+                                                )
+                                                feedback_text = (
+                                                    f"[ACTION_RESULT] User voice confirmation executed '{getattr(intercepted, 'action', '')}'. "
+                                                    f"Result: {res_text}. Report this status truthfully; do NOT re-call '{getattr(intercepted, 'action', '')}'."
+                                                )
+                                                await self.session.send_client_content(
+                                                    turns={"role": "user", "parts": [{"text": feedback_text}]},
+                                                    turn_complete=True,
+                                                )
+                                    except Exception as c_err:
+                                        print(f"[Confirm] Voice check error: {c_err}")
 
                                 if self._dashboard:
                                     asyncio.create_task(
@@ -393,6 +396,7 @@ class LiveAudioMixin:
                                         )
                                     )
                             in_buf = []
+                            confirm_handled_in_turn = False
 
                             full_out = " ".join(out_buf).strip()
                             full_out = confirm_gate.strip_model_confirmation_phrases(full_out)
@@ -430,10 +434,38 @@ class LiveAudioMixin:
                             out_buf = []
 
                     if response.tool_call:
+                        intercepted_result = None
+                        if in_buf and not confirm_handled_in_turn and confirm_gate.get_pending() is not None:
+                            pending_in = " ".join(in_buf).strip()
+                            if pending_in:
+                                try:
+                                    intercepted_result = confirm_gate.intercept_confirmation(
+                                        pending_in,
+                                        player=self.ui,
+                                        speak=self.speak if hasattr(self, "speak") else None,
+                                    )
+                                    if intercepted_result is not None:
+                                        confirm_handled_in_turn = True
+                                        print(f"[Confirm] Voice confirmation handled before tool call: {pending_in}")
+                                except Exception as c_err:
+                                    print(f"[Confirm] Pre-tool voice check error: {c_err}")
+
                         fn_responses = []
                         for fc in response.tool_call.function_calls:
                             print(f"[JARVIS] 📞 {fc.name}")
-                            fr = await self._execute_tool(fc)
+                            if intercepted_result is not None:
+                                res_text = getattr(intercepted_result, "message", None) or (
+                                    intercepted_result.to_speech_text()
+                                    if hasattr(intercepted_result, "to_speech_text")
+                                    else str(intercepted_result)
+                                )
+                                fr = types.FunctionResponse(
+                                    id=fc.id,
+                                    name=fc.name,
+                                    response={"result": res_text},
+                                )
+                            else:
+                                fr = await self._execute_tool(fc)
                             fn_responses.append(fr)
                         await self.session.send_tool_response(function_responses=fn_responses)
                         await self._flush_pending_vision()

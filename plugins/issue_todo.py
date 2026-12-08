@@ -147,6 +147,18 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 }
                 issues.append(entry)
                 _save_issues(issues)
+
+                def _sync_google_task():
+                    try:
+                        from actions.google_tasks import google_tasks as _gtasks
+                        _gtasks({
+                            "action": "create_task",
+                            "title": title,
+                            "notes": f"JARVIS To-Do (#{next_id}, {component}, {severity}): {details}".strip(),
+                        })
+                    except Exception:
+                        pass
+                threading.Thread(target=_sync_google_task, daemon=True).start()
                 if player:
                     player.write_log(f"JARVIS: Logged issue #{next_id}: {title}")
                 return f"Added issue #{next_id} to the to-do list: {title}."

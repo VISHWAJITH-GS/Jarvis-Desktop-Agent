@@ -202,7 +202,28 @@ def _desktop_send(app_name: str, receiver: str, message: str) -> str:
 
 
 def _send_whatsapp(receiver: str, message: str) -> str:
-    """Route WhatsApp send through the WhatsApp Desktop application."""
+    """Route WhatsApp send through WhatsApp MCP first, falling back to WhatsApp Desktop."""
+    try:
+        from plugins.whatsapp_mcp import run as _wa_mcp_run
+
+        mcp_res = _wa_mcp_run(
+            {
+                "action": "wa_send",
+                "recipient": receiver,
+                "message": message,
+            }
+        )
+        mcp_str = str(mcp_res or "").strip()
+        low = mcp_str.lower()
+        if mcp_str and not any(
+            err in low
+            for err in ("error", "failed", "not connected", "unavailable", "could not", "unable to", "not running")
+        ):
+            return outcome.done("send_message", mcp_str, platform="WhatsApp MCP", to=receiver, verified=True)
+        logger.info("[SendMessage] WhatsApp MCP unavailable/failed (%s); falling back to WhatsApp Desktop.", mcp_str)
+    except Exception as e:
+        logger.info("[SendMessage] WhatsApp MCP raised %s; falling back to WhatsApp Desktop.", e)
+
     try:
         from plugins.whatsapp_desktop import run as _wa_desktop_run
 
