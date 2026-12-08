@@ -303,10 +303,16 @@ def render_code(payload: DisplayPayload, parent: QWidget | None = None) -> QWidg
 
     copy_btn = _flat_btn("Copy")
 
+    def _reset_copy():
+        try:
+            copy_btn.setText("Copy")
+        except RuntimeError:
+            pass
+
     def _on_copy():
         _copy_to_clipboard(code_text)
         copy_btn.setText("Copied ✓")
-        QTimer.singleShot(1500, lambda: copy_btn.setText("Copy"))
+        QTimer.singleShot(1500, _reset_copy)
 
     copy_btn.clicked.connect(_on_copy)
     bar.addWidget(copy_btn)
