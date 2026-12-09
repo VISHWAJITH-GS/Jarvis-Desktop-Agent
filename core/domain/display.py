@@ -5,7 +5,22 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-Kind = Literal["news", "search", "code", "table", "images", "text"]
+Kind = Literal["news", "search", "code", "table", "images", "emails", "text"]
+
+
+@dataclass(frozen=True)
+class EmailItem:
+    """A structured email item for HUD display."""
+
+    account: str
+    sender_name: str = ""
+    sender_email: str = ""
+    subject: str = "(No Subject)"
+    snippet: str = ""
+    received_at: str = ""
+    unread: bool = False
+    thread_id: str = ""
+    message_id: str = ""
 
 
 @dataclass(frozen=True)

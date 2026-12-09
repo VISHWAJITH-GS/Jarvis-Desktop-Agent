@@ -909,6 +909,27 @@ def list_tasks(store: ProductivityStore, params: dict) -> str:
                     added_any = True
             if added_any:
                 store.save_and_verify(data)
+
+            # Push any local pending tasks not yet in Google Tasks
+            gt_titles = {
+                str(gt.get("title") or "").strip().lower()
+                for gt in (gt_res.data.get("tasks") or [])
+            }
+            for t in data.get("tasks", {}).values():
+                if t.get("status") != "pending" or t.get("source") == "google_tasks":
+                    continue
+                t_title = str(t.get("title") or "").strip()
+                if t_title and t_title.lower() not in gt_titles:
+                    try:
+                        _gtasks({
+                            "action": "create_task",
+                            "title": t_title,
+                            "due_date": str(t.get("due") or "")[:10],
+                            "notes": f"JARVIS Task ({t.get('priority', 'normal')}, {t.get('scope', 'daily')})",
+                        })
+                        gt_titles.add(t_title.lower())
+                    except Exception:
+                        pass
     except Exception:
         pass
     tasks = list(data.get("tasks", {}).values())

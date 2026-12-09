@@ -593,12 +593,21 @@ def render_text(payload: DisplayPayload, parent: QWidget | None = None) -> QWidg
     return _build_prose_widget(text, text, parent)
 
 
+def render_emails(payload: DisplayPayload, parent: QWidget | None = None) -> QWidget:
+    """Render structured email list grouped by account."""
+    from gui.email_list import EmailListWidget
+
+    err = "" if payload.items else (payload.raw if "couldn't" in (payload.raw or "").lower() or "error" in (payload.raw or "").lower() else "")
+    return EmailListWidget(payload.items, error_text=err, parent=parent)
+
+
 RENDERERS: dict[str, Callable[[DisplayPayload, QWidget | None], QWidget]] = {
     "news": render_links,
     "search": render_links,
     "code": render_code,
     "table": render_table,
     "images": render_images,
+    "emails": render_emails,
     "text": render_text,
 }
 

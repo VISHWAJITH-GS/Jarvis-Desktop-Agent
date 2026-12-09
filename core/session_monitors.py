@@ -137,6 +137,91 @@ class LiveMonitorsMixin:
             except Exception as e:
                 print(f"[JARVIS] Startup student briefing skipped: {e}")
 
+        try:
+            def _sync_startup_tasks():
+                try:
+                    from plugins.productivity import get_store, list_tasks
+                    list_tasks(get_store(), {"status": "pending"})
+                except Exception as e:
+                    print(f"[JARVIS] Startup task sync error: {e}")
+                try:
+                    from actions.reminder import list_reminders
+                    list_reminders("upcoming")
+                except Exception as e:
+                    print(f"[JARVIS] Startup reminder sync error: {e}")
+                print("[JARVIS] Startup task & reminder sync complete.")
+            asyncio.get_running_loop().run_in_executor(None, _sync_startup_tasks)
+        except Exception:
+            pass
+
+        if startup_cfg.get("check_gmail", True) and getattr(self, "ui", None):
+            try:
+                selected_accounts = [str(a).strip().lower() for a in (startup_cfg.get("gmail_accounts") or [])]
+
+                def _show_latest_emails():
+                    from core.domain.display import DisplayPayload, EmailItem
+                    from gui.email_list import format_emails_plain_text, normalize_email_items, parse_sender
+
+                    email_items: list[EmailItem] = []
+                    api_accounts = [
+                        a for a in selected_accounts
+                        if a in ("vishwajithgs@student.tce.edu", "vishwajithgs@studentt.tce.edu", "vishwajiithofficial@gmail.com")
+                    ]
+                    for acct in api_accounts:
+                        try:
+                            from actions.gmail_tools import gmail_readonly
+                            res = gmail_readonly({"action": "list_messages", "max_results": 5, "query": "in:inbox", "account": acct})
+                            msgs = (getattr(res, "data", None) or {}).get("messages") or []
+                            for m in msgs[:5]:
+                                s_name, s_email = parse_sender(str(m.get("from") or ""))
+                                email_items.append(
+                                    EmailItem(
+                                        account=acct,
+                                        sender_name=s_name,
+                                        sender_email=s_email,
+                                        subject=str(m.get("subject") or "(No Subject)"),
+                                        snippet=str(m.get("snippet") or ""),
+                                        received_at=str(m.get("date") or m.get("internalDate") or ""),
+                                        unread=bool(m.get("unread", False)),
+                                        thread_id=str(m.get("threadId") or m.get("thread_id") or ""),
+                                        message_id=str(m.get("id") or ""),
+                                    )
+                                )
+                            if msgs:
+                                print(f"[JARVIS] Startup Gmail API ({acct}) fetched {len(msgs[:5])} emails.")
+                        except Exception as e:
+                            print(f"[JARVIS] Startup Gmail API ({acct}) error: {e}")
+
+                    if "vishwajithgs006@gmail.com" in selected_accounts:
+                        try:
+                            from plugins.gmail_status import fetch_gmail_status
+                            ego_res = fetch_gmail_status("in:inbox")
+                            if ego_res and "disabled" not in ego_res.lower():
+                                for ln in [x.strip() for x in ego_res.splitlines() if x.strip()][:5]:
+                                    email_items.append(
+                                        EmailItem(
+                                            account="vishwajithgs006@gmail.com",
+                                            sender_name="Gmail (Ego)",
+                                            subject=ln,
+                                        )
+                                    )
+                        except Exception:
+                            pass
+
+                    if email_items:
+                        raw_txt = format_emails_plain_text(normalize_email_items(email_items))
+                        payload = DisplayPayload(
+                            kind="emails",
+                            title="Latest Emails",
+                            items=email_items,
+                            raw=raw_txt,
+                        )
+                        self.ui.show_content("Latest Emails", raw_txt, payload=payload)
+
+                asyncio.get_running_loop().run_in_executor(None, _show_latest_emails)
+            except Exception:
+                pass
+
         if not startup_cfg.get("greeting", True) and not tech_summary and not task_reminder and not briefing_summary:
             return
 
