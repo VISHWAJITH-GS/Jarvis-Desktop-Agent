@@ -836,6 +836,36 @@ def check_due_reminders(now: Optional[datetime] = None) -> List[dict]:
 def list_reminders(scope: str = "upcoming") -> outcome.ActionResult:
     """List reminders based on scope: upcoming | today | tomorrow | all."""
     reminders = _load_db()
+    try:
+        from actions.google_tasks import google_tasks as _gtasks
+        gt_res = _gtasks({"action": "list_tasks", "max_results": 50})
+        if getattr(gt_res, "success", False) and isinstance(getattr(gt_res, "data", None), dict):
+            existing_msgs = {str(r.get("message") or "").strip().lower() for r in reminders}
+            added_any = False
+            for gt in gt_res.data.get("tasks") or []:
+                gt_title = str(gt.get("title") or "").strip()
+                if not gt_title or gt.get("status") == "completed":
+                    continue
+                if gt_title.lower() not in existing_msgs:
+                    gt_due = str(gt.get("due") or "")[:10]
+                    due_iso = f"{gt_due}T09:00:00" if gt_due else datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+                    reminders.append({
+                        "id": f"gt_{gt.get('id') or uuid.uuid4().hex[:8]}",
+                        "message": gt_title,
+                        "due_time": due_iso,
+                        "recurrence": "none",
+                        "status": "pending",
+                        "created_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+                        "task_name": "",
+                        "scheduled": False,
+                        "source": "google_tasks",
+                    })
+                    existing_msgs.add(gt_title.lower())
+                    added_any = True
+            if added_any:
+                _save_db(reminders)
+    except Exception:
+        pass
     now = datetime.now()
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%S")
     today_date = now.date()
