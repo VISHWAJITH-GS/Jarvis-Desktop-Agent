@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 # Constants
 DEFAULT_DUCK_RATIO = 0.25  # 25% of current application volume
 FADE_DOWN_SECONDS = 0.15  # 150 ms
-FADE_UP_SECONDS = 0.40  # 400 ms
-DEBOUNCE_PAUSE_SECONDS = 0.60  # 600 ms hold across inter-sentence pauses
+FADE_UP_SECONDS = 0.25  # 250 ms
+DEBOUNCE_PAUSE_SECONDS = 0.15  # 150 ms hold across brief inter-sentence pauses
 SPEECH_MIN_DURATION = 0.10  # 100 ms minimum speech before engaging duck
 MAX_DUCK_DURATION = 60.0  # 60 second watchdog timeout
 
@@ -123,6 +123,7 @@ class AudioDucker:
     def force_restore(self) -> None:
         """Immediately restore all attenuated applications."""
         with self._lock:
+            self._speech_active = False
             if self._restore_timer is not None:
                 try:
                     self._restore_timer.cancel()
@@ -453,6 +454,7 @@ class AudioDucker:
             sessions = self._get_all_sessions()
             session_map: Dict[str, object] = {}
             legacy_map: Dict[str, List[object]] = {}
+            name_map: Dict[str, List[object]] = {}
             for ep_id, inst_id, s in sessions:
                 try:
                     proc = s.Process
@@ -462,6 +464,8 @@ class AudioDucker:
                     session_map[key] = s
                     legacy_key = f"{pid}_{pname}"
                     legacy_map.setdefault(legacy_key, []).append(s)
+                    if pname:
+                        name_map.setdefault(pname, []).append(s)
                 except Exception:
                     continue
 
@@ -470,10 +474,14 @@ class AudioDucker:
             for key, info in list(self._snapshot.items()):
                 try:
                     matched_sessions = []
+                    legacy_key = f"{info.get('pid')}_{str(info.get('name') or '').lower()}"
+                    pname_key = str(info.get("name") or "").lower()
                     if key in session_map:
                         matched_sessions = [session_map[key]]
-                    elif key in legacy_map:
-                        matched_sessions = legacy_map[key]
+                    elif legacy_key in legacy_map:
+                        matched_sessions = legacy_map[legacy_key]
+                    elif pname_key and pname_key in name_map:
+                        matched_sessions = name_map[pname_key]
 
                     for s in matched_sessions:
                         sav = getattr(s, "SimpleAudioVolume", None)
@@ -485,8 +493,10 @@ class AudioDucker:
                         orig_vol = float(info.get("orig_vol", 1.0))
                         orig_mute = int(info.get("orig_mute", 0))
 
-                        # Safety check: if user adjusted volume during duck, do not overwrite!
-                        if abs(cur_vol - ducked_vol) > 0.06:
+                        # Skip only if already at/above original volume, or user manually raised it significantly
+                        if cur_vol >= orig_vol - 0.01:
+                            continue
+                        if abs(cur_vol - ducked_vol) > 0.15 and cur_vol > ducked_vol:
                             logger.debug(
                                 "[AudioDucker] User manually adjusted volume for %s; skipping restore.",
                                 info.get("name"),
@@ -550,11 +560,12 @@ class AudioDucker:
             alpha = step / steps
             for sav, start_vol, end_vol in targets:
                 try:
-                    v = start_vol + alpha * (end_vol - start_vol)
+                    v = end_vol if step == steps else (start_vol + alpha * (end_vol - start_vol))
                     sav.SetMasterVolume(max(0.0, min(1.0, v)), None)
                 except Exception:
                     pass
-            time.sleep(dt)
+            if step < steps:
+                time.sleep(dt)
 
     # ── Safety & Process Utilities ───────────────────────────────────────────
 
