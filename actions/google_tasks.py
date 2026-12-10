@@ -46,15 +46,66 @@ def _normalize_due_date(raw_due: str) -> Optional[str]:
         return None
 
 
+def _resolve_tasklist_id(service: Any, tasklist_id: str, tasklist_name: str) -> str:
+    """Resolve a tasklist_name (e.g. 'Reminders') to its Google Tasks list ID, else return tasklist_id."""
+    if not tasklist_name or (tasklist_id and tasklist_id != "@default"):
+        return tasklist_id or "@default"
+    try:
+        res = service.tasklists().list(maxResults=50).execute()
+        target = tasklist_name.strip().lower()
+        for tl in res.get("items") or []:
+            if str(tl.get("title") or "").strip().lower() == target:
+                return str(tl.get("id") or "@default")
+    except Exception:
+        pass
+    return tasklist_id or "@default"
+
+
 def google_tasks(parameters: dict | None = None, **kwargs) -> ActionResult:
     """List Google Tasks / task lists, or create a new task."""
     p = parameters or {}
     action = str(p.get("action") or "list_tasks").strip().lower()
-    if action not in ("list_tasks", "list_tasklists", "create_task"):
+    if action not in ("list_tasks", "list_tasklists", "create_task", "complete_task"):
         return ActionResult.blocked(
             "google_tasks",
-            f"Unsupported action '{action}'. Supported: list_tasks, list_tasklists, create_task.",
+            f"Unsupported action '{action}'. Supported: list_tasks, list_tasklists, create_task, complete_task.",
         )
+
+    if action == "complete_task":
+        task_id = str(p.get("task_id") or "").strip()
+        title = str(p.get("title") or "").strip()
+        tasklist_id = str(p.get("tasklist_id") or "@default").strip() or "@default"
+        tasklist_name = str(p.get("tasklist_name") or "").strip()
+        if not task_id and not title:
+            return ActionResult.failed("google_tasks", "A 'task_id' or 'title' is required to complete a task.")
+
+        service, err = build_google_service("tasks", "v1", scopes=[TASKS_WRITE_SCOPE])
+        if err or service is None:
+            return ActionResult.blocked("google_tasks", err or "Google Tasks is not authorized.")
+        tasklist_id = _resolve_tasklist_id(service, tasklist_id, tasklist_name)
+
+        try:
+            if not task_id:
+                res = service.tasks().list(tasklist=tasklist_id, maxResults=100, showCompleted=False).execute()
+                for item in res.get("items") or []:
+                    if str(item.get("title") or "").strip().lower() == title.lower():
+                        task_id = str(item.get("id") or "")
+                        break
+            if not task_id:
+                return ActionResult.failed("google_tasks", f"Task '{title}' not found in Google Tasks.")
+            updated = service.tasks().patch(
+                tasklist=tasklist_id,
+                task=task_id,
+                body={"status": "completed"},
+            ).execute()
+            return ActionResult.done(
+                "google_tasks",
+                f"Completed Google Task: '{updated.get('title') or title}'.",
+                data={"task": _format_task(updated)},
+            )
+        except Exception as exc:
+            safe_err = redact_secret(str(exc))
+            return ActionResult.failed("google_tasks", f"Failed to complete Google Task: {safe_err}")
 
     if action == "create_task":
         title = str(p.get("title") or "").strip()
@@ -72,11 +123,13 @@ def google_tasks(parameters: dict | None = None, **kwargs) -> ActionResult:
                 )
 
         tasklist_id = str(p.get("tasklist_id") or "@default").strip() or "@default"
+        tasklist_name = str(p.get("tasklist_name") or "").strip()
         notes = str(p.get("notes") or "").strip()
 
         service, err = build_google_service("tasks", "v1", scopes=[TASKS_WRITE_SCOPE])
         if err or service is None:
             return ActionResult.blocked("google_tasks", err or "Google Tasks is not authorized.")
+        tasklist_id = _resolve_tasklist_id(service, tasklist_id, tasklist_name)
 
         body: Dict[str, Any] = {"title": title}
         if due_rfc3339:
@@ -149,6 +202,8 @@ def google_tasks(parameters: dict | None = None, **kwargs) -> ActionResult:
             )
 
         tasklist_id = str(p.get("tasklist_id") or "@default").strip() or "@default"
+        tasklist_name = str(p.get("tasklist_name") or "").strip()
+        tasklist_id = _resolve_tasklist_id(service, tasklist_id, tasklist_name)
         show_completed = bool(p.get("show_completed", False))
         resp = (
             service.tasks()
@@ -156,6 +211,7 @@ def google_tasks(parameters: dict | None = None, **kwargs) -> ActionResult:
                 tasklist=tasklist_id,
                 maxResults=max_results,
                 showCompleted=show_completed,
+                showHidden=show_completed,
             )
             .execute()
         )

@@ -219,16 +219,13 @@ class LiveMonitorsMixin:
 
                     if email_items:
                         raw_txt = format_emails_plain_text(normalize_email_items(email_items))
-                        if hasattr(self.ui, "open_display"):
-                            self.ui.open_display("text", raw_txt, title="Latest Emails")
-                        else:
-                            payload = DisplayPayload(
-                                kind="emails",
-                                title="Latest Emails",
-                                items=email_items,
-                                raw=raw_txt,
-                            )
-                            self.ui.show_content("Latest Emails", raw_txt, payload=payload)
+                        payload = DisplayPayload(
+                            kind="emails",
+                            title="Latest Emails",
+                            items=email_items,
+                            raw=raw_txt,
+                        )
+                        self.ui.show_content("Latest Emails", raw_txt, payload=payload)
 
                 asyncio.get_running_loop().run_in_executor(None, _show_latest_emails)
             except Exception:

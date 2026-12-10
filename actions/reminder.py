@@ -727,6 +727,7 @@ def create_reminder(
                 from actions.google_tasks import google_tasks as _gtasks
                 _gtasks({
                     "action": "create_task",
+                    "tasklist_name": "Reminders",
                     "title": safe_msg,
                     "due_date": target_dt.strftime("%Y-%m-%d"),
                     "notes": f"JARVIS Reminder ({friendly_time}{rec_note})",
@@ -838,15 +839,25 @@ def list_reminders(scope: str = "upcoming") -> outcome.ActionResult:
     reminders = _load_db()
     try:
         from actions.google_tasks import google_tasks as _gtasks
-        gt_res = _gtasks({"action": "list_tasks", "max_results": 50})
+        gt_res = _gtasks({"action": "list_tasks", "tasklist_name": "Reminders", "max_results": 50, "show_completed": True})
         if getattr(gt_res, "success", False) and isinstance(getattr(gt_res, "data", None), dict):
-            existing_msgs = {str(r.get("message") or "").strip().lower() for r in reminders}
-            added_any = False
+            local_by_msg = {str(r.get("message") or "").strip().lower(): r for r in reminders}
+            existing_msgs = set(local_by_msg.keys())
+            changed_any = False
+            gt_titles = set()
             for gt in gt_res.data.get("tasks") or []:
                 gt_title = str(gt.get("title") or "").strip()
-                if not gt_title or gt.get("status") == "completed":
+                if not gt_title:
                     continue
-                if gt_title.lower() not in existing_msgs:
+                low_t = gt_title.lower()
+                gt_titles.add(low_t)
+                if gt.get("status") == "completed":
+                    loc = local_by_msg.get(low_t)
+                    if loc and loc.get("status") == "pending":
+                        loc["status"] = "completed"
+                        changed_any = True
+                    continue
+                if low_t not in existing_msgs:
                     gt_due = str(gt.get("due") or "")[:10]
                     due_iso = f"{gt_due}T09:00:00" if gt_due else datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
                     reminders.append({
@@ -860,9 +871,31 @@ def list_reminders(scope: str = "upcoming") -> outcome.ActionResult:
                         "scheduled": False,
                         "source": "google_tasks",
                     })
-                    existing_msgs.add(gt_title.lower())
-                    added_any = True
-            if added_any:
+                    existing_msgs.add(low_t)
+                    changed_any = True
+                else:
+                    loc = local_by_msg.get(low_t)
+                    if loc and loc.get("status") == "completed" and gt.get("id"):
+                        try:
+                            _gtasks({"action": "complete_task", "tasklist_name": "Reminders", "task_id": gt["id"]})
+                        except Exception:
+                            pass
+            for r in reminders:
+                if r.get("status") == "pending" and r.get("source") != "google_tasks":
+                    r_msg = str(r.get("message") or "").strip()
+                    if r_msg and r_msg.lower() not in gt_titles:
+                        try:
+                            _gtasks({
+                                "action": "create_task",
+                                "tasklist_name": "Reminders",
+                                "title": r_msg,
+                                "due_date": str(r.get("due_time") or "")[:10],
+                                "notes": f"JARVIS Reminder ({r.get('recurrence', 'none')})",
+                            })
+                            gt_titles.add(r_msg.lower())
+                        except Exception:
+                            pass
+            if changed_any:
                 _save_db(reminders)
     except Exception:
         pass
@@ -992,6 +1025,15 @@ def delete_reminder(identifier: str) -> outcome.ActionResult:
     _unschedule_task(target.get("task_name", ""))
     saved = _save_db(reminders)
 
+    if saved and target.get("message"):
+        def _sync_google_delete():
+            try:
+                from actions.google_tasks import google_tasks as _gtasks
+                _gtasks({"action": "complete_task", "tasklist_name": "Reminders", "title": target["message"]})
+            except Exception:
+                pass
+        threading.Thread(target=_sync_google_delete, daemon=True).start()
+
     return outcome.ActionResult(
         status=outcome.STATUS_DONE,
         action="delete_reminder",
@@ -1021,6 +1063,15 @@ def complete_reminder(identifier: str) -> outcome.ActionResult:
     target["completed_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     _unschedule_task(target.get("task_name", ""))
     saved = _save_db(reminders)
+
+    if saved and target.get("message"):
+        def _sync_google_complete():
+            try:
+                from actions.google_tasks import google_tasks as _gtasks
+                _gtasks({"action": "complete_task", "tasklist_name": "Reminders", "title": target["message"]})
+            except Exception:
+                pass
+        threading.Thread(target=_sync_google_complete, daemon=True).start()
 
     return outcome.ActionResult(
         status=outcome.STATUS_DONE,

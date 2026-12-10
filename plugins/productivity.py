@@ -881,18 +881,27 @@ def list_tasks(store: ProductivityStore, params: dict) -> str:
     data = store.load()
     try:
         from actions.google_tasks import google_tasks as _gtasks
-        gt_res = _gtasks({"action": "list_tasks", "max_results": 50})
+        gt_res = _gtasks({"action": "list_tasks", "max_results": 50, "show_completed": True})
         if getattr(gt_res, "success", False) and isinstance(getattr(gt_res, "data", None), dict):
-            existing_titles = {
-                str(t.get("title") or "").strip().lower()
+            local_by_title = {
+                str(t.get("title") or "").strip().lower(): t
                 for t in data.get("tasks", {}).values()
             }
-            added_any = False
+            existing_titles = set(local_by_title.keys())
+            changed_any = False
             for gt in gt_res.data.get("tasks") or []:
                 gt_title = str(gt.get("title") or "").strip()
-                if not gt_title or gt.get("status") == "completed":
+                if not gt_title:
                     continue
-                if gt_title.lower() not in existing_titles:
+                low_t = gt_title.lower()
+                if gt.get("status") == "completed":
+                    loc = local_by_title.get(low_t)
+                    if loc and loc.get("status") == "pending":
+                        loc["status"] = "completed"
+                        loc["completed_at"] = datetime.now().isoformat()
+                        changed_any = True
+                    continue
+                if low_t not in existing_titles:
                     tid = f"gt_{gt.get('id') or uuid.uuid4().hex[:8]}"
                     gt_due = str(gt.get("due") or "")[:10] or None
                     data.setdefault("tasks", {})[tid] = {
@@ -905,9 +914,16 @@ def list_tasks(store: ProductivityStore, params: dict) -> str:
                         "source": "google_tasks",
                         "created_at": datetime.now().isoformat(),
                     }
-                    existing_titles.add(gt_title.lower())
-                    added_any = True
-            if added_any:
+                    existing_titles.add(low_t)
+                    changed_any = True
+                else:
+                    loc = local_by_title.get(low_t)
+                    if loc and loc.get("status") == "completed" and gt.get("id"):
+                        try:
+                            _gtasks({"action": "complete_task", "task_id": gt["id"]})
+                        except Exception:
+                            pass
+            if changed_any:
                 store.save_and_verify(data)
 
             # Push any local pending tasks not yet in Google Tasks
@@ -1052,6 +1068,14 @@ def complete_task(store: ProductivityStore, params: dict) -> str:
         return f"Task '{old_task_snapshot.get('title')}' unmarked from complete."
 
     push_undo(f"complete task '{task['title']}'", _undo_complete)
+
+    def _sync_google_complete():
+        try:
+            from actions.google_tasks import google_tasks as _gtasks
+            _gtasks({"action": "complete_task", "title": task["title"]})
+        except Exception:
+            pass
+    threading.Thread(target=_sync_google_complete, daemon=True).start()
 
     res_facts = {
         "id": task_id,

@@ -201,7 +201,58 @@ class WindowPanelsMixin:
 
             title = payload.title or "BRIEFING"
             self.hud.glance(0.0, -0.85, hold=1.3)
-            self._content_title_lbl.setText(title.replace("//", "-").upper()[:48])
+            new_title_key = title.replace("//", "-").upper()[:48]
+            prev_title_key = self._content_title_lbl.text()
+
+            if self._content_panel.isVisible() and prev_title_key and prev_title_key != new_title_key:
+                # Open a separate floating SEARCH window so existing content is not replaced or squished
+                win = QWidget(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+                win.setObjectName("ExtraSearchWindow")
+                win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+                win.setStyleSheet(
+                    f"#ExtraSearchWindow {{ background: {C.DARK}; border: 1px solid {C.BORDER}; border-radius: 8px; }}"
+                )
+                w_lay = QVBoxLayout(win)
+                w_lay.setContentsMargins(10, 8, 10, 10)
+                w_lay.setSpacing(6)
+
+                hdr = QHBoxLayout()
+                t_lbl = QLabel(f"◆ SEARCH — {new_title_key}", win)
+                t_lbl.setStyleSheet(f"color: {C.PRI}; font-weight: bold; font-size: 11px; border: none;")
+                ts_lbl = QLabel(_time.strftime("%I:%M:%S %p"), win)
+                ts_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; font-size: 10px; border: none;")
+                btn_close = QPushButton("✕ DISMISS", win)
+                btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_close.setStyleSheet(
+                    f"color: {C.TEXT}; background: {C.PANEL}; border: 1px solid {C.BORDER}; "
+                    f"border-radius: 4px; padding: 2px 8px; font-size: 10px;"
+                )
+                btn_close.clicked.connect(win.close)
+                hdr.addWidget(t_lbl)
+                hdr.addStretch(1)
+                hdr.addWidget(ts_lbl)
+                hdr.addWidget(btn_close)
+                w_lay.addLayout(hdr)
+
+                widget = build_content_widget(payload, win)
+                widget.setVisible(True)
+                w_lay.addWidget(widget, 1)
+
+                offset = 24 * (len(getattr(self, "_extra_search_wins", [])) % 4)
+                geo = self._content_panel.geometry()
+                top_left = self._content_panel.mapToGlobal(self._content_panel.rect().topLeft())
+                win.resize(max(480, geo.width()), max(480, geo.height()))
+                win.move(top_left.x() + offset, top_left.y() + offset)
+                if not hasattr(self, "_extra_search_wins"):
+                    self._extra_search_wins = []
+                self._extra_search_wins.append(win)
+                win.destroyed.connect(
+                    lambda: self._extra_search_wins.remove(win) if win in self._extra_search_wins else None
+                )
+                win.show()
+                return
+
+            self._content_title_lbl.setText(new_title_key)
             self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
 
             while self._content_host_lay.count():
