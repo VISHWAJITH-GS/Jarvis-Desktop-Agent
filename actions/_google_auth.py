@@ -33,7 +33,7 @@ def get_google_credentials(scopes: Optional[list[str]] = None) -> Tuple[Optional
     creds: Optional[Credentials] = None
     try:
         if TOKEN_FILE.exists():
-            creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), target_scopes)
+            creds = Credentials.from_authorized_user_file(str(TOKEN_FILE))
         else:
             cfg = get_plugin_config("google_oauth") or {}
             client_id = str(cfg.get("client_id", "")).strip()
