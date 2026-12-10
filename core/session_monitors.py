@@ -150,6 +150,15 @@ class LiveMonitorsMixin:
                 except Exception as e:
                     print(f"[JARVIS] Startup reminder sync error: {e}")
                 print("[JARVIS] Startup task & reminder sync complete.")
+                if getattr(self, "ui", None):
+                    try:
+                        from plugins.productivity import get_store
+                        tasks_data = get_store().load().get("tasks", {})
+                        has_pending = any(t.get("status") == "pending" for t in tasks_data.values())
+                        if has_pending and hasattr(self.ui, "show_tasks"):
+                            self.ui.show_tasks("pending")
+                    except Exception:
+                        pass
             asyncio.get_running_loop().run_in_executor(None, _sync_startup_tasks)
         except Exception:
             pass
@@ -210,13 +219,16 @@ class LiveMonitorsMixin:
 
                     if email_items:
                         raw_txt = format_emails_plain_text(normalize_email_items(email_items))
-                        payload = DisplayPayload(
-                            kind="emails",
-                            title="Latest Emails",
-                            items=email_items,
-                            raw=raw_txt,
-                        )
-                        self.ui.show_content("Latest Emails", raw_txt, payload=payload)
+                        if hasattr(self.ui, "open_display"):
+                            self.ui.open_display("text", raw_txt, title="Latest Emails")
+                        else:
+                            payload = DisplayPayload(
+                                kind="emails",
+                                title="Latest Emails",
+                                items=email_items,
+                                raw=raw_txt,
+                            )
+                            self.ui.show_content("Latest Emails", raw_txt, payload=payload)
 
                 asyncio.get_running_loop().run_in_executor(None, _show_latest_emails)
             except Exception:
