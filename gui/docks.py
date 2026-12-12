@@ -34,7 +34,6 @@ from gui.base import (
     _FramelessWindowResizeMixin,
     _SysMetrics,
     _metrics,
-    _nvml_gpu_windows,
     _load_app_fonts,
     keena_font,
     HAVE_VIDEO,

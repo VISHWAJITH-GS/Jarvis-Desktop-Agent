@@ -34,7 +34,6 @@ from gui.base import (
     _FramelessWindowResizeMixin,
     _SysMetrics,
     _metrics,
-    _nvml_gpu_windows,
     _load_app_fonts,
     keena_font,
     HAVE_VIDEO,
@@ -106,7 +105,6 @@ class MainWindow(
     _watcher_badge_sig = pyqtSignal(str, bool)  # (text, active) — HUD active watcher badge
     _gesture_state_sig = pyqtSignal(bool)  # (enabled) — Settings Drawer gesture control state
     _telemetry_sig = pyqtSignal()  # Thread-safe telemetry command center display request
-    _phone_link_controls_sig = pyqtSignal()  # Thread-safe Phone Link feature toggles dialog
     _show_clock_sig = pyqtSignal(int, str)  # (duration_sec, style)
     _show_timer_sig = pyqtSignal(float, str)  # (duration_sec, label)
     _hide_center_sig = pyqtSignal()  # Restore Arc Reactor animation
@@ -354,7 +352,6 @@ class MainWindow(
         self._watcher_badge_sig.connect(self._set_watcher_badge)
         self._gesture_state_sig.connect(self._refresh_gesture_btn)
         self._telemetry_sig.connect(self._show_telemetry)
-        self._phone_link_controls_sig.connect(self._open_phone_link_settings)
         self._show_clock_sig.connect(lambda dur, sty: self.hud.show_clock(dur, sty))
         self._show_timer_sig.connect(lambda dur, lbl: self.hud.show_timer(dur, lbl))
         self._hide_center_sig.connect(self.hud.hide_center_overlay)

@@ -99,7 +99,7 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "open_app": NORMAL,
     "spotify_control": NORMAL,
     "video_player": NORMAL,
-    "windows_uia": NORMAL,
+    "linux_uia": NORMAL,
     "browser_control": NORMAL,
     "click_element": NORMAL,
     "input_text": NORMAL,
@@ -142,7 +142,7 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "configure_quiet_hours": NORMAL,
     # Sensitive tools (Require confirmation by default unless sub-action is immediate)
     "computer_control": SENSITIVE,
-    "windows_control": SENSITIVE,
+    "linux_control": SENSITIVE,
     "computer_settings": SENSITIVE,
     "dev_agent": SENSITIVE,
     "game_updater": SENSITIVE,
@@ -193,7 +193,6 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "deep_research": SENSITIVE,
     "security_privacy": SENSITIVE,
     "mcp_client": NORMAL,
-    "phone_link": SENSITIVE,
     # Gesture & Workflow Watcher controls
     "enable_gesture_mode": NORMAL,
     "disable_gesture_mode": NORMAL,
@@ -262,7 +261,7 @@ class PermissionRegistry:
                 "Power off the operating system",
                 DESTRUCTIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "system:restart",
@@ -270,7 +269,7 @@ class PermissionRegistry:
                 "Reboot the operating system",
                 DESTRUCTIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "system:sleep",
@@ -278,7 +277,7 @@ class PermissionRegistry:
                 "Put the computer or screen to sleep",
                 SENSITIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "system:power_mode",
@@ -286,7 +285,7 @@ class PermissionRegistry:
                 "Switch OS battery/power performance profile",
                 SENSITIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "system:airplane_mode",
@@ -294,7 +293,7 @@ class PermissionRegistry:
                 "Enable or disable all wireless communications",
                 SENSITIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             # Network controls
             PermissionEntry(
@@ -303,7 +302,7 @@ class PermissionRegistry:
                 "Turn the Wi-Fi adapter on or off",
                 NORMAL,
                 POLICY_ALLOW,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "network:wifi_connect",
@@ -311,7 +310,7 @@ class PermissionRegistry:
                 "Connect or switch to a wireless network",
                 SENSITIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "network:wifi_forget",
@@ -319,7 +318,7 @@ class PermissionRegistry:
                 "Delete stored network credentials",
                 SENSITIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "network:dns_change",
@@ -344,7 +343,7 @@ class PermissionRegistry:
                 "Turn the Bluetooth adapter on or off",
                 NORMAL,
                 POLICY_ALLOW,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "bluetooth:connect",
@@ -352,7 +351,7 @@ class PermissionRegistry:
                 "Connect or disconnect paired Bluetooth devices",
                 SENSITIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "bluetooth:pair",
@@ -360,7 +359,7 @@ class PermissionRegistry:
                 "Pair with or remove Bluetooth peripherals",
                 SENSITIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "audio:device_switch",
@@ -368,7 +367,7 @@ class PermissionRegistry:
                 "Change default playback or recording audio device",
                 SENSITIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "audio:volume_set",
@@ -376,7 +375,7 @@ class PermissionRegistry:
                 "Adjust speaker volume or mute status",
                 NORMAL,
                 POLICY_ALLOW,
-                "windows_control",
+                "linux_control",
             ),
             PermissionEntry(
                 "display:config",
@@ -384,7 +383,7 @@ class PermissionRegistry:
                 "Alter display resolution or multi-monitor mode",
                 SENSITIVE,
                 POLICY_ASK,
-                "windows_control",
+                "linux_control",
             ),
             # Processes & Windows
             PermissionEntry(
@@ -452,39 +451,6 @@ class PermissionRegistry:
                 SENSITIVE,
                 POLICY_ASK,
                 "send_message",
-            ),
-            # Phone Link
-            PermissionEntry(
-                "phone_link:read",
-                "Phone Link Read / Status",
-                "Inspect Phone Link status, recent calls, messages, notifications, photos, or apps",
-                READ_ONLY,
-                POLICY_ALLOW,
-                "phone_link",
-            ),
-            PermissionEntry(
-                "phone_link:normal",
-                "Phone Link Controls",
-                "Answer/decline/end calls, dismiss notifications, toggle DND/mute, copy/save photos, open apps",
-                NORMAL,
-                POLICY_ALLOW,
-                "phone_link",
-            ),
-            PermissionEntry(
-                "phone_link:sensitive",
-                "Phone Link Outbound Call / SMS",
-                "Place phone calls, send SMS/MMS, or share photos via Phone Link",
-                SENSITIVE,
-                POLICY_ASK,
-                "phone_link",
-            ),
-            PermissionEntry(
-                "phone_link:destructive",
-                "Phone Link Delete Photo",
-                "Delete photos on linked phone via Phone Link",
-                DESTRUCTIVE,
-                POLICY_ASK,
-                "phone_link",
             ),
             PermissionEntry(
                 "message:read",
@@ -641,29 +607,7 @@ class PermissionRegistry:
         if act in self._entries:
             return self._entries[act]
 
-        if act == "phone_link":
-            if sub_act in (
-                "status",
-                "launch",
-                "open_feature",
-                "diagnose",
-                "recent_calls",
-                "call_status",
-                "list_conversations",
-                "read_conversation",
-                "list_notifications",
-                "list_recent_photos",
-                "list_apps",
-                "watcher_status",
-            ):
-                return self.get("phone_link:read")
-            if sub_act == "delete_photo":
-                return self.get("phone_link:destructive")
-            if sub_act in ("call", "send_sms", "send_mms_attachment", "share_photo", "dial_via_tel_uri"):
-                return self.get("phone_link:sensitive")
-            return self.get("phone_link:normal")
-
-        if act in ("windows_control", "computer_settings"):
+        if act in ("linux_control", "computer_settings"):
             if any(k in sub_act for k in ("shutdown", "shutdown_computer", "shutdown_laptop")):
                 return self.get("system:shutdown")
             if any(k in sub_act for k in ("restart", "reboot")):
@@ -1113,7 +1057,7 @@ class ActionPermissionManager:
 
         # Direct format action on file/drive controller tools
         if act in ("format", "format_drive", "format_disk") or (
-            act in ("file_controller", "windows_control", "computer_control")
+            act in ("file_controller", "linux_control", "computer_control")
             and sub_act in ("format", "format_drive", "format_disk", "format_volume")
         ):
             return True
@@ -1261,7 +1205,7 @@ class ActionPermissionManager:
         # - Disconnect: CONFIRMATION REQUIRED
         # - Forget network: CONFIRMATION REQUIRED
         # - Change network configuration: CONFIRMATION REQUIRED
-        if act in ("windows_control", "computer_settings") or "wifi" in act:
+        if act in ("linux_control", "computer_settings") or "wifi" in act:
             if sub_act in (
                 "get_wifi_status",
                 "wifi_status",
@@ -1299,7 +1243,7 @@ class ActionPermissionManager:
         # - Turn Bluetooth ON: IMMEDIATE
         # - Turn Bluetooth OFF: CONFIRMATION REQUIRED
         # - Connect / Disconnect / Switch / Pair / Forget / Audio output: CONFIRMATION REQUIRED
-        if act in ("windows_control", "computer_settings") or "bluetooth" in act or "bt" in act:
+        if act in ("linux_control", "computer_settings") or "bluetooth" in act or "bt" in act:
             if sub_act in (
                 "get_bluetooth_status",
                 "bluetooth_status",
@@ -1372,7 +1316,7 @@ class ActionPermissionManager:
         # - Lock laptop: IMMEDIATE
         # - Change power mode, Airplane mode, display resolution, display config: CONFIRMATION REQUIRED
         # - Shutdown, Restart, Hibernate, Sleep: HIGH-IMPACT
-        if act in ("windows_control", "computer_settings", "computer_control", "system_status", "system_monitor"):
+        if act in ("linux_control", "computer_settings", "computer_control", "system_status", "system_monitor"):
             if sub_act in (
                 "get_power_status",
                 "battery_status",
@@ -1614,7 +1558,7 @@ class ActionPermissionManager:
         # - Change administrator settings: HIGH-IMPACT
         # - Change user settings: CONFIRMATION REQUIRED
         # - Delete system files: HIGH-IMPACT
-        if act in ("windows_control", "computer_control"):
+        if act in ("linux_control", "computer_control"):
             if sub_act in (
                 "check_windows_version",
                 "windows_version",

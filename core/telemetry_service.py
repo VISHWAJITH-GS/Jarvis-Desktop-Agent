@@ -258,10 +258,9 @@ class TelemetryWorker(QThread):
         while self._running:
             now = time.time()
 
-            # ── 100ms Clock & Session Uptime Tracker ──
+            # ── 1.0s Clock & Session Uptime Tracker ──
             now_dt = datetime.datetime.now()
-            tenths = int(now_dt.microsecond / 100000)
-            time_str = now_dt.strftime("%H:%M:%S") + f".{tenths}"
+            time_str = now_dt.strftime("%H:%M:%S")
             date_str = now_dt.strftime("%a, %d %b, %Y").upper()
 
             elapsed_sec = int(now - self._session_start_time)
@@ -277,8 +276,8 @@ class TelemetryWorker(QThread):
                 "elapsed_sec": elapsed_sec,
             })
 
-            # ── 1.0s System Vitals & Net Link Collector ──
-            if now - last_1s_tick >= 1.0:
+            # ── 3.0s System Vitals & Net Link Collector ──
+            if now - last_1s_tick >= 3.0:
                 last_1s_tick = now
                 vitals = self._collect_vitals()
                 net_info = self._collect_net_throughput()
@@ -298,14 +297,14 @@ class TelemetryWorker(QThread):
                 self.bus.net_updated.emit(net_info)
                 self.bus.load_history_updated.emit(list(self._load_buffer))
 
-            # ── 2.0s Process Radar & Top Consumers Collector ──
-            if now - last_2s_tick >= 2.0:
+            # ── 6.0s Process Radar & Top Consumers Collector ──
+            if now - last_2s_tick >= 6.0:
                 last_2s_tick = now
                 top_procs = self._collect_top_processes(limit=16)
                 self.bus.processes_updated.emit(top_procs)
 
-            # Sleep 100ms for next tick
-            time.sleep(0.10)
+            # Sleep 1.0s for next tick (lightweight 1 Hz update)
+            time.sleep(1.0)
 
     # ── Collectors ────────────────────────────────────────────────────────────
 
@@ -332,78 +331,6 @@ class TelemetryWorker(QThread):
                         return max(vals)
         except Exception:
             pass
-
-        # 2. LibreHardwareMonitor / OpenHardwareMonitor JSON endpoint (port 8085)
-        try:
-            import urllib.request
-            import json as _json
-
-            req = urllib.request.Request("http://localhost:8085/data.json", method="GET")
-            with urllib.request.urlopen(req, timeout=0.35) as resp:
-                data = _json.loads(resp.read().decode("utf-8", errors="ignore"))
-
-            def _find_cpu_temp(node) -> Optional[float]:
-                if isinstance(node, dict):
-                    text = str(node.get("Text", "")).lower()
-                    val_str = str(node.get("Value", ""))
-                    if ("cpu" in text or "package" in text or "core" in text) and "°c" in val_str.lower():
-                        try:
-                            num = float(val_str.lower().replace("°c", "").strip().replace(",", "."))
-                            if 0 < num < 150:
-                                return num
-                        except Exception:
-                            pass
-                    for child in node.get("Children", []) or []:
-                        found = _find_cpu_temp(child)
-                        if found is not None:
-                            return found
-                elif isinstance(node, list):
-                    for item in node:
-                        found = _find_cpu_temp(item)
-                        if found is not None:
-                            return found
-                return None
-
-            t_val = _find_cpu_temp(data)
-            if t_val is not None:
-                return t_val
-        except Exception:
-            pass
-
-        # 2b / 3. Windows WMI (LibreHardwareMonitor / OpenHardwareMonitor / MSAcpi_ThermalZoneTemperature)
-        if os.name == "nt":
-            try:
-                import wmi  # type: ignore
-
-                for ns in ("root\\LibreHardwareMonitor", "root\\OpenHardwareMonitor"):
-                    try:
-                        w = wmi.WMI(namespace=ns)
-                        for sensor in w.Sensor():
-                            if str(getattr(sensor, "SensorType", "")).lower() == "temperature":
-                                name = str(getattr(sensor, "Name", "")).lower()
-                                if "cpu" in name or "package" in name or "core" in name:
-                                    val = float(sensor.Value)
-                                    if 0 < val < 150:
-                                        return val
-                    except Exception:
-                        pass
-
-                try:
-                    w = wmi.WMI(namespace="root\\WMI")
-                    zones = w.MSAcpi_ThermalZoneTemperature()
-                    vals = []
-                    for z in zones:
-                        raw = float(getattr(z, "CurrentTemperature", 0))
-                        # Tenths of Kelvin -> Celsius
-                        c = (raw / 10.0) - 273.15
-                        if 5.0 < c < 130.0:
-                            vals.append(c)
-                    if vals:
-                        return max(vals)
-                except Exception:
-                    pass
-            except Exception:
-                pass
 
         return -1.0
 

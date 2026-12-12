@@ -44,7 +44,7 @@ SIDE_EFFECT_TOOLS = {
     "create_routine",
     "delete_routine",
     "desktop_control",
-    "windows_control",
+    "linux_control",
 }
 
 # Error pattern matches for classification

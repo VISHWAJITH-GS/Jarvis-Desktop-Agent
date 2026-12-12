@@ -35,7 +35,6 @@ from gui.base import (
     _FramelessWindowResizeMixin,
     _SysMetrics,
     _metrics,
-    _nvml_gpu_windows,
     _load_app_fonts,
     keena_font,
     HAVE_VIDEO,
@@ -323,7 +322,7 @@ class HudCanvas(QWidget):
         self._win_start = None
         self._is_drag = False
 
-        self._fps_interval = 16
+        self._fps_interval = 40
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
         self._tmr.start(self._fps_interval)
@@ -334,13 +333,13 @@ class HudCanvas(QWidget):
         if is_hidden_or_min:
             target_ms = 500  # near-zero (2 FPS) when minimized or hidden
         elif getattr(self, "_active_state", "STANDBY") in ("SPEAKING", "THINKING"):
-            target_ms = 16  # 60 FPS during speaking/thinking
+            target_ms = 40  # 25 FPS during speaking/thinking (lightweight for software rendering)
         elif getattr(self, "_active_state", "STANDBY") in ("LISTENING", "PROCESSING", "EXECUTING"):
-            target_ms = 33  # 30 FPS during listening/executing
+            target_ms = 66  # 15 FPS during listening/executing
         else:
-            target_ms = 66  # 15 FPS when idle / STANDBY / SLEEPING / MUTED
+            target_ms = 125  # 8 FPS when idle / STANDBY / SLEEPING / MUTED
 
-        if getattr(self, "_fps_interval", 16) != target_ms:
+        if getattr(self, "_fps_interval", 40) != target_ms:
             self._fps_interval = target_ms
             self._tmr.setInterval(target_ms)
 

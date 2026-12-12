@@ -90,7 +90,7 @@ INSTRUCTIONS:
    - If the user copied text from a web page/chat and saved it to a file: use 'page_to_file' (or 'copy_page_text_to_clipboard' + 'file_controller'), NOT 15 clicks and a paste.
    - If the user sent a WhatsApp message: use 'whatsapp_send', NOT clicking search, typing contact, clicking chat, typing text, clicking send.
    - Use 'browser_control' for web navigation/actions, 'file_controller' for reading/writing files, and 'open_app' for launching applications.
-   - Use 'windows_uia' only when no high-level tool exists in the catalog.
+   - Use 'linux_uia' only when no high-level tool exists in the catalog.
 3. Extract dynamic reusable parameters:
    - file paths, prompts, contact names, URLs, folder paths
    - Provide example values extracted from the demonstration (e.g. chat_name: "Ram Nath TCE", filename: "report.pdf", folder: "Documents")
@@ -285,7 +285,7 @@ Return ONLY a valid JSON object matching the SkillSpec schema (skill_name, skill
                 steps.append({
                     "step_id": step_id,
                     "thought": f"Click '{elem_name}' in {e.app_name}",
-                    "tool": "windows_uia",
+                    "tool": "linux_uia",
                     "parameters": {"action": "click", "name": elem_name, "control_type": e.control_type or "Button"},
                     "expected_outcome": f"element '{elem_name}' clicked",
                     "verification": {"type": "element_visible", "target": elem_name},
@@ -304,7 +304,7 @@ Return ONLY a valid JSON object matching the SkillSpec schema (skill_name, skill
                 steps.append({
                     "step_id": step_id,
                     "thought": f"Type {{{param_name}}} into {e.element_name}",
-                    "tool": "windows_uia",
+                    "tool": "linux_uia",
                     "parameters": {"action": "type_text", "text": f"{{{param_name}}}", "name": e.element_name},
                     "expected_outcome": f"text entered into {e.element_name}",
                     "verification": {"type": "element_visible", "target": e.element_name},

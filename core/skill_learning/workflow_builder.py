@@ -51,7 +51,7 @@ class WorkflowBuilder:
         for idx, s in enumerate(analysis_data.get("steps", []), 1):
             if not isinstance(s, dict):
                 continue
-            tool_name = str(s.get("tool") or "windows_uia")
+            tool_name = str(s.get("tool") or "linux_uia")
             tool_deps.add(tool_name)
 
             # Verification condition

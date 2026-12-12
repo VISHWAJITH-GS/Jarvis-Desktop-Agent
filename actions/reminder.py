@@ -741,41 +741,22 @@ def create_reminder(
     )
 
 
-def show_windows_toast(title: str, message: str) -> bool:
-    """Display a native Windows desktop toast notification for a reminder."""
-    if sys.platform != "win32":
-        return False
-    try:
-        clean_title = (title or "JARVIS Reminder").replace('"', '`"').replace("'", "''")
-        clean_msg = (message or "").replace('"', '`"').replace("'", "''")
-        app_id = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
-        ps_script = (
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null\n"
-            "$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)\n"
-            "$textNodes = $template.GetElementsByTagName('text')\n"
-            f"$textNodes.Item(0).AppendChild($template.CreateTextNode('{clean_title}')) | Out-Null\n"
-            f"$textNodes.Item(1).AppendChild($template.CreateTextNode('{clean_msg}')) | Out-Null\n"
-            "$toast = [Windows.UI.Notifications.ToastNotification]::new($template)\n"
-            f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app_id}').Show($toast)"
-        )
-        res = subprocess.run(
-            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
-            check=False,
-            capture_output=True,
-            timeout=6,
-        )
-        if res.returncode == 0:
+def show_desktop_notification(title: str, message: str) -> bool:
+    """Display a native Linux desktop notification for a reminder via notify-send."""
+    if shutil.which("notify-send"):
+        try:
+            subprocess.Popen(
+                ["notify-send", "-a", "JARVIS", title or "JARVIS Reminder", message or ""],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             return True
-    except Exception as e:
-        logger.debug(f"[Reminder] PowerShell toast failed: {e}")
-
-    try:
-        from plyer import notification
-        notification.notify(title=title, message=message, timeout=15)
-        return True
-    except Exception:
-        pass
+        except Exception as e:
+            logger.debug(f"[Reminder] notify-send failed: {e}")
     return False
+
+
+show_windows_toast = show_desktop_notification
 
 
 def check_due_reminders(now: Optional[datetime] = None) -> List[dict]:

@@ -177,7 +177,7 @@ class LiveMonitorsMixin:
         await asyncio.sleep(3)
         while True:
             try:
-                from actions.reminder import check_due_reminders, show_windows_toast
+                from actions.reminder import check_due_reminders, show_desktop_notification
 
                 due = await asyncio.to_thread(check_due_reminders)
                 for rem in due:
@@ -185,8 +185,8 @@ class LiveMonitorsMixin:
                     if not rem_msg:
                         continue
 
-                    # 1. Always show normal laptop notification & play beep-beep sound
-                    asyncio.create_task(asyncio.to_thread(show_windows_toast, "JARVIS Reminder", rem_msg))
+                    # 1. Always show desktop notification & play beep-beep sound
+                    asyncio.create_task(asyncio.to_thread(show_desktop_notification, "JARVIS Reminder", rem_msg))
                     try:
                         from actions.timers_stopwatch import play_beep_beep
                         asyncio.create_task(asyncio.to_thread(play_beep_beep, 3.0))

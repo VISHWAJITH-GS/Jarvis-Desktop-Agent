@@ -29,28 +29,27 @@ reports `scope == "window"` and the Qt shortcut carries it.
 
 from __future__ import annotations
 
-import platform
+import ctypes
+import os
 import threading
 import time
 from typing import Callable
 
-_OS = platform.system()
-
 # The default chord. Ctrl+Space is free in most desktop environments and is the
-# same finger shape on every keyboard layout, which matters for a worldwide app.
+# same finger shape on every keyboard layout.
 DEFAULT_CHORD = ("ctrl", "space")
 
-# Windows virtual-key codes for the names we accept.
-_VK = {
-    "ctrl": 0x11,
-    "shift": 0x10,
-    "alt": 0x12,
-    "space": 0x20,
-    "f8": 0x77,
-    "f9": 0x78,
-    "f10": 0x79,
-    "capslock": 0x14,
-    "insert": 0x2D,
+# X11 keysyms for the names we accept (supports left/right modifiers).
+_X11_KEYSYMS = {
+    "ctrl": (0xFFE3, 0xFFE4),   # Control_L, Control_R
+    "shift": (0xFFE1, 0xFFE2),  # Shift_L, Shift_R
+    "alt": (0xFFE9, 0xFFEA),    # Alt_L, Alt_R
+    "space": (0x0020,),
+    "f8": (0xFFC5,),
+    "f9": (0xFFC6,),
+    "f10": (0xFFC7,),
+    "capslock": (0xFFE5,),
+    "insert": (0xFF63,),
 }
 
 # Qt key sequence text for the same chord, used by the windowed fallback.
@@ -118,7 +117,7 @@ class PushToTalk:
         """Begin watching. Returns the scope actually achieved."""
         self.stop()
         self._stop.clear()
-        if _OS == "Windows" and self._can_poll():
+        if os.environ.get("DISPLAY") and self._can_poll():
             self._scope = "global"
             self._thread = threading.Thread(target=self._poll_loop, name="push-to-talk", daemon=True)
             self._thread.start()
@@ -143,10 +142,9 @@ class PushToTalk:
 
     def _can_poll(self) -> bool:
         try:
-            import ctypes
-
-            ctypes.windll.user32.GetAsyncKeyState  # noqa: B018 — presence check
-            return all(k in _VK for k in self._chord)
+            x11 = ctypes.CDLL("libX11.so.6")
+            x11.XQueryKeymap  # noqa: B018 — presence check
+            return all(k in _X11_KEYSYMS for k in self._chord)
         except Exception:
             return False
 
@@ -160,29 +158,55 @@ class PushToTalk:
             pass  # a listener fault must never kill the watcher
 
     def _poll_loop(self) -> None:
-        import ctypes
+        try:
+            x11 = ctypes.CDLL("libX11.so.6")
+            x11.XOpenDisplay.restype = ctypes.c_void_p
+            x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+            x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            x11.XKeysymToKeycode.restype = ctypes.c_uint
+            x11.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_char * 32]
+            display = x11.XOpenDisplay(None)
+            if not display:
+                self._scope = "window"
+                return
+        except Exception:
+            self._scope = "window"
+            return
 
-        user32 = ctypes.windll.user32
-        codes = [_VK[k] for k in self._chord]
-        period = 1.0 / _POLL_HZ
-        down_since = 0.0
+        try:
+            keycodes_per_key = [
+                [x11.XKeysymToKeycode(display, sym) for sym in _X11_KEYSYMS[k]]
+                for k in self._chord
+            ]
+            keymap = (ctypes.c_char * 32)()
+            period = 1.0 / 20.0  # 20 Hz — lightweight polling
+            down_since = 0.0
 
-        while not self._stop.is_set():
+            while not self._stop.is_set():
+                try:
+                    x11.XQueryKeymap(display, keymap)
+                    raw = bytes(keymap)
+                    down = all(
+                        any(kc > 0 and (raw[kc >> 3] & (1 << (kc & 7))) for kc in kcs)
+                        for kcs in keycodes_per_key
+                    )
+                except Exception:
+                    break
+                now = time.monotonic()
+                if down:
+                    if down_since == 0.0:
+                        down_since = now
+                    elif now - down_since >= _DEBOUNCE_S:
+                        self._set_held(True)
+                else:
+                    down_since = 0.0
+                    self._set_held(False)
+                self._stop.wait(period)
+        finally:
             try:
-                # The high bit of the return value is "currently down".
-                down = all(user32.GetAsyncKeyState(c) & 0x8000 for c in codes)
+                x11.XCloseDisplay(display)
             except Exception:
-                break  # driver or session teardown — fall back to windowed
-            now = time.monotonic()
-            if down:
-                if down_since == 0.0:
-                    down_since = now
-                elif now - down_since >= _DEBOUNCE_S:
-                    self._set_held(True)
-            else:
-                down_since = 0.0
-                self._set_held(False)
-            self._stop.wait(period)
-
-        self._set_held(False)
-        self._scope = "window"
+                pass
+            self._set_held(False)
+            self._scope = "window"

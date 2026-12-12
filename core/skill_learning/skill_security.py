@@ -218,7 +218,7 @@ def classify_skill_risk(steps: list[StepDefinition], description: str = "") -> R
     # Check tools
     for s in steps:
         tool_name = getattr(s, "tool", "")
-        if tool_name in ("computer_control", "windows_control", "dev_agent"):
+        if tool_name in ("computer_control", "linux_control", "dev_agent"):
             return RiskLevel.SENSITIVE
 
     return RiskLevel.NORMAL

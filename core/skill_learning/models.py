@@ -142,7 +142,7 @@ class StepDefinition:
     step_id: int
     thought: str
     tool: (
-        str  # Name of registered tool: open_app, windows_uia, computer_control, browser_control, file_controller, etc.
+        str  # Name of registered tool: open_app, linux_uia, computer_control, browser_control, file_controller, etc.
     )
     parameters: dict = field(default_factory=dict)
     selector: Optional[dict] = None

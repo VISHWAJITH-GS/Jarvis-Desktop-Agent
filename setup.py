@@ -16,6 +16,7 @@ Two things it deliberately does NOT install:
 import platform
 import subprocess
 import sys
+import venv
 from pathlib import Path
 
 from core.version import PROJECT_NAME, __version__
@@ -70,6 +71,24 @@ def _check_assets() -> None:
         )
 
 
+def _ensure_venv() -> tuple[str, bool]:
+    """Use the active venv, or create a local `.venv` to satisfy PEP 668."""
+    if sys.prefix != sys.base_prefix:
+        return sys.executable, False
+
+    venv_dir = HERE / ".venv"
+    venv_py = venv_dir / "bin" / "python"
+    if not venv_py.exists():
+        print(f"\n▶ Creating virtual environment at {venv_dir} (PEP 668 safe)…")
+        try:
+            venv.create(venv_dir, with_pip=True)
+        except Exception as e:
+            print(f"\n❌ Could not create .venv ({e}).")
+            print("   Install venv support and retry:  sudo apt install -y python3-venv")
+            sys.exit(1)
+    return str(venv_py), True
+
+
 def main() -> None:
     print(
         f"⚙  {PROJECT_NAME} v{__version__} setup — detected OS: {OS or 'unknown'}, "
@@ -77,60 +96,34 @@ def main() -> None:
     )
     _check_python()
 
-    # requirements.txt filters OS-specific extras by itself via pip markers.
+    py_exec, using_local_venv = _ensure_venv()
+
     _run(
-        "Installing Python dependencies (OS-specific extras auto-filtered)…",
-        [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"],
+        "Installing Python dependencies…",
+        [py_exec, "-m", "pip", "install", "-r", "requirements.txt"],
     )
 
-    # Chromium covers Chrome/Edge/Opera/Brave/Vivaldi; Firefox for Firefox.
-    # (Safari automation additionally needs: python -m playwright install webkit)
-    # Not fatal: these are a few hundred megabytes from a CDN that a corporate
-    # network or a flaky connection can refuse, and everything except browser
-    # automation works without them. Failing the whole install there would send
-    # a user away from a working app.
     try:
         _run(
-            "Installing Playwright browsers (chromium + firefox)…",
-            [sys.executable, "-m", "playwright", "install", "chromium", "firefox"],
+            "Installing Playwright browser (chromium)…",
+            [py_exec, "-m", "playwright", "install", "chromium"],
         )
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
-        print(f"\n⚠️  Playwright browsers were not installed ({e}).")
+        print(f"\n⚠️  Playwright browser was not installed ({e}).")
         print("    Everything except browser automation works. Retry later with:")
-        print(f"    {sys.executable} -m playwright install chromium firefox")
+        print(f"    {py_exec} -m playwright install chromium")
 
     _check_assets()
 
-    # ── OS-specific post-install notes ────────────────────────────────────────
-    if OS == "Windows":
-        try:
-            import win32com.client  # noqa: F401
-        except ImportError:
-            postinstall = Path(sys.executable).parent / "Scripts" / "pywin32_postinstall.py"
-            print(
-                "\n⚠️  pywin32 did not register correctly — desktop-shortcut "
-                "creation will use a slower fallback. To fix it, run:\n"
-                f'    "{sys.executable}" -m pip install --force-reinstall pywin32\n'
-                f'    "{sys.executable}" "{postinstall}" -install'
-            )
-    elif OS == "Linux":
-        print(
-            "\nℹ️  Linux note — a few voice-controlled OS actions shell out to "
-            "native tools. Install the ones you'll use via your package manager:\n"
-            "    • volume      → pulseaudio-utils   (pactl)\n"
-            "    • brightness  → brightnessctl\n"
-            "    • reminders   → systemd (systemd-run) or 'at'\n"
-            "    • open URLs   → xdg-utils          (xdg-open)"
-        )
-    elif OS == "Darwin":
-        print(
-            "\nℹ️  macOS note — volume, brightness and reminders use the built-in "
-            "'osascript' / LaunchAgents, so no extra tools are required.\n"
-            "    For Safari automation only: python -m playwright install webkit"
-        )
+    # ── Linux post-install notes ─────────────────────────────────────────────
+    print(
+        "\nℹ️  Linux Mint / X11 note — native CLI & Qt system packages:\n"
+        "    sudo apt install libxcb-cursor0 xdotool wmctrl pulseaudio-utils brightnessctl libnotify-bin playerctl"
+    )
 
+    launch_cmd = ".venv/bin/python main.py" if using_local_venv else "python3 main.py"
     print("\n✅ Setup complete!")
-    print("   1) Launch it:  python main.py")
+    print(f"   1) Launch it:  {launch_cmd}")
     print("   2) Paste your free Gemini API key when the setup screen appears.")
     print("   3) (Optional) Enable 'Hey Jarvis' from ⚙ → WAKE WORD.")
 

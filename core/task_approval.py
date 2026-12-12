@@ -84,7 +84,7 @@ class TaskApprovalScope:
         # 3. Check allowed tools
         ui_primitives = {
             "computer_control",
-            "windows_uia",
+            "linux_uia",
             "browser_control",
             "display_window",
             "action_executor",

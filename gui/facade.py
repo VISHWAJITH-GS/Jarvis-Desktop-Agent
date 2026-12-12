@@ -34,7 +34,6 @@ from gui.base import (
     _FramelessWindowResizeMixin,
     _SysMetrics,
     _metrics,
-    _nvml_gpu_windows,
     _load_app_fonts,
     keena_font,
     HAVE_VIDEO,
@@ -209,14 +208,6 @@ class JarvisUI:
             if self._is_alive():
                 from PyQt6.QtCore import QTimer
                 QTimer.singleShot(0, self._win._open_permissions_drawer)
-        except (RuntimeError, AttributeError):
-            pass
-
-    def open_phone_link_controls(self) -> None:
-        """Thread-safe: open JARVIS's Phone Link feature toggle dialog."""
-        try:
-            if self._is_alive():
-                self._win._phone_link_controls_sig.emit()
         except (RuntimeError, AttributeError):
             pass
 

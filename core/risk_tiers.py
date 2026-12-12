@@ -227,7 +227,7 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
         return RiskTier.LOW
 
     # 3. JARVIS Self-Control Actions
-    if tool in ("jarvis_control", "sleep_jarvis", "windows_control", "computer_settings"):
+    if tool in ("jarvis_control", "sleep_jarvis", "linux_control", "computer_settings"):
         if tool == "sleep_jarvis" or action in ("sleep", "go_to_sleep", "sleep_jarvis", "wake", "wake_jarvis"):
             return RiskTier.LOW
         if action in ("mute", "unmute", "mute_speaker", "unmute_speaker", "mute_mic", "unmute_mic"):
@@ -426,7 +426,7 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
         "screenshot", "get_cursor_pos", "find_elements", "open_file_explorer_item",
         "type_text", "focus", "select", "inspect", "get_text", "read", "uia_open",
     }
-    if tool in ("computer_control", "windows_uia", "click_element", "input_text", "scroll_page", "scroll_element", "press_key"):
+    if tool in ("computer_control", "linux_uia", "click_element", "input_text", "scroll_page", "scroll_element", "press_key"):
         if action in ("cmd", "shell", "run", "terminal", "execute", "run_command", "powershell", "execute_code", "execute_script"):
             return RiskTier.HIGH
         if action in UI_PRIMITIVE_ACTIONS or tool in ("click_element", "input_text", "scroll_page", "scroll_element", "press_key"):

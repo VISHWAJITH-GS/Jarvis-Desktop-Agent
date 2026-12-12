@@ -109,12 +109,12 @@ class ScreenObserver:
 
         # Try to read address bar from UIA for Edge/Chrome
         try:
-            from actions import windows_uia
+            from actions import linux_uia
 
             active = self.display_manager.get_active_window_info()
             proc = (active.get("process_name") or "").lower()
-            if "chrome" in proc or "msedge" in proc or "brave" in proc:
-                res = windows_uia.inspect_window(max_depth=3, limit=15, filter_control_types=["Edit"])
+            if "chrome" in proc or "msedge" in proc or "brave" in proc or "firefox" in proc:
+                res = linux_uia.inspect_window(max_depth=3, limit=15, filter_control_types=["text", "entry"])
                 if res.get("status") == "success":
                     for elem in res.get("elements", []):
                         val = elem.get("name") or ""

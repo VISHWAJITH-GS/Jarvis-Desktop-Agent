@@ -28,7 +28,7 @@ TOOL_DECLARATIONS = [
             "MUST be called when the user explicitly asks what is on screen, analyze my screen, "
             "describe what is visible on screen, etc. "
             "NEVER call this tool to find things to click, open folders, or navigate UI — "
-            "use windows_uia or computer_control by element name instead. "
+            "use linux_uia or computer_control by element name instead. "
             "After the screenshot is captured it is sent directly to you — describe what you see and answer the user's question. "
             "Webcam/camera capture is disabled and unavailable."
         ),

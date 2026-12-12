@@ -35,13 +35,8 @@ _CORE: list[tuple[str, str]] = [
     ("youtube_transcript_api", "youtube-transcript-api"),
 ]
 
-# Windows-only (pywinauto, pycaw, win10toast, comtypes)
-_WINDOWS: list[tuple[str, str]] = [
-    ("comtypes", "comtypes"),
-    ("pycaw", "pycaw"),
-    ("win10toast", "win10toast"),
-    ("pywinauto", "pywinauto"),
-]
+# Windows-only packages removed for Linux
+_WINDOWS: list[tuple[str, str]] = []
 
 # STT engine packages
 _STT: dict[str, list[tuple[str, str]]] = {

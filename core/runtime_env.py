@@ -12,23 +12,9 @@ import sys
 from pathlib import Path
 import numpy as np
 
-# ── Windows subprocess creation flag patch ────────────────────────────────────
-if _platform.system() == "Windows":
-    _OrigPopen = _subprocess.Popen
-
-    class _Popen(_OrigPopen):
-        def __init__(self, args, **kw):
-            kw["creationflags"] = kw.get("creationflags", 0) | _subprocess.CREATE_NO_WINDOW
-            kw.pop("startupinfo", None)
-            super().__init__(args, **kw)
-
-    _subprocess.Popen = _Popen  # type: ignore[misc,assignment]
-
-
 def ensure_windows_subprocess_patch():
-    """Ensure CREATE_NO_WINDOW is patched on Windows."""
-    if _platform.system() == "Windows":
-        _subprocess.Popen = _Popen  # type: ignore[misc,assignment]
+    """No-op on Linux (retained for API compatibility)."""
+    pass
 
 
 def ensure_utf8_console():

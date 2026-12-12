@@ -32,7 +32,7 @@ import platform
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from actions import windows_uia
+from actions import linux_uia
 
 logger = logging.getLogger(__name__)
 _IS_WINDOWS = platform.system() == "Windows"
@@ -91,7 +91,7 @@ class UITreeManager:
         self._last_inspected_elements: List[UIElementNode] = []
 
     def is_available(self) -> bool:
-        return windows_uia.is_available()
+        return linux_uia.is_available()
 
     def get_supported_patterns(self, elem: Any) -> List[str]:
         """Detect which UI Automation control patterns this element supports."""
@@ -232,12 +232,12 @@ class UITreeManager:
             if window is not None:
                 target_root = window
             else:
-                active = windows_uia.get_active_window()
+                active = linux_uia.get_active_window()
                 target_root = active.get("wrapper")
 
         if target_root is None:
             # Fallback to desktop root
-            desktop = windows_uia.get_desktop()
+            desktop = linux_uia.get_desktop()
             if desktop:
                 try:
                     target_root = desktop.top_window()
@@ -342,11 +342,11 @@ class UITreeManager:
 
         candidates = list(self._last_inspected_elements)
         if not candidates:
-            # Try global windows_uia find_element
-            find_res = windows_uia.find_element(name=name, control_type=control_type, automation_id=automation_id)
-            if find_res.get("status") == "success" and find_res.get("element"):
+            # Try global linux_uia find_element
+            find_res = linux_uia.find_element(name=name, control_type=control_type, automation_id=automation_id)
+            if find_res.get("status") in ("success", "done") and find_res.get("element"):
                 node = self.node_from_wrapper(find_res["element"])
-                return node, "Found via windows_uia fallback find_element"
+                return node, "Found via linux_uia fallback find_element"
             return None, f"No elements found matching name '{name}'"
 
         target_name_lower = name.lower().strip() if name else ""

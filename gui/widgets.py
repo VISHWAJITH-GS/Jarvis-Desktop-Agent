@@ -34,7 +34,6 @@ from gui.base import (
     _FramelessWindowResizeMixin,
     _SysMetrics,
     _metrics,
-    _nvml_gpu_windows,
     _load_app_fonts,
     keena_font,
     HAVE_VIDEO,
@@ -356,7 +355,6 @@ class FileDropZone(QWidget):
         self._dash_offset = 0.0
         self._anim_tmr = QTimer(self)
         self._anim_tmr.timeout.connect(self._animate)
-        self._anim_tmr.start(40)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -680,12 +678,16 @@ class AudioWaveformVisualizer(QWidget):
         self._phase = 0.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._animate)
-        self._timer.start(50)
+        self._timer.start(80)
 
     def set_level(self, level: float):
         self._level = max(0.0, min(1.0, float(level)))
 
     def _animate(self):
+        if not self.isVisible():
+            return
+        if self._level < 0.01 and all(b <= 0.09 for b in self._bars):
+            return
         self._phase += 0.18
         for i in range(len(self._bars)):
             target = max(0.08, (0.15 + 0.85 * self._level) * abs(math.sin(self._phase + i * 0.35)))
