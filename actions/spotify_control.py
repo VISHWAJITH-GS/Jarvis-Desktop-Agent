@@ -190,9 +190,9 @@ def _focus_spotify_window() -> bool:
         except Exception:
             pass
     try:
-        from actions import windows_uia
+        from actions import linux_uia
 
-        win = windows_uia.find_window_by_name("Spotify")
+        win = linux_uia.find_window_by_name("Spotify")
         if win:
             win.set_focus()
             return True
@@ -547,9 +547,9 @@ def _try_click_uia_play_button() -> bool:
     if not _IS_WINDOWS:
         return False
     try:
-        from actions import windows_uia
+        from actions import linux_uia
 
-        win = windows_uia.find_window_by_name("Spotify")
+        win = linux_uia.find_window_by_name("Spotify")
         if not win:
             return False
         for btn in win.descendants(control_type="Button"):

@@ -800,9 +800,9 @@ def get_wifi_status() -> dict:
     """Query Wi-Fi adapter state, connection state, SSID, and IP address."""
     if _OS == "Windows":
         try:
-            from actions import windows_control
+            from actions import linux_control
 
-            st = windows_control.get_wifi_status()
+            st = linux_control.get_wifi_status()
             state_str = "turned on" if st.get("enabled") else "turned off"
             return {
                 "found": st.get("adapter_present", True),

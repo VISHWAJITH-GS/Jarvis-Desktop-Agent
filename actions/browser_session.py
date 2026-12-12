@@ -197,10 +197,10 @@ class ForegroundWindowPreserver:
     def __enter__(self):
         self._prev_wrapper = None
         try:
-            from actions import windows_uia
+            from actions import linux_uia
 
-            if windows_uia.is_available():
-                act = windows_uia.get_active_window()
+            if linux_uia.is_available():
+                act = linux_uia.get_active_window()
                 if act.get("status") == "success":
                     self._prev_wrapper = act.get("wrapper")
         except Exception:

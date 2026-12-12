@@ -23,45 +23,34 @@ _PYPERCLIP = installed("pyperclip")
 pyautogui = LazyModule("pyautogui")
 pyperclip = LazyModule("pyperclip")
 
-_WA_AUMID = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"
-
-
 def _focus_or_launch_whatsapp(wait_sec: float = 2.0) -> bool:
-    """Focus an existing WhatsApp Desktop window or launch it."""
+    """Focus an existing WhatsApp window on Linux or launch it."""
+    import shutil
+
     try:
-        # Try focusing existing WhatsApp window via PowerShell / Win32
-        ps_focus = (
-            "$w = Get-Process | Where-Object { $_.ProcessName -match 'WhatsApp' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1; "
-            "if ($w) { "
-            "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class W { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int n); }'; "
-            "[W]::ShowWindow($w.MainWindowHandle, 9); "
-            "[W]::SetForegroundWindow($w.MainWindowHandle); "
-            "Write-Output 'FOCUSED' }"
-        )
-        res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_focus],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if "FOCUSED" in (res.stdout or ""):
-            time.sleep(0.4)
-            return True
+        if shutil.which("wmctrl"):
+            res = subprocess.run(["wmctrl", "-a", "WhatsApp"], capture_output=True, text=True, timeout=3)
+            if res.returncode == 0:
+                time.sleep(0.4)
+                return True
     except Exception:
         pass
 
-    # Launch WhatsApp Desktop via AUMID
+    for cmd in ("whatsapp-for-linux", "wasistlos"):
+        if shutil.which(cmd):
+            try:
+                subprocess.Popen([cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(wait_sec)
+                return True
+            except Exception:
+                pass
+
     try:
-        subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{_WA_AUMID}"])
+        subprocess.Popen(["xdg-open", "https://web.whatsapp.com"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(wait_sec)
         return True
     except Exception:
-        try:
-            subprocess.Popen(["cmd", "/c", "start", "", "whatsapp:"], shell=False)
-            time.sleep(wait_sec)
-            return True
-        except Exception:
-            return False
+        return False
 
 
 def _paste_text(text: str) -> None:

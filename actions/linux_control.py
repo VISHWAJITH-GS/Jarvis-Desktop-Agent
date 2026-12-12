@@ -288,6 +288,9 @@ def get_master_volume() -> Optional[int]:
     return None
 
 
+get_volume = get_master_volume
+
+
 def set_master_volume(level: int) -> dict:
     if not shutil.which("pactl"):
         return {"success": False, "message": "pactl is not installed."}

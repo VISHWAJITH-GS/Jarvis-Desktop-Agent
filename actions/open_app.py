@@ -521,14 +521,14 @@ def open_app(parameters=None, response=None, player=None, session_memory=None) -
     # Check if this refers to an item inside an active/open File Explorer window
     if _SYSTEM == "Windows":
         try:
-            from actions import windows_uia
+            from actions import linux_uia
 
-            if windows_uia.is_available():
-                exp_win = windows_uia._get_file_explorer_window()
+            if linux_uia.is_available():
+                exp_win = linux_uia._get_file_explorer_window()
                 if exp_win:
-                    find_res = windows_uia.find_elements(spoken, window=exp_win, exact=False)
+                    find_res = linux_uia.find_elements(spoken, window=exp_win, exact=False)
                     if find_res.get("status") == "success":
-                        res = windows_uia.open_file_explorer_item(spoken, window=exp_win)
+                        res = linux_uia.open_file_explorer_item(spoken, window=exp_win)
                         if "status=done" in res:
                             _log(player, f"JARVIS: {spoken} is open.")
                             return res

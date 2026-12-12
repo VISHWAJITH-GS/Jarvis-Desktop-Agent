@@ -81,10 +81,10 @@ def is_sensitive_screen_context(active_window_info: dict) -> Tuple[bool, str]:
 
     # Check visible UIA edit fields for password attributes
     try:
-        from actions import windows_uia
+        from actions import linux_uia
         active_hwnd = active_window_info.get("handle")
         if active_hwnd:
-            inspect_res = windows_uia.inspect_window(
+            inspect_res = linux_uia.inspect_window(
                 hwnd=active_hwnd, max_depth=3, limit=15, filter_control_types=["Edit"]
             )
             if inspect_res.get("status") == "success":

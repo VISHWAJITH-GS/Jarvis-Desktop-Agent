@@ -23,19 +23,19 @@ def detect_profile_chooser(browser: str = "") -> Optional[Any]:
     Returns the UI Automation window wrapper if found, else None.
     """
     try:
-        from actions import windows_uia
+        from actions import linux_uia
         from memory import config_manager
 
-        if not windows_uia.is_available():
+        if not linux_uia.is_available():
             return None
-        desktop = windows_uia.get_desktop()
+        desktop = linux_uia.get_desktop()
         if not desktop:
             return None
 
         b_filter = (browser or config_manager.get_browser_engine() or "").lower().strip()
 
         # Check foreground / active window first
-        active = windows_uia.get_active_window()
+        active = linux_uia.get_active_window()
         if isinstance(active, dict) and active.get("status") == "success":
             title = (active.get("title") or "").lower()
             proc = (active.get("process_name") or "").lower()
@@ -77,7 +77,7 @@ def select_browser_profile(
     if not profile_name:
         return outcome.failed("browser_profile", "A profile_name is required (e.g. 'Student', 'Default').")
 
-    from actions import windows_uia
+    from actions import linux_uia
     from memory import config_manager
 
     active_browser = (browser or config_manager.get_browser_engine() or "").lower().strip()
@@ -91,9 +91,9 @@ def select_browser_profile(
     if target_window is None:
         # Fall back to Chrome or Edge window
         if "chrome" in active_browser:
-            target_window = windows_uia._get_chrome_window()
+            target_window = linux_uia._get_chrome_window()
         else:
-            target_window = windows_uia._get_edge_window() or windows_uia._get_chrome_window()
+            target_window = linux_uia._get_edge_window() or linux_uia._get_chrome_window()
 
     # 2. Try to find the profile element in the window
     if target_window:
@@ -104,10 +104,10 @@ def select_browser_profile(
             pass
 
         # Search within target_window
-        res = windows_uia.find_element(clean_target, window=target_window)
+        res = linux_uia.find_element(clean_target, window=target_window)
         if res.get("status") == "success" and res.get("element"):
             elem = res.get("element")
-            click_res = windows_uia.click_element(elem)
+            click_res = linux_uia.click_element(elem)
             if click_res.get("status") == "done" or click_res.get("verified"):
                 time.sleep(1.0)
                 return outcome.done(
@@ -120,14 +120,14 @@ def select_browser_profile(
         # 3. If not found in chooser, check if we need to open the profile menu first
         try:
             for p_btn_name in ("Profile", "Profile account and more", "Profiles", "Personal", "Work", "Account"):
-                p_elem_res = windows_uia.find_element(p_btn_name, control_type="Button", window=target_window)
+                p_elem_res = linux_uia.find_element(p_btn_name, control_type="Button", window=target_window)
                 if p_elem_res.get("status") == "success" and p_elem_res.get("element"):
-                    windows_uia.click_element(p_elem_res.get("element"))
+                    linux_uia.click_element(p_elem_res.get("element"))
                     time.sleep(0.6)
                     # Retry searching for profile name in opened menu
-                    res_menu = windows_uia.find_element(clean_target)
+                    res_menu = linux_uia.find_element(clean_target)
                     if res_menu.get("status") == "success" and res_menu.get("element"):
-                        windows_uia.click_element(res_menu.get("element"))
+                        linux_uia.click_element(res_menu.get("element"))
                         time.sleep(1.0)
                         return outcome.done(
                             "browser_profile",
@@ -141,9 +141,9 @@ def select_browser_profile(
 
     # 4. Fallback to desktop-wide search for any element matching profile_name
     try:
-        desktop_res = windows_uia.find_element(clean_target)
+        desktop_res = linux_uia.find_element(clean_target)
         if desktop_res.get("status") == "success" and desktop_res.get("element"):
-            click_res = windows_uia.click_element(desktop_res.get("element"))
+            click_res = linux_uia.click_element(desktop_res.get("element"))
             if click_res.get("status") == "done" or click_res.get("verified"):
                 time.sleep(1.0)
                 return outcome.done(

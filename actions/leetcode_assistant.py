@@ -63,10 +63,10 @@ class LeetCodeAssistant:
         Returns: (found, problem_title, slug)
         """
         try:
-            from actions import windows_uia
+            from actions import linux_uia
 
-            if windows_uia.is_available():
-                wins = windows_uia.list_open_windows()
+            if linux_uia.is_available():
+                wins = linux_uia.list_open_windows()
                 for w in wins:
                     title = w.get("title", "")
                     if "leetcode" in title.lower():

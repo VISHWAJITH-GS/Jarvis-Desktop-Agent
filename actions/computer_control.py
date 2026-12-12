@@ -28,7 +28,7 @@ _PYAUTOGUI = installed("pyautogui")
 _PYPERCLIP = installed("pyperclip")
 
 # Windows UI Automation integration
-from actions import windows_uia
+from actions import linux_uia
 
 
 def _cc_log(msg: str) -> None:
@@ -271,9 +271,9 @@ def _insert_code(code: str, editor_title: Optional[str] = None, language: Option
         ed_lower = editor_title.lower().strip()
         active_title = ""
         try:
-            from actions import windows_uia
+            from actions import linux_uia
 
-            win_info = windows_uia.get_active_window()
+            win_info = linux_uia.get_active_window()
             if isinstance(win_info, dict):
                 active_title = (win_info.get("title") or "").lower()
         except Exception:
@@ -344,15 +344,15 @@ def _click(x=None, y=None, button: str = "left", clicks: int = 1) -> str:
     if x is not None and y is not None:
         try:
             req_x, req_y = int(x), int(y)
-            adj_x, adj_y, is_valid, reason = windows_uia.validate_coordinates(req_x, req_y)
+            adj_x, adj_y, is_valid, reason = linux_uia.validate_coordinates(req_x, req_y)
             if not is_valid:
                 _cc_log(f"⚠️ Refusing click at invalid requested coordinates ({req_x}, {req_y}): {reason}")
                 return outcome.failed("click", f"Coordinates ({req_x}, {req_y}) are invalid: {reason}")
 
             final_x, final_y = adj_x, adj_y
             # Snap to UIA element center only if an accessible control exists under this exact point
-            if windows_uia.is_available():
-                elem_info = windows_uia.find_element_at_point(adj_x, adj_y)
+            if linux_uia.is_available():
+                elem_info = linux_uia.find_element_at_point(adj_x, adj_y)
                 if elem_info:
                     r = elem_info["info"]["bounding_rectangle"]
                     if r.get("width", 0) > 0 and r.get("height", 0) > 0:
@@ -585,8 +585,8 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
         except Exception as e:
             _cc_log(f"Explorer win32 close error: {e}")
 
-        if not closed_win and windows_uia.is_available():
-            uia_res = windows_uia.close_window("File Explorer")
+        if not closed_win and linux_uia.is_available():
+            uia_res = linux_uia.close_window("File Explorer")
             if uia_res.get("status") == "success" or uia_res.get("verified"):
                 closed_win = True
 
@@ -604,10 +604,10 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
     matches = appidentity.running(app_name)
 
     if not matches:
-        # Before failing, if on Windows and windows_uia is available, try closing window by title/name directly
+        # Before failing, if on Windows and linux_uia is available, try closing window by title/name directly
         # (useful for UWP apps or apps where process name doesn't match spoken name)
-        if is_windows and windows_uia.is_available():
-            uia_res = windows_uia.close_window(app_name)
+        if is_windows and linux_uia.is_available():
+            uia_res = linux_uia.close_window(app_name)
             if uia_res.get("status") == "success" or uia_res.get("verified"):
                 return outcome.done("close_app", app=app_name, closed=app_name, verified=True)
 
@@ -684,8 +684,8 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
         except Exception:
             pass
 
-        if not closed_win and windows_uia.is_available():
-            uia_res = windows_uia.close_window("File Explorer")
+        if not closed_win and linux_uia.is_available():
+            uia_res = linux_uia.close_window("File Explorer")
             if uia_res.get("status") == "success" or uia_res.get("verified"):
                 closed_win = True
 
@@ -703,10 +703,10 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
             reason = reason or detail
 
     # Fallback for Windows: if request_close didn't succeed, attempt closing the top-level window via UIA
-    if closed == 0 and is_windows and windows_uia.is_available():
-        uia_res = windows_uia.close_window(target_name)
+    if closed == 0 and is_windows and linux_uia.is_available():
+        uia_res = linux_uia.close_window(target_name)
         if not (uia_res.get("status") == "success" or uia_res.get("verified")):
-            uia_res = windows_uia.close_window(app_name)
+            uia_res = linux_uia.close_window(app_name)
         if uia_res.get("status") == "success" or uia_res.get("verified"):
             return outcome.done(
                 "close_app",
@@ -872,13 +872,13 @@ def computer_control(
         if action in ("click", "left_click", "double_click"):
             target_name = params.get("description") or params.get("name") or params.get("text") or params.get("item")
             clicks = 2 if action == "double_click" else 1
-            if target_name and windows_uia.is_available():
+            if target_name and linux_uia.is_available():
                 # If opening an item/folder in File Explorer
                 if action == "double_click" or "folder" in str(target_name).lower():
-                    exp_res = windows_uia.open_file_explorer_item(str(target_name))
+                    exp_res = linux_uia.open_file_explorer_item(str(target_name))
                     if "status=done" in exp_res:
                         return exp_res
-                click_res = windows_uia.click_element(str(target_name))
+                click_res = linux_uia.click_element(str(target_name))
                 if click_res.get("status") in ("done", "success"):
                     return outcome.done(action, target=target_name, method=click_res.get("method"), verified=True)
                 elif click_res.get("status") == "ambiguous":
@@ -925,14 +925,14 @@ def computer_control(
         if action == "screen_find":
             desc = params.get("description", "")
             # Priority 1: Windows UI Automation
-            if windows_uia.is_available() and desc:
-                res = windows_uia.find_element(desc, exact=False)
+            if linux_uia.is_available() and desc:
+                res = linux_uia.find_element(desc, exact=False)
                 if res.get("status") == "success":
                     try:
                         r = res["element"].rectangle()
                         cx = (r.left + r.right) // 2
                         cy = (r.top + r.bottom) // 2
-                        adj_x, adj_y, is_valid, _ = windows_uia.validate_coordinates(cx, cy)
+                        adj_x, adj_y, is_valid, _ = linux_uia.validate_coordinates(cx, cy)
                         if is_valid:
                             return f"{adj_x},{adj_y}"
                     except Exception:
@@ -940,7 +940,7 @@ def computer_control(
             # Priority 2: Visual Grounding fallback
             coords = _screen_find(desc)
             if coords:
-                adj_x, adj_y, is_valid, reason = windows_uia.validate_coordinates(coords[0], coords[1])
+                adj_x, adj_y, is_valid, reason = linux_uia.validate_coordinates(coords[0], coords[1])
                 if is_valid:
                     return f"{adj_x},{adj_y}"
                 _cc_log(f"⚠️ screen_find coordinates out of bounds: {reason}")
@@ -949,10 +949,10 @@ def computer_control(
         if action == "screen_click":
             desc = params.get("description", "")
             # Priority 1: Windows UI Automation for accessible elements
-            if windows_uia.is_available() and desc:
-                res = windows_uia.find_element(desc, exact=False)
+            if linux_uia.is_available() and desc:
+                res = linux_uia.find_element(desc, exact=False)
                 if res.get("status") == "success":
-                    click_res = windows_uia.click_element(res["element"])
+                    click_res = linux_uia.click_element(res["element"])
                     if click_res.get("status") in ("done", "success"):
                         return outcome.done(
                             "screen_click",
@@ -969,7 +969,7 @@ def computer_control(
             # Priority 2: Visual Grounding + PyAutoGUI fallback
             coords = _screen_find(desc)
             if coords:
-                adj_x, adj_y, is_valid, reason = windows_uia.validate_coordinates(coords[0], coords[1])
+                adj_x, adj_y, is_valid, reason = linux_uia.validate_coordinates(coords[0], coords[1])
                 if not is_valid:
                     return outcome.failed(
                         "screen_click",
@@ -988,25 +988,25 @@ def computer_control(
 
         # ── Windows UI Automation direct actions ─────────────────────────────
         if action in ("uia_active_window", "active_window"):
-            return windows_uia.windows_uia({"action": "get_active_window"})
+            return linux_uia.linux_uia({"action": "get_active_window"})
 
         if action in ("uia_inspect", "inspect_window"):
-            return windows_uia.windows_uia({"action": "inspect_window", **params})
+            return linux_uia.linux_uia({"action": "inspect_window", **params})
 
         if action in ("uia_find", "find_element"):
-            return windows_uia.windows_uia({"action": "find_element", **params})
+            return linux_uia.linux_uia({"action": "find_element", **params})
 
         if action in ("uia_click", "click_element"):
-            return windows_uia.windows_uia({"action": "click_element", **params})
+            return linux_uia.linux_uia({"action": "click_element", **params})
 
         if action in ("uia_open", "open_folder", "open_item"):
-            return windows_uia.windows_uia({"action": "open_file_explorer_item", **params})
+            return linux_uia.linux_uia({"action": "open_file_explorer_item", **params})
 
         if action in ("uia_type", "type_text"):
-            return windows_uia.windows_uia({"action": "type_text", **params})
+            return linux_uia.linux_uia({"action": "type_text", **params})
 
         if action in ("uia_scroll", "scroll_window"):
-            return windows_uia.windows_uia({"action": "scroll", **params})
+            return linux_uia.linux_uia({"action": "scroll", **params})
 
         if action == "wait":
             secs = float(params.get("seconds", 1.0))
@@ -1051,7 +1051,7 @@ def computer_control(
                 or params.get("application")
                 or ""
             )
-            res = windows_uia.minimize_window(target_app)
+            res = linux_uia.minimize_window(target_app)
             return (
                 outcome.done("minimize_app", app=target_app, **res)
                 if res.get("status") == "success"
@@ -1067,7 +1067,7 @@ def computer_control(
                 or params.get("application")
                 or ""
             )
-            res = windows_uia.maximize_window(target_app)
+            res = linux_uia.maximize_window(target_app)
             return (
                 outcome.done("maximize_app", app=target_app, **res)
                 if res.get("status") == "success"
@@ -1083,7 +1083,7 @@ def computer_control(
                 or params.get("application")
                 or ""
             )
-            res = windows_uia.switch_window(target_app)
+            res = linux_uia.switch_window(target_app)
             return (
                 outcome.done("switch_app", app=target_app, **res)
                 if res.get("status") == "success"
@@ -1091,12 +1091,12 @@ def computer_control(
             )
 
         if action in ("list_running_apps", "list_applications", "running_apps", "open_apps"):
-            wins = windows_uia.list_open_windows()
+            wins = linux_uia.list_open_windows()
             titles = [w["title"] for w in wins if w.get("title")]
             return outcome.done("list_running_apps", count=len(titles), applications=titles[:15], windows=wins)
 
         if action in ("get_active_window", "active_window", "foreground_window"):
-            act = windows_uia.get_active_window()
+            act = linux_uia.get_active_window()
             return outcome.done("get_active_window", **act)
 
         if action == "random_data":

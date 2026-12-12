@@ -14,12 +14,13 @@ Provides:
 from __future__ import annotations
 
 import io
-import platform
+import os
+import re
+import shutil
+import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
-
-_IS_WINDOWS = platform.system() == "Windows"
 
 # Imports
 try:
@@ -36,21 +37,6 @@ try:
     _PIL_AVAILABLE = True
 except ImportError:
     _PIL_AVAILABLE = False
-
-if _IS_WINDOWS:
-    import ctypes
-
-    try:
-        import win32gui
-        import win32process
-        import win32api
-        import win32con
-
-        _WIN32_AVAILABLE = True
-    except ImportError:
-        _WIN32_AVAILABLE = False
-else:
-    _WIN32_AVAILABLE = False
 
 
 @dataclass
@@ -187,70 +173,46 @@ class DisplayManager:
 
     def get_primary_scale_factor(self) -> float:
         """Get DPI scaling factor of the primary display."""
-        if not _IS_WINDOWS:
-            return 1.0
-        try:
-            percent = ctypes.windll.shcore.GetScaleFactorForDevice(0) or 100
-            return percent / 100.0
-        except Exception:
-            return 1.0
+        return 1.0
 
     def get_cursor_position(self) -> Tuple[int, int]:
-        """Get the current cursor position in desktop coordinates."""
-        if _IS_WINDOWS and _WIN32_AVAILABLE:
+        """Get the current cursor position in desktop coordinates on Linux X11."""
+        if shutil.which("xdotool"):
             try:
-                pt = win32gui.GetCursorPos()
-                return int(pt[0]), int(pt[1])
+                proc = subprocess.run(["xdotool", "getmouselocation"], capture_output=True, text=True, timeout=2)
+                if proc.returncode == 0:
+                    mx = re.search(r"x:(\d+)", proc.stdout)
+                    my = re.search(r"y:(\d+)", proc.stdout)
+                    if mx and my:
+                        return int(mx.group(1)), int(my.group(1))
             except Exception:
                 pass
-        if _IS_WINDOWS:
-            try:
-
-                class POINT(ctypes.Structure):
-                    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-
-                pt = POINT()
-                ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
-                return int(pt.x), int(pt.y)
-            except Exception:
-                pass
-        return 0, 0
+        try:
+            import pyautogui
+            pt = pyautogui.position()
+            return int(pt.x), int(pt.y)
+        except Exception:
+            return 0, 0
 
     def get_active_window_info(self) -> dict:
-        """Get title, process name, handle, and bounding box of active window."""
-        if not (_IS_WINDOWS and _WIN32_AVAILABLE):
-            return {"title": "", "handle": 0, "rect": None, "process_name": ""}
-
+        """Get title, process name, handle, and bounding box of active window on Linux X11."""
         try:
-            hwnd = win32gui.GetForegroundWindow()
-            if not hwnd or not win32gui.IsWindow(hwnd):
-                return {"title": "", "handle": 0, "rect": None, "process_name": ""}
-
-            title = win32gui.GetWindowText(hwnd).strip()
-            _, pid = win32process.GetWindowThreadProcessId(hwnd)
-            rect = win32gui.GetWindowRect(hwnd)  # (left, top, right, bottom)
-            proc_name = ""
-            try:
-                import psutil
-
-                proc_name = psutil.Process(pid).name()
-            except Exception:
-                pass
-
-            bounds = {
-                "left": rect[0],
-                "top": rect[1],
-                "right": rect[2],
-                "bottom": rect[3],
-                "width": rect[2] - rect[0],
-                "height": rect[3] - rect[1],
-            }
-
+            from actions import linux_uia
+            info = linux_uia.get_active_window()
+            wid = info.get("hwnd") or 0
+            bounds = None
+            if wid and shutil.which("xdotool"):
+                proc = subprocess.run(["xdotool", "getwindowgeometry", "--shell", str(wid)], capture_output=True, text=True, timeout=2)
+                if proc.returncode == 0:
+                    vals = dict(re.findall(r"(\w+)=(\d+)", proc.stdout))
+                    if all(k in vals for k in ("X", "Y", "WIDTH", "HEIGHT")):
+                        x, y, w, h = int(vals["X"]), int(vals["Y"]), int(vals["WIDTH"]), int(vals["HEIGHT"])
+                        bounds = {"left": x, "top": y, "right": x + w, "bottom": y + h, "width": w, "height": h}
             return {
-                "title": title,
-                "handle": hwnd,
-                "pid": pid,
-                "process_name": proc_name,
+                "title": info.get("title", ""),
+                "handle": wid,
+                "pid": info.get("pid", 0),
+                "process_name": info.get("process_name", ""),
                 "bounds": bounds,
             }
         except Exception as e:

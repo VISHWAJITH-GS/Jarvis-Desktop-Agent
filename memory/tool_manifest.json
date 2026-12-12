@@ -1,7 +1,7 @@
 {
   "files": {
     "actions/action_executor.py": {
-      "mtime": 1796654505.5262153,
+      "mtime": 1797091739.136383,
       "size": 32846,
       "tools": [
         {
@@ -243,7 +243,7 @@
       ]
     },
     "actions/action_inspector.py": {
-      "mtime": 1795929006.3671792,
+      "mtime": 1797088221.0619247,
       "size": 9972,
       "tools": [
         {
@@ -299,22 +299,22 @@
       ]
     },
     "actions/action_verifier.py": {
-      "mtime": 1795929006.3686373,
-      "size": 10434,
+      "mtime": 1797092765.71337,
+      "size": 10500,
       "tools": []
     },
     "actions/antigravity_cdp.py": {
-      "mtime": 1795929006.3696382,
+      "mtime": 1797088221.0619247,
       "size": 33341,
       "tools": []
     },
     "actions/antigravity_files.py": {
-      "mtime": 1795929006.3706458,
+      "mtime": 1797088221.0619247,
       "size": 12057,
       "tools": []
     },
     "actions/antigravity_ide.py": {
-      "mtime": 1795929006.3716457,
+      "mtime": 1797088221.0619247,
       "size": 14265,
       "tools": [
         {
@@ -456,27 +456,27 @@
       ]
     },
     "actions/antigravity_launcher.py": {
-      "mtime": 1795929006.3716457,
+      "mtime": 1797088221.0619247,
       "size": 23804,
       "tools": []
     },
     "actions/antigravity_review.py": {
-      "mtime": 1795929006.3726459,
+      "mtime": 1797088221.0619247,
       "size": 19221,
       "tools": []
     },
     "actions/antigravity_selectors.py": {
-      "mtime": 1795929006.373645,
+      "mtime": 1797088221.0619247,
       "size": 3733,
       "tools": []
     },
     "actions/antigravity_terminal.py": {
-      "mtime": 1795929006.373645,
+      "mtime": 1797088221.0619247,
       "size": 10095,
       "tools": []
     },
     "actions/antigravity_tools.py": {
-      "mtime": 1795929006.3746452,
+      "mtime": 1797088221.0619247,
       "size": 4688,
       "tools": [
         {
@@ -543,17 +543,17 @@
       ]
     },
     "actions/background_browser.py": {
-      "mtime": 1795935003.1538453,
+      "mtime": 1797088221.0619247,
       "size": 17373,
       "tools": []
     },
     "actions/background_monitor.py": {
-      "mtime": 1795929006.375813,
+      "mtime": 1797088221.0619247,
       "size": 5385,
       "tools": []
     },
     "actions/browser_control.py": {
-      "mtime": 1796655032.4072218,
+      "mtime": 1797091739.1408937,
       "size": 31330,
       "tools": [
         {
@@ -642,8 +642,8 @@
       ]
     },
     "actions/browser_profile.py": {
-      "mtime": 1795841365.811129,
-      "size": 9180,
+      "mtime": 1797092742.7559328,
+      "size": 9148,
       "tools": [
         {
           "behavior": null,
@@ -685,22 +685,22 @@
       ]
     },
     "actions/browser_qa_agent.py": {
-      "mtime": 1796193304.785621,
+      "mtime": 1797091739.141621,
       "size": 20514,
       "tools": []
     },
     "actions/browser_session.py": {
-      "mtime": 1795935003.574775,
-      "size": 32470,
+      "mtime": 1797092742.7525184,
+      "size": 32464,
       "tools": []
     },
     "actions/browser_session_manager.py": {
-      "mtime": 1795929006.380813,
+      "mtime": 1797088221.0643616,
       "size": 1484,
       "tools": []
     },
     "actions/chatgpt_tools.py": {
-      "mtime": 1795929006.3822763,
+      "mtime": 1797088221.0643616,
       "size": 11925,
       "tools": [
         {
@@ -821,7 +821,7 @@
       ]
     },
     "actions/clipboard_manager.py": {
-      "mtime": 1796526417.997933,
+      "mtime": 1797091739.1421657,
       "size": 30896,
       "tools": [
         {
@@ -878,7 +878,7 @@
       ]
     },
     "actions/code_helper.py": {
-      "mtime": 1795929006.383561,
+      "mtime": 1797088221.0643616,
       "size": 22133,
       "tools": [
         {
@@ -939,8 +939,8 @@
       ]
     },
     "actions/computer_control.py": {
-      "mtime": 1796205769.9458377,
-      "size": 45604,
+      "mtime": 1797092742.728158,
+      "size": 45512,
       "tools": [
         {
           "behavior": null,
@@ -1044,8 +1044,8 @@
       ]
     },
     "actions/computer_settings.py": {
-      "mtime": 1796207838.6052766,
-      "size": 64158,
+      "mtime": 1797092742.7227051,
+      "size": 64154,
       "tools": [
         {
           "behavior": null,
@@ -1079,8 +1079,8 @@
       ]
     },
     "actions/computer_use_engine.py": {
-      "mtime": 1795929006.385072,
-      "size": 29148,
+      "mtime": 1797092742.739094,
+      "size": 29134,
       "tools": [
         {
           "behavior": null,
@@ -1143,7 +1143,7 @@
       ]
     },
     "actions/copy_page_text_to_clipboard.py": {
-      "mtime": 1796193302.0909286,
+      "mtime": 1797091739.1429834,
       "size": 5371,
       "tools": [
         {
@@ -1169,7 +1169,7 @@
       ]
     },
     "actions/deep_research.py": {
-      "mtime": 1796523427.1182873,
+      "mtime": 1797091739.1438346,
       "size": 8264,
       "tools": [
         {
@@ -1210,7 +1210,7 @@
       ]
     },
     "actions/desktop.py": {
-      "mtime": 1795929006.3873937,
+      "mtime": 1797088221.0692186,
       "size": 20561,
       "tools": [
         {
@@ -1260,7 +1260,7 @@
       ]
     },
     "actions/dev_agent.py": {
-      "mtime": 1796541236.324804,
+      "mtime": 1797091739.1447513,
       "size": 69363,
       "tools": [
         {
@@ -1309,7 +1309,7 @@
       ]
     },
     "actions/dev_tools.py": {
-      "mtime": 1795929006.3883915,
+      "mtime": 1797088221.0722187,
       "size": 13289,
       "tools": [
         {
@@ -1370,12 +1370,12 @@
       ]
     },
     "actions/display_manager.py": {
-      "mtime": 1795929006.3897593,
-      "size": 13837,
+      "mtime": 1797092679.1071632,
+      "size": 13282,
       "tools": []
     },
     "actions/display_window.py": {
-      "mtime": 1796523895.3369162,
+      "mtime": 1797091739.145435,
       "size": 16472,
       "tools": [
         {
@@ -1451,12 +1451,12 @@
       ]
     },
     "actions/dom_distiller.py": {
-      "mtime": 1796654513.2368562,
+      "mtime": 1797091739.146121,
       "size": 17702,
       "tools": []
     },
     "actions/file_controller.py": {
-      "mtime": 1795929006.3919656,
+      "mtime": 1797088221.0742185,
       "size": 36794,
       "tools": [
         {
@@ -1513,7 +1513,7 @@
       ]
     },
     "actions/file_processor.py": {
-      "mtime": 1795929006.3919656,
+      "mtime": 1797088221.0742185,
       "size": 39537,
       "tools": [
         {
@@ -1604,7 +1604,7 @@
       ]
     },
     "actions/flight_finder.py": {
-      "mtime": 1795929006.393005,
+      "mtime": 1797088221.0742185,
       "size": 12487,
       "tools": [
         {
@@ -1659,7 +1659,7 @@
       ]
     },
     "actions/game_updater.py": {
-      "mtime": 1795929006.393005,
+      "mtime": 1797088221.0742185,
       "size": 41283,
       "tools": [
         {
@@ -1710,7 +1710,7 @@
       ]
     },
     "actions/generate_ui.py": {
-      "mtime": 1796522874.4598505,
+      "mtime": 1797091739.1465628,
       "size": 3753,
       "tools": [
         {
@@ -1767,8 +1767,8 @@
       ]
     },
     "actions/gesture_control.py": {
-      "mtime": 1795929006.3940036,
-      "size": 50077,
+      "mtime": 1797092795.0464242,
+      "size": 49868,
       "tools": [
         {
           "behavior": null,
@@ -1853,7 +1853,7 @@
       ]
     },
     "actions/gmail_compose.py": {
-      "mtime": 1796639275.2257476,
+      "mtime": 1797091739.1465628,
       "size": 6561,
       "tools": [
         {
@@ -1915,7 +1915,7 @@
       ]
     },
     "actions/gmail_tools.py": {
-      "mtime": 1796219928.9404776,
+      "mtime": 1797091739.147561,
       "size": 26194,
       "tools": [
         {
@@ -2153,7 +2153,7 @@
       ]
     },
     "actions/google_calendar.py": {
-      "mtime": 1796219899.3538604,
+      "mtime": 1797091739.147561,
       "size": 4276,
       "tools": [
         {
@@ -2194,7 +2194,7 @@
       ]
     },
     "actions/google_tasks.py": {
-      "mtime": 1796914980.816255,
+      "mtime": 1797091739.147561,
       "size": 11975,
       "tools": [
         {
@@ -2249,7 +2249,7 @@
       ]
     },
     "actions/history.py": {
-      "mtime": 1796522677.0797424,
+      "mtime": 1797091739.147561,
       "size": 2758,
       "tools": [
         {
@@ -2299,7 +2299,7 @@
       ]
     },
     "actions/jarvis_control.py": {
-      "mtime": 1795929006.3950047,
+      "mtime": 1797088221.0742185,
       "size": 19962,
       "tools": [
         {
@@ -2367,7 +2367,7 @@
       ]
     },
     "actions/learned_skills.py": {
-      "mtime": 1796522697.353516,
+      "mtime": 1797091739.147561,
       "size": 3952,
       "tools": [
         {
@@ -2418,13 +2418,115 @@
       ]
     },
     "actions/leetcode_assistant.py": {
-      "mtime": 1796633117.4675329,
-      "size": 26589,
+      "mtime": 1797092742.75013,
+      "size": 26583,
       "tools": []
     },
+    "actions/linux_control.py": {
+      "mtime": 1797092719.6320968,
+      "size": 37366,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "Linux hardware control: Wi-Fi, Bluetooth, volume, app volume, audio switching, brightness, display modes.",
+          "description": "Linux system, hardware, Bluetooth, and Wi-Fi control: Wi-Fi (get_wifi_status, list_available_wifi_networks, connect_wifi, disconnect_wifi, set_wifi_enabled). Bluetooth (get_bluetooth_status, list_bluetooth_devices, connect_bluetooth_device, disconnect_bluetooth_device, set_bluetooth_enabled). Sound & Audio Devices (set_volume 0-100, get_volume, mute, unmute, set_app_volume, list_app_volumes, list_audio_devices, list_audio_input_devices, list_audio_output_devices, get_audio_status, set_audio_input, set_audio_output, set_audio_device, reset_audio_devices). Display (brightness_up, brightness_down, set_brightness 0-100, get_brightness, set_display_mode), close_app, and battery status.",
+          "file": "linux_control.py",
+          "handler_name": "linux_control",
+          "name": "linux_control",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "get_wifi_status | list_available_wifi_networks | connect_wifi | disconnect_wifi | set_wifi_enabled | get_bluetooth_status | list_bluetooth_devices | connect_bluetooth_device | disconnect_bluetooth_device | set_bluetooth_enabled | pair_bluetooth_device | set_volume | get_volume | volume_up | volume_down | set_app_volume | increase_app_volume | decrease_app_volume | list_app_volumes | mute | unmute | mute_jarvis | unmute_jarvis | minimize_jarvis | maximize_jarvis | manage_memory | manage_actions | close_app | list_audio_devices | list_audio_input_devices | list_audio_output_devices | get_audio_status | set_audio_input | set_audio_output | set_audio_device | reset_audio_devices | brightness_up | brightness_down | set_brightness | get_brightness | set_display_mode | get_power_status",
+                "type": "STRING"
+              },
+              "app": {
+                "description": "Application name for per-app volume or close_app.",
+                "type": "STRING"
+              },
+              "target": {
+                "description": "Device name, Wi-Fi SSID, display mode, or app name.",
+                "type": "STRING"
+              },
+              "value": {
+                "description": "Value such as 'on', 'off', volume 0-100, or brightness 0-100.",
+                "type": "STRING"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "OBJECT"
+          },
+          "permission": "sensitive",
+          "scheduling": null,
+          "tier": null
+        }
+      ]
+    },
+    "actions/linux_uia.py": {
+      "mtime": 1797092719.8423069,
+      "size": 22771,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "Linux UI automation: opens folders, manages windows, and clicks controls by name.",
+          "description": "Linux UI Automation (X11 / AT-SPI): use whenever the user asks to open a folder or file in the file manager (e.g. 'Downloads', 'Projects'), click a button, inspect/focus/close windows, or type on Linux.",
+          "file": "linux_uia.py",
+          "handler_name": "linux_uia",
+          "name": "linux_uia",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "open_file_explorer_item | click_element | ui_click | type_text | ui_type | get_active_window | inspect_window | snapshot | ui_snapshot | find_element | scroll | hotkey | ui_hotkey | list_windows | focus_window | close_window | set_window_state",
+                "type": "STRING"
+              },
+              "amount": {
+                "description": "Scroll amount or depth",
+                "type": "INTEGER"
+              },
+              "control_type": {
+                "description": "Control type filter: button | text | menu item | check box",
+                "type": "STRING"
+              },
+              "direction": {
+                "description": "Scroll direction: up | down | left | right",
+                "type": "STRING"
+              },
+              "keys": {
+                "description": "Key or hotkey combination to press (e.g. 'ctrl+c', 'alt+tab', 'enter')",
+                "type": "STRING"
+              },
+              "name": {
+                "description": "Accessible name of the UI element, folder, or target window title",
+                "type": "STRING"
+              },
+              "state": {
+                "description": "Target window state for set_window_state: minimize | maximize | restore",
+                "type": "STRING"
+              },
+              "text": {
+                "description": "Text to type into the field",
+                "type": "STRING"
+              },
+              "title": {
+                "description": "Window title for focus_window, close_window, or set_window_state",
+                "type": "STRING"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "OBJECT"
+          },
+          "permission": "normal",
+          "scheduling": null,
+          "tier": null
+        }
+      ]
+    },
     "actions/media_control.py": {
-      "mtime": 1795929006.396137,
-      "size": 8388,
+      "mtime": 1797092742.7407773,
+      "size": 8364,
       "tools": [
         {
           "behavior": null,
@@ -2464,13 +2566,13 @@
       ]
     },
     "actions/notification_reader.py": {
-      "mtime": 1795235296.1994672,
-      "size": 15626,
+      "mtime": 1797091659.581778,
+      "size": 7604,
       "tools": [
         {
           "behavior": null,
-          "brief": "Accesses Windows Notification Center to read, filter, and summarize recent messages and notifications.",
-          "description": "Accesses the Windows Notification Center to retrieve, read, and summarize recent messages and desktop notifications. Use whenever the user asks: 'access my notification center and tell me about recent messages', 'read my latest notifications', 'any new messages or notifications?', 'check notification center', 'what did my notifications say?', or asks for notifications from specific apps like WhatsApp or Outlook. Actions: read (default) | summarize.",
+          "brief": "Reads, filters, and summarizes recent Linux desktop notifications.",
+          "description": "Accesses the Linux desktop notification center to retrieve, read, and summarize recent notifications. Actions: read (default) | summarize.",
           "file": "notification_reader.py",
           "handler_name": "notification_center",
           "name": "notification_center",
@@ -2481,11 +2583,11 @@
                 "type": "STRING"
               },
               "app": {
-                "description": "Optional application name to filter notifications by (e.g. 'WhatsApp', 'Outlook', 'Slack').",
+                "description": "Optional application name to filter notifications by.",
                 "type": "STRING"
               },
               "unread_only": {
-                "description": "Whether to only return unread notifications (defaults to False).",
+                "description": "Whether to only return unread notifications.",
                 "type": "BOOLEAN"
               }
             },
@@ -2499,8 +2601,8 @@
       ]
     },
     "actions/open_app.py": {
-      "mtime": 1796655032.441046,
-      "size": 25880,
+      "mtime": 1797092742.7440586,
+      "size": 25870,
       "tools": [
         {
           "behavior": null,
@@ -2528,7 +2630,7 @@
       ]
     },
     "actions/page_to_file.py": {
-      "mtime": 1796193299.6949015,
+      "mtime": 1797091739.1501265,
       "size": 9680,
       "tools": [
         {
@@ -2577,129 +2679,14 @@
         }
       ]
     },
-    "actions/phone_link.py": {
-      "mtime": 1795868261.4069538,
-      "size": 13125,
-      "tools": [
-        {
-          "behavior": null,
-          "brief": "Control Microsoft Phone Link on Windows (calls, SMS, notifications, photos, apps).",
-          "description": "Windows-only Microsoft Phone Link controller via UI Automation. Supports status/launch/open_feature/diagnose, notifications/DND/mute, SMS/MMS messages, calls, Android photos, and mobile apps. Feature groups are disabled by default until enabled in Settings.",
-          "file": "phone_link.py",
-          "handler_name": "phone_link",
-          "name": "phone_link",
-          "parameters": {
-            "properties": {
-              "action": {
-                "description": "Phone Link operation to execute.",
-                "enum": [
-                  "status",
-                  "launch",
-                  "open_feature",
-                  "diagnose",
-                  "recent_calls",
-                  "call",
-                  "answer",
-                  "decline",
-                  "end_call",
-                  "dial_digits",
-                  "call_status",
-                  "list_conversations",
-                  "read_conversation",
-                  "send_sms",
-                  "send_mms_attachment",
-                  "list_notifications",
-                  "dismiss_notification",
-                  "clear_all",
-                  "dnd",
-                  "mute_phone",
-                  "list_recent_photos",
-                  "copy_photo",
-                  "save_photo",
-                  "share_photo",
-                  "delete_photo",
-                  "list_apps",
-                  "open_app",
-                  "open_phone_screen",
-                  "dial_via_tel_uri",
-                  "watcher_status",
-                  "watcher_start",
-                  "watcher_stop"
-                ],
-                "type": "STRING"
-              },
-              "app": {
-                "description": "App name for dismiss_notification.",
-                "type": "STRING"
-              },
-              "confirmed": {
-                "description": "Set only by UI confirmation gate for sensitive/destructive actions.",
-                "type": "BOOLEAN"
-              },
-              "contact": {
-                "description": "Contact name or number for read_conversation.",
-                "type": "STRING"
-              },
-              "digits": {
-                "description": "DTMF keypad digits for dial_digits during an active call.",
-                "type": "STRING"
-              },
-              "feature": {
-                "description": "Feature page for open_feature: calls | messages | photos | apps | notifications | settings.",
-                "type": "STRING"
-              },
-              "file": {
-                "description": "Local file path for send_mms_attachment.",
-                "type": "STRING"
-              },
-              "folder": {
-                "description": "Destination folder for save_photo.",
-                "type": "STRING"
-              },
-              "index": {
-                "description": "0-based item index for dismiss_notification or photo actions.",
-                "type": "INTEGER"
-              },
-              "limit": {
-                "description": "Maximum items to return (calls/messages/notifications/photos).",
-                "type": "INTEGER"
-              },
-              "name": {
-                "description": "Mobile app name for open_app.",
-                "type": "STRING"
-              },
-              "state": {
-                "description": "Target state ('on' or 'off') for dnd / mute_phone.",
-                "type": "STRING"
-              },
-              "target": {
-                "description": "Contact name or phone number for call / send_sms / send_mms_attachment.",
-                "type": "STRING"
-              },
-              "text": {
-                "description": "Message body for send_sms.",
-                "type": "STRING"
-              }
-            },
-            "required": [
-              "action"
-            ],
-            "type": "OBJECT"
-          },
-          "permission": "sensitive",
-          "scheduling": null,
-          "tier": "extra"
-        }
-      ]
-    },
     "actions/proactive.py": {
-      "mtime": 1795929006.3974822,
+      "mtime": 1797088221.0742185,
       "size": 5458,
       "tools": []
     },
     "actions/reminder.py": {
-      "mtime": 1796915195.603577,
-      "size": 50333,
+      "mtime": 1797091739.151168,
+      "size": 49136,
       "tools": [
         {
           "behavior": null,
@@ -2745,7 +2732,7 @@
       ]
     },
     "actions/routines.py": {
-      "mtime": 1795235296.1894672,
+      "mtime": 1797088221.0742185,
       "size": 9604,
       "tools": [
         {
@@ -2896,7 +2883,7 @@
       ]
     },
     "actions/sandboxed_shell.py": {
-      "mtime": 1795863673.9425952,
+      "mtime": 1797088221.0742185,
       "size": 5982,
       "tools": [
         {
@@ -2937,7 +2924,7 @@
       ]
     },
     "actions/scheduler.py": {
-      "mtime": 1796522697.4031594,
+      "mtime": 1797091739.151168,
       "size": 4569,
       "tools": [
         {
@@ -3023,12 +3010,12 @@
       ]
     },
     "actions/screen_observer.py": {
-      "mtime": 1795929006.4000041,
-      "size": 7384,
+      "mtime": 1797091659.581778,
+      "size": 7410,
       "tools": []
     },
     "actions/screen_processor.py": {
-      "mtime": 1795325613.8751862,
+      "mtime": 1797088221.0742185,
       "size": 4024,
       "tools": [
         {
@@ -3057,7 +3044,7 @@
       ]
     },
     "actions/security_privacy.py": {
-      "mtime": 1795929006.4000041,
+      "mtime": 1797088221.0742185,
       "size": 14655,
       "tools": [
         {
@@ -3114,7 +3101,7 @@
       ]
     },
     "actions/send_message.py": {
-      "mtime": 1796745457.8771305,
+      "mtime": 1797091739.1520326,
       "size": 19197,
       "tools": [
         {
@@ -3153,7 +3140,7 @@
       ]
     },
     "actions/setup_browser.py": {
-      "mtime": 1795929006.4010022,
+      "mtime": 1797088221.0742185,
       "size": 4504,
       "tools": [
         {
@@ -3179,12 +3166,12 @@
       ]
     },
     "actions/signed_out_detector.py": {
-      "mtime": 1795929006.4020042,
+      "mtime": 1797088221.0742185,
       "size": 3272,
       "tools": []
     },
     "actions/skill_learner.py": {
-      "mtime": 1795929006.4020042,
+      "mtime": 1797088221.0742185,
       "size": 12592,
       "tools": [
         {
@@ -3244,7 +3231,7 @@
       ]
     },
     "actions/small_agents.py": {
-      "mtime": 1796119262.6986053,
+      "mtime": 1797091739.1520326,
       "size": 12514,
       "tools": [
         {
@@ -3335,8 +3322,8 @@
       ]
     },
     "actions/spotify_control.py": {
-      "mtime": 1796661677.4863343,
-      "size": 55138,
+      "mtime": 1797092742.7466362,
+      "size": 55130,
       "tools": [
         {
           "behavior": null,
@@ -3394,7 +3381,7 @@
       ]
     },
     "actions/spotify_tools.py": {
-      "mtime": 1796657289.6790998,
+      "mtime": 1797091739.153683,
       "size": 21394,
       "tools": [
         {
@@ -3539,7 +3526,7 @@
       ]
     },
     "actions/student_briefing.py": {
-      "mtime": 1796635479.432938,
+      "mtime": 1797091739.153683,
       "size": 2002,
       "tools": [
         {
@@ -3572,12 +3559,12 @@
       ]
     },
     "actions/system_monitor.py": {
-      "mtime": 1796192252.9897325,
-      "size": 6587,
+      "mtime": 1797091739.153683,
+      "size": 5891,
       "tools": []
     },
     "actions/takeover_desktop.py": {
-      "mtime": 1795929006.4047475,
+      "mtime": 1797088221.0742185,
       "size": 2461,
       "tools": [
         {
@@ -3606,12 +3593,12 @@
       ]
     },
     "actions/target_resolver.py": {
-      "mtime": 1795929006.4047475,
-      "size": 10353,
+      "mtime": 1797092742.757167,
+      "size": 10343,
       "tools": []
     },
     "actions/tasks.py": {
-      "mtime": 1795929006.4058526,
+      "mtime": 1797088221.0742185,
       "size": 8937,
       "tools": [
         {
@@ -3750,7 +3737,7 @@
       ]
     },
     "actions/timers_stopwatch.py": {
-      "mtime": 1795929006.4068584,
+      "mtime": 1797088221.0742185,
       "size": 17616,
       "tools": [
         {
@@ -3795,7 +3782,7 @@
       ]
     },
     "actions/tool_metrics.py": {
-      "mtime": 1795678637.0075488,
+      "mtime": 1797088221.0742185,
       "size": 1633,
       "tools": [
         {
@@ -3816,12 +3803,12 @@
       ]
     },
     "actions/ui_tree_manager.py": {
-      "mtime": 1795235296.2281804,
-      "size": 18196,
+      "mtime": 1797091659.581778,
+      "size": 18192,
       "tools": []
     },
     "actions/verify_outcome.py": {
-      "mtime": 1795929006.4068584,
+      "mtime": 1797088221.0742185,
       "size": 3328,
       "tools": [
         {
@@ -3867,7 +3854,7 @@
       ]
     },
     "actions/version_control.py": {
-      "mtime": 1795929006.4068584,
+      "mtime": 1797088221.0742185,
       "size": 16416,
       "tools": [
         {
@@ -3929,8 +3916,8 @@
       ]
     },
     "actions/video_player.py": {
-      "mtime": 1796193392.447456,
-      "size": 11973,
+      "mtime": 1797091739.1546388,
+      "size": 11680,
       "tools": [
         {
           "behavior": null,
@@ -3968,23 +3955,23 @@
       ]
     },
     "actions/vimium_c.py": {
-      "mtime": 1795929006.4081326,
+      "mtime": 1797088221.0742185,
       "size": 22256,
       "tools": []
     },
     "actions/visual_grounding.py": {
-      "mtime": 1795929006.409134,
+      "mtime": 1797088221.0742185,
       "size": 6731,
       "tools": []
     },
     "actions/visual_verifier.py": {
-      "mtime": 1796194599.9887877,
-      "size": 30316,
+      "mtime": 1797092742.7545803,
+      "size": 30312,
       "tools": []
     },
     "actions/weather_report.py": {
-      "mtime": 1796193394.411244,
-      "size": 1895,
+      "mtime": 1797091739.1553094,
+      "size": 1830,
       "tools": [
         {
           "behavior": null,
@@ -4012,7 +3999,7 @@
       ]
     },
     "actions/web_search.py": {
-      "mtime": 1796193222.8669302,
+      "mtime": 1797091739.1561637,
       "size": 18943,
       "tools": [
         {
@@ -4056,114 +4043,12 @@
       ]
     },
     "actions/whatsapp_gate.py": {
-      "mtime": 1796478686.810726,
+      "mtime": 1797091739.1567726,
       "size": 23457,
       "tools": []
     },
-    "actions/windows_control.py": {
-      "mtime": 1795929006.4123292,
-      "size": 71569,
-      "tools": [
-        {
-          "behavior": null,
-          "brief": "Hardware control: Wi-Fi management, Bluetooth management, volume, app volume, mute, audio output switching, brightness, display modes.",
-          "description": "Windows system, hardware, Bluetooth, and Wi-Fi control: Wi-Fi (check status with get_wifi_status, list available/saved networks with list_available_wifi_networks, connect to network SSID with connect_wifi, disconnect with disconnect_wifi, enable/disable radio with set_wifi_enabled). Bluetooth (check status with get_bluetooth_status, list paired devices with list_bluetooth_devices, connect device like 'OPPO Enco Buds 2' with connect_bluetooth_device, disconnect with disconnect_bluetooth_device, enable/disable radio with set_bluetooth_enabled). Sound & Audio Devices (set volume 0-100, get volume, mute, unmute, set_app_volume to adjust volume of an app like 'Spotify' or 'all' applications, list_app_volumes, list_audio_devices, list_audio_input_devices, list_audio_output_devices, get_audio_status, set_audio_input to switch microphone e.g. 'OPPO Enco Buds2' or 'laptop microphone', set_audio_output to switch speakers e.g. 'OPPO Enco Buds2' or 'laptop speakers', set_audio_device to switch both, reset_audio_devices to use Windows default audio devices). Display (brightness_up, brightness_down, set_brightness 0-100, get_brightness, display modes duplicate/extend/pc_only), and battery status. Reading status never needs confirmation; changing connection/state executes immediately or asks for confirmation when switching.",
-          "file": "windows_control.py",
-          "handler_name": "windows_control",
-          "name": "windows_control",
-          "parameters": {
-            "properties": {
-              "action": {
-                "description": "The exact action: get_wifi_status | list_available_wifi_networks | connect_wifi | disconnect_wifi | set_wifi_enabled | get_bluetooth_status | list_bluetooth_devices | connect_bluetooth_device | disconnect_bluetooth_device | set_bluetooth_enabled | pair_bluetooth_device | set_volume | get_volume | volume_up | volume_down | set_app_volume | increase_app_volume | decrease_app_volume | list_app_volumes | mute | unmute | mute_jarvis | unmute_jarvis | minimize_jarvis | maximize_jarvis | manage_memory | manage_actions | list_audio_devices | list_audio_input_devices | list_audio_output_devices | get_audio_status | set_audio_input | set_audio_output | set_audio_device | reset_audio_devices | brightness_up | brightness_down | set_brightness | get_brightness | set_display_mode | get_power_status",
-                "type": "STRING"
-              },
-              "app": {
-                "description": "Application name (e.g. 'Spotify', 'Chrome', or 'all'/'each' for all running applications) when setting or increasing per-app volume.",
-                "type": "STRING"
-              },
-              "target": {
-                "description": "Device name (e.g. 'OPPO Enco Buds 2'), Wi-Fi SSID (e.g. 'Vishwa', 'OPPO A6x 5G x3c5'), display mode ('duplicate', 'extend', 'internal'), or target app name.",
-                "type": "STRING"
-              },
-              "value": {
-                "description": "Value such as 'on', 'off', volume percentage (0-100), or brightness number 0-100.",
-                "type": "STRING"
-              }
-            },
-            "required": [
-              "action"
-            ],
-            "type": "OBJECT"
-          },
-          "permission": "sensitive",
-          "scheduling": null,
-          "tier": null
-        }
-      ]
-    },
-    "actions/windows_uia.py": {
-      "mtime": 1796205769.9478378,
-      "size": 73179,
-      "tools": [
-        {
-          "behavior": null,
-          "brief": "Accurate Windows UI automation: opens File Explorer folders and clicks controls by exact name without coordinate guessing.",
-          "description": "Windows UI Automation: MUST be used whenever the user asks to open a folder or file in File Explorer (e.g. 'Semester 5', 'Downloads', 'Projects'), click any button, or type on Windows. DO NOT call screen_process or guess mouse coordinates \u2014 call this tool with action='open_file_explorer_item' and name='<exact folder name>' to open folders reliably without clicking adjacent items.",
-          "file": "windows_uia.py",
-          "handler_name": "windows_uia",
-          "name": "windows_uia",
-          "parameters": {
-            "properties": {
-              "action": {
-                "description": "open_file_explorer_item | click_element | ui_click | type_text | ui_type | get_active_window | inspect_window | snapshot | ui_snapshot | find_element | scroll | hotkey | ui_hotkey | list_windows | focus_window | close_window | set_window_state",
-                "type": "STRING"
-              },
-              "amount": {
-                "description": "Scroll amount or depth",
-                "type": "INTEGER"
-              },
-              "control_type": {
-                "description": "Control type filter: Button | ListItem | Edit | MenuItem | TreeItem | CheckBox",
-                "type": "STRING"
-              },
-              "direction": {
-                "description": "Scroll direction: up | down | left | right",
-                "type": "STRING"
-              },
-              "keys": {
-                "description": "Key or hotkey combination to press (e.g. 'ctrl+c', 'alt+tab', 'enter')",
-                "type": "STRING"
-              },
-              "name": {
-                "description": "Accessible name of the UI element, folder, or target window title",
-                "type": "STRING"
-              },
-              "state": {
-                "description": "Target window state for set_window_state: minimize | maximize | restore",
-                "type": "STRING"
-              },
-              "text": {
-                "description": "Text to type into the field or search",
-                "type": "STRING"
-              },
-              "title": {
-                "description": "Window title for focus_window, close_window, or set_window_state",
-                "type": "STRING"
-              }
-            },
-            "required": [
-              "action"
-            ],
-            "type": "OBJECT"
-          },
-          "permission": "normal",
-          "scheduling": null,
-          "tier": null
-        }
-      ]
-    },
     "actions/workflow_dispatcher.py": {
-      "mtime": 1796525392.1280951,
+      "mtime": 1797091739.157428,
       "size": 10749,
       "tools": [
         {
@@ -4358,7 +4243,7 @@
       ]
     },
     "actions/workflow_recorder.py": {
-      "mtime": 1795929006.4143279,
+      "mtime": 1797088221.0852182,
       "size": 8912,
       "tools": [
         {
@@ -4406,7 +4291,7 @@
       ]
     },
     "actions/youtube_video.py": {
-      "mtime": 1796193218.3640697,
+      "mtime": 1797091739.157428,
       "size": 14187,
       "tools": [
         {
@@ -4449,7 +4334,7 @@
       ]
     },
     "plugins/conversation_search.py": {
-      "mtime": 1795929006.4995313,
+      "mtime": 1797088221.2422132,
       "size": 8945,
       "tools": [
         {
@@ -4504,7 +4389,7 @@
       ]
     },
     "plugins/email_manager.py": {
-      "mtime": 1795929006.4995313,
+      "mtime": 1797088221.2422132,
       "size": 11013,
       "tools": [
         {
@@ -4567,7 +4452,7 @@
       ]
     },
     "plugins/gmail_status.py": {
-      "mtime": 1796823680.9268239,
+      "mtime": 1797091739.2432084,
       "size": 8233,
       "tools": [
         {
@@ -4594,7 +4479,7 @@
       ]
     },
     "plugins/home_assistant.py": {
-      "mtime": 1795929006.501868,
+      "mtime": 1797088221.2422132,
       "size": 7325,
       "tools": [
         {
@@ -4649,7 +4534,7 @@
       ]
     },
     "plugins/issue_todo.py": {
-      "mtime": 1796745502.1259656,
+      "mtime": 1797091739.2432084,
       "size": 8699,
       "tools": [
         {
@@ -4702,7 +4587,7 @@
       ]
     },
     "plugins/mcp_client.py": {
-      "mtime": 1795929006.5030167,
+      "mtime": 1797088221.2422132,
       "size": 5376,
       "tools": [
         {
@@ -4745,7 +4630,7 @@
       ]
     },
     "plugins/modes.py": {
-      "mtime": 1795929006.5030167,
+      "mtime": 1797088221.2422132,
       "size": 10194,
       "tools": [
         {
@@ -4835,7 +4720,7 @@
       ]
     },
     "plugins/notes_manager.py": {
-      "mtime": 1795929006.5043702,
+      "mtime": 1797088221.2422132,
       "size": 14025,
       "tools": [
         {
@@ -4907,7 +4792,7 @@
       ]
     },
     "plugins/productivity.py": {
-      "mtime": 1796913535.693345,
+      "mtime": 1797091739.249205,
       "size": 74062,
       "tools": [
         {
@@ -5031,7 +4916,7 @@
       ]
     },
     "plugins/tech_news_display.py": {
-      "mtime": 1796207862.533774,
+      "mtime": 1797091739.249205,
       "size": 1401,
       "tools": [
         {
@@ -5052,7 +4937,7 @@
       ]
     },
     "plugins/telegram_manager.py": {
-      "mtime": 1795929006.5054061,
+      "mtime": 1797088221.2422132,
       "size": 6274,
       "tools": [
         {
@@ -5095,7 +4980,7 @@
       ]
     },
     "plugins/vscode_operator.py": {
-      "mtime": 1796545640.2234855,
+      "mtime": 1797091739.249205,
       "size": 13152,
       "tools": [
         {
@@ -5181,7 +5066,7 @@
       ]
     },
     "plugins/weather_travel.py": {
-      "mtime": 1796193287.424714,
+      "mtime": 1797091739.249205,
       "size": 10492,
       "tools": [
         {
@@ -5240,8 +5125,8 @@
       ]
     },
     "plugins/whatsapp_desktop.py": {
-      "mtime": 1796210385.787435,
-      "size": 7866,
+      "mtime": 1797092667.6595323,
+      "size": 7209,
       "tools": [
         {
           "behavior": null,
@@ -5277,7 +5162,7 @@
       ]
     },
     "plugins/whatsapp_mcp.py": {
-      "mtime": 1796654269.531442,
+      "mtime": 1797091739.2502046,
       "size": 9940,
       "tools": [
         {

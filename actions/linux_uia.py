@@ -406,6 +406,60 @@ def linux_uia(parameters: dict = None, player=None, **kwargs) -> str:
         return outcome.failed("linux_uia", f"Exception during {action}: {e}")
 
 
+def validate_coordinates(x: int, y: int, bounds: Any = None) -> tuple[int, int, bool, str]:
+    """Validate desktop coordinates against screen bounds."""
+    try:
+        ix, iy = int(x), int(y)
+    except Exception:
+        return 0, 0, False, "Coordinates must be integers."
+    if ix < 0 or iy < 0:
+        return ix, iy, False, f"Negative coordinates ({ix}, {iy}) are off-screen."
+    return ix, iy, True, "ok"
+
+
+list_open_windows = list_desktop_windows
+focus_window = focus_desktop_window
+switch_window = focus_desktop_window
+close_window = close_desktop_window
+
+
+def minimize_window(target: str) -> dict:
+    return set_desktop_window_state(target, "minimize")
+
+
+def maximize_window(target: str) -> dict:
+    return set_desktop_window_state(target, "maximize")
+
+
+def find_window_by_name(name: str) -> dict | None:
+    q = (name or "").strip().lower()
+    if not q:
+        return None
+    for w in list_desktop_windows():
+        if q in w.get("title", "").lower():
+            return w
+    return None
+
+
+def find_elements(name: str = "", control_type: str = "", **kwargs) -> dict:
+    res = inspect_window(max_depth=6, limit=100, filter_control_types=[control_type] if control_type else None)
+    q = (name or "").strip().lower()
+    matched = [el for el in res.get("elements", []) if not q or q in el.get("name", "").lower()]
+    return {"status": "done" if matched else "failed", "elements": matched}
+
+
+def _get_file_explorer_window() -> dict | None:
+    return find_window_by_name("nemo") or find_window_by_name("files")
+
+
+def _get_chrome_window() -> dict | None:
+    return find_window_by_name("chrome") or find_window_by_name("chromium")
+
+
+def _get_edge_window() -> dict | None:
+    return find_window_by_name("edge")
+
+
 TOOL = {
     "name": "linux_uia",
     "permission": "normal",

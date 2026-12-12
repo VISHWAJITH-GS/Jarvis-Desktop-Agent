@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from actions import windows_uia
+from actions import linux_uia
 from actions.display_manager import get_display_manager
 from actions.ui_tree_manager import get_ui_tree_manager, UIElementNode
 
@@ -93,8 +93,8 @@ class ActionVerifier:
 
             # Check all visible top-level windows
             try:
-                if windows_uia.is_available():
-                    desktop = windows_uia.get_desktop()
+                if linux_uia.is_available():
+                    desktop = linux_uia.get_desktop()
                     if desktop:
                         for w in desktop.windows(visible_only=True):
                             try:
@@ -234,7 +234,8 @@ class ActionVerifier:
         """Verify that a window with handle HWND was closed."""
         t0 = time.time()
         while (time.time() - t0) < timeout:
-            if not windows_uia.win32gui.IsWindow(handle):
+            open_ids = {str(w.get("hwnd")) for w in linux_uia.list_desktop_windows()}
+            if str(handle) not in open_ids:
                 return VerificationResult(
                     verified=True,
                     status="done",

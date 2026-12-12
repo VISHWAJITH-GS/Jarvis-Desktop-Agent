@@ -61,56 +61,60 @@ MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 MODEL_PATH = MODELS_DIR / "gesture_recognizer.task"
 
 
-# ── Windows Idle Input Hook ───────────────────────────────────────────────────
+# ── Linux Idle Input & Key Simulation ─────────────────────────────────────────
 
-if _IS_WINDOWS:
-    class LASTINPUTINFO(ctypes.Structure):
-        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+_VK_TO_X11 = {
+    0xB3: "XF86AudioPlay",
+    0xB0: "XF86AudioNext",
+    0xB1: "XF86AudioPrev",
+    0xAF: "XF86AudioRaiseVolume",
+    0xAE: "XF86AudioLowerVolume",
+    0xAD: "XF86AudioMute",
+    0x20: "space",
+    0x25: "Left",
+    0x26: "Up",
+    0x27: "Right",
+    0x28: "Down",
+    0x1B: "Escape",
+    0x0D: "Return",
+}
 
 
 def get_idle_time_seconds() -> float:
-    """Returns seconds since last physical user keyboard or mouse input on Windows."""
-    if not _IS_WINDOWS:
-        return 0.0
-    try:
-        lii = LASTINPUTINFO()
-        lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
-        if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
-            millis = ctypes.windll.kernel32.GetTickCount() - lii.dwTime
-            return max(0.0, float(millis) / 1000.0)
-    except Exception as e:
-        logger.debug(f"[GestureControl] GetLastInputInfo failed: {e}")
+    """Returns seconds since last physical user keyboard or mouse input on Linux X11."""
+    import shutil
+    import subprocess
+    if shutil.which("xprintidle"):
+        try:
+            proc = subprocess.run(["xprintidle"], capture_output=True, text=True, timeout=1)
+            if proc.returncode == 0 and proc.stdout.strip().isdigit():
+                return max(0.0, float(proc.stdout.strip()) / 1000.0)
+        except Exception:
+            pass
     return 0.0
 
 
-# ── Windows Virtual Key Press Simulation ──────────────────────────────────────
-
 def press_vk_key(vk_code: int) -> None:
-    """Simulate a clean key press and release using Windows keybd_event."""
-    if not _IS_WINDOWS:
-        return
-    try:
-        ctypes.windll.user32.keybd_event(vk_code, 0, 0, 0)
-        time.sleep(0.04)
-        ctypes.windll.user32.keybd_event(vk_code, 0, 2, 0)  # KEYEVENTF_KEYUP = 2
-    except Exception as e:
-        logger.error(f"[GestureControl] press_vk_key error: {e}")
+    """Simulate a key press and release on Linux X11 via xdotool."""
+    import shutil
+    import subprocess
+    xkey = _VK_TO_X11.get(vk_code)
+    if xkey and shutil.which("xdotool"):
+        try:
+            subprocess.run(["xdotool", "key", xkey], capture_output=True, timeout=2)
+        except Exception as e:
+            logger.error(f"[GestureControl] press_vk_key error: {e}")
 
 
 def press_alt_tab() -> None:
-    """Simulate Alt+Tab window switch."""
-    if not _IS_WINDOWS:
-        return
-    try:
-        ctypes.windll.user32.keybd_event(VK_MENU, 0, 0, 0)
-        time.sleep(0.02)
-        ctypes.windll.user32.keybd_event(VK_TAB, 0, 0, 0)
-        time.sleep(0.04)
-        ctypes.windll.user32.keybd_event(VK_TAB, 0, 2, 0)
-        time.sleep(0.02)
-        ctypes.windll.user32.keybd_event(VK_MENU, 0, 2, 0)
-    except Exception as e:
-        logger.error(f"[GestureControl] press_alt_tab error: {e}")
+    """Simulate Alt+Tab window switch on Linux X11."""
+    import shutil
+    import subprocess
+    if shutil.which("xdotool"):
+        try:
+            subprocess.run(["xdotool", "key", "alt+Tab"], capture_output=True, timeout=2)
+        except Exception as e:
+            logger.error(f"[GestureControl] press_alt_tab error: {e}")
 
 
 # ── Windows Mouse Click Simulation ────────────────────────────────────────────

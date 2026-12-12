@@ -16,7 +16,7 @@ import logging
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from actions import windows_uia
+from actions import linux_uia
 from actions.display_manager import get_display_manager
 from actions.ui_tree_manager import get_ui_tree_manager, UIElementNode
 from actions.visual_grounding import get_visual_grounding, GroundedTarget
@@ -85,7 +85,7 @@ class TargetResolver:
             if node and node.is_enabled and node.is_visible and not node.is_offscreen:
                 cx, cy = node.center_point()
                 # Validate physical coordinates against multi-monitor bounds
-                valid_x, valid_y, ok, bounds_reason = windows_uia.validate_coordinates(
+                valid_x, valid_y, ok, bounds_reason = linux_uia.validate_coordinates(
                     cx, cy, bounding_box=node.bounding_rectangle
                 )
                 if ok:
@@ -120,11 +120,11 @@ class TargetResolver:
 
                     cx, cy = best.center_point()
                     # Validate against physical desktop
-                    valid_x, valid_y, ok, v_reason = windows_uia.validate_coordinates(cx, cy, best.approximate_bounds)
+                    valid_x, valid_y, ok, v_reason = linux_uia.validate_coordinates(cx, cy, best.approximate_bounds)
                     if ok:
                         # Check if a UIA element aligns with this visual point
                         matching_uia = None
-                        point_elem = windows_uia.find_element_at_point(valid_x, valid_y)
+                        point_elem = linux_uia.find_element_at_point(valid_x, valid_y)
                         if point_elem and point_elem.get("element"):
                             matching_uia = self.ui_tree_manager.node_from_wrapper(point_elem["element"])
 
@@ -155,7 +155,7 @@ class TargetResolver:
 
         # Step 2: UIA element under cursor
         uia_node = None
-        point_elem = windows_uia.find_element_at_point(cur_x, cur_y)
+        point_elem = linux_uia.find_element_at_point(cur_x, cur_y)
         if point_elem and point_elem.get("element"):
             uia_node = self.ui_tree_manager.node_from_wrapper(point_elem["element"])
 

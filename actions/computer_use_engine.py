@@ -37,7 +37,7 @@ from actions.display_manager import get_display_manager
 from actions.screen_observer import get_screen_observer
 from actions.target_resolver import get_target_resolver
 from actions.ui_tree_manager import get_ui_tree_manager
-from actions import windows_uia
+from actions import linux_uia
 
 logger = logging.getLogger(__name__)
 _IS_WINDOWS = platform.system() == "Windows"
@@ -229,7 +229,7 @@ class ComputerUseEngine:
 
     def click_coordinates(self, x: int, y: int, clicks: int = 1, button: str = "left") -> outcome.ActionResult:
         t0 = time.monotonic()
-        vx, vy, ok, reason = windows_uia.validate_coordinates(x, y)
+        vx, vy, ok, reason = linux_uia.validate_coordinates(x, y)
         if not ok:
             return outcome.ActionResult(
                 status=outcome.STATUS_FAILED,
@@ -417,7 +417,7 @@ class ComputerUseEngine:
 
     def switch_window(self, title_or_app: str) -> outcome.ActionResult:
         t0 = time.monotonic()
-        res = windows_uia.focus_window(title_or_app)
+        res = linux_uia.focus_window(title_or_app)
         ok = res.get("status") == "success"
         return outcome.ActionResult(
             status=outcome.STATUS_DONE if ok else outcome.STATUS_FAILED,
@@ -431,7 +431,7 @@ class ComputerUseEngine:
 
     def minimize_window(self, title: Optional[str] = None) -> outcome.ActionResult:
         t0 = time.monotonic()
-        res = windows_uia.minimize_window(title or "")
+        res = linux_uia.minimize_window(title or "")
         ok = res.get("status") == "success"
         return outcome.ActionResult(
             status=outcome.STATUS_DONE if ok else outcome.STATUS_FAILED,
@@ -444,7 +444,7 @@ class ComputerUseEngine:
 
     def maximize_window(self, title: Optional[str] = None) -> outcome.ActionResult:
         t0 = time.monotonic()
-        res = windows_uia.maximize_window(title or "")
+        res = linux_uia.maximize_window(title or "")
         ok = res.get("status") == "success"
         return outcome.ActionResult(
             status=outcome.STATUS_DONE if ok else outcome.STATUS_FAILED,
@@ -457,7 +457,7 @@ class ComputerUseEngine:
 
     def close_window(self, title: Optional[str] = None) -> outcome.ActionResult:
         t0 = time.monotonic()
-        res = windows_uia.close_window(title or "")
+        res = linux_uia.close_window(title or "")
         ok = res.get("status") == "success"
         return outcome.ActionResult(
             status=outcome.STATUS_DONE if ok else outcome.STATUS_FAILED,
@@ -495,7 +495,7 @@ class ComputerUseEngine:
 
     def list_running_applications(self) -> outcome.ActionResult:
         t0 = time.monotonic()
-        wins = windows_uia.list_open_windows()
+        wins = linux_uia.list_open_windows()
         app_names = [w["title"] for w in wins if w.get("title")]
         return outcome.ActionResult(
             status=outcome.STATUS_DONE,

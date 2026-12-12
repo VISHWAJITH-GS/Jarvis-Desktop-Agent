@@ -129,82 +129,94 @@ def parse_volume(text_or_params: Any) -> ParsedVolume:
     return ParsedVolume(action="get")
 
 
-def _iter_spotify_audio_volumes():
-    """Yield pycaw ISimpleAudioVolume interfaces belonging strictly to spotify.exe."""
-    if platform.system() != "Windows":
-        return
-    try:
-        import comtypes
-        from pycaw.pycaw import AudioUtilities, ISimpleAudioVolume
-    except Exception:
-        return
+def _find_spotify_sink_inputs() -> list[dict]:
+    """Return PulseAudio/PipeWire sink-input dicts belonging to Spotify."""
+    import shutil
+    import subprocess
 
-    coinit = False
+    if not shutil.which("pactl"):
+        return []
     try:
-        comtypes.CoInitialize()
-        coinit = True
+        proc = subprocess.run(["pactl", "list", "sink-inputs"], capture_output=True, text=True, timeout=4)
+        if proc.returncode != 0:
+            return []
     except Exception:
-        pass
+        return []
 
-    try:
-        sessions = AudioUtilities.GetAllSessions()
-        for session in sessions:
-            try:
-                proc = getattr(session, "Process", None)
-                if proc is None:
-                    continue
-                pname = (proc.name() or "").lower()
-                if pname == "spotify.exe":
-                    vol = session._ctl.QueryInterface(ISimpleAudioVolume)
-                    yield vol
-            except Exception:
-                continue
-    except Exception as e:
-        logger.debug(f"[SpotifyVolume] pycaw session enum failed: {e}")
-    finally:
-        if coinit:
-            try:
-                comtypes.CoUninitialize()
-            except Exception:
-                pass
+    results: list[dict] = []
+    cur: Optional[dict] = None
+    for line in proc.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("Sink Input #"):
+            if cur is not None and "spotify" in cur.get("name", "").lower():
+                results.append(cur)
+            cur = {"id": s.split("#", 1)[1].strip(), "name": "", "volume": None, "muted": False}
+        elif cur is not None:
+            if s.startswith("application.name =") or s.startswith("application.process.binary ="):
+                val = s.split("=", 1)[1].strip().strip('"')
+                if val:
+                    cur["name"] = f"{cur['name']} {val}".strip()
+            elif s.startswith("Mute:"):
+                cur["muted"] = "yes" in s.lower()
+            elif s.startswith("Volume:"):
+                m = re.search(r"(\d+)%", s)
+                if m:
+                    cur["volume"] = int(m.group(1))
+    if cur is not None and "spotify" in cur.get("name", "").lower():
+        results.append(cur)
+    return results
 
 
 def get_spotify_volume() -> Optional[int]:
-    """Read current Spotify per-app volume (0..100) via pycaw, or None if unavailable."""
-    for vol in _iter_spotify_audio_volumes():
-        try:
-            scalar = float(vol.GetMasterVolume())
-            return max(0, min(100, int(round(scalar * 100))))
-        except Exception:
-            continue
+    """Read current Spotify per-app volume (0..100) via pactl, or None if unavailable."""
+    items = _find_spotify_sink_inputs()
+    for it in items:
+        if it.get("volume") is not None:
+            return max(0, min(100, int(it["volume"])))
     return None
 
 
 def set_spotify_volume(percent: int) -> Optional[int]:
-    """Set Spotify per-app volume (0..100) via pycaw and return verified readback, or None."""
+    """Set Spotify per-app volume (0..100) via pactl and return verified readback, or None."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("pactl"):
+        return None
     target = max(0, min(100, int(percent)))
-    scalar = target / 100.0
-    readbacks: list[int] = []
-    for vol in _iter_spotify_audio_volumes():
+    items = _find_spotify_sink_inputs()
+    if not items:
+        return None
+    for it in items:
         try:
-            vol.SetMasterVolume(scalar, None)
-            actual = float(vol.GetMasterVolume())
-            readbacks.append(max(0, min(100, int(round(actual * 100)))))
+            subprocess.run(
+                ["pactl", "set-sink-input-volume", str(it["id"]), f"{target}%"],
+                capture_output=True,
+                timeout=3,
+            )
         except Exception:
             continue
-    return readbacks[0] if readbacks else None
+    return get_spotify_volume()
 
 
 def mute_spotify(mute: bool) -> Optional[bool]:
-    """Mute or unmute only Spotify's audio session via pycaw. Returns verified mute state or None."""
-    states: list[bool] = []
-    for vol in _iter_spotify_audio_volumes():
+    """Mute or unmute only Spotify's audio stream via pactl."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("pactl"):
+        return None
+    items = _find_spotify_sink_inputs()
+    if not items:
+        return None
+    val = "1" if mute else "0"
+    for it in items:
         try:
-            vol.SetMute(1 if mute else 0, None)
-            states.append(bool(vol.GetMute()))
+            subprocess.run(["pactl", "set-sink-input-mute", str(it["id"]), val], capture_output=True, timeout=3)
         except Exception:
             continue
-    return states[0] if states else None
+    updated = _find_spotify_sink_inputs()
+    return bool(updated[0]["muted"]) if updated else None
 
 
 def _is_spotify_ducking_enabled() -> bool:

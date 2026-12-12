@@ -17,7 +17,7 @@ import time
 
 from core import outcome
 from core.lazyimport import LazyModule, installed
-from actions import spotify_control, windows_control
+from actions import spotify_control, linux_control
 
 _PYAUTOGUI = installed("pyautogui")
 pyautogui = LazyModule("pyautogui")
@@ -40,10 +40,10 @@ def get_current_playing_media() -> outcome.ActionResult:
 
     # Check browser windows with YouTube or media
     try:
-        from actions import windows_uia
+        from actions import linux_uia
 
-        if windows_uia.is_available():
-            wins = windows_uia.list_open_windows()
+        if linux_uia.is_available():
+            wins = linux_uia.list_open_windows()
             for w in wins:
                 t = w.get("title", "")
                 if "youtube" in t.lower() or "soundcloud" in t.lower() or "vlc" in t.lower():
@@ -148,18 +148,18 @@ def media_control(parameters: dict = None, player=None, **kwargs) -> str:
         return res.to_speech_text()
 
     if action in ("volume_up", "louder"):
-        curr = windows_control.get_volume()
+        curr = linux_control.get_volume()
         target = min(100, curr + 10)
-        return windows_control.windows_control({"action": "set_volume", "value": target})
+        return linux_control.linux_control({"action": "set_volume", "value": target})
 
     if action in ("volume_down", "softer", "quieter"):
-        curr = windows_control.get_volume()
+        curr = linux_control.get_volume()
         target = max(0, curr - 10)
-        return windows_control.windows_control({"action": "set_volume", "value": target})
+        return linux_control.linux_control({"action": "set_volume", "value": target})
 
     if action in ("set_volume", "volume"):
         val = p.get("value") or query or "50"
-        return windows_control.windows_control({"action": "set_volume", "value": val})
+        return linux_control.linux_control({"action": "set_volume", "value": val})
 
     return outcome.failed("media_control", f"Unknown media action: '{action}'")
 
