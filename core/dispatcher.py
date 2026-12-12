@@ -50,6 +50,8 @@ STATE_DONE = "DONE"
 STATE_FAILED = "FAILED"
 STATE_CANCELLED = "CANCELLED"
 
+APPROVAL_TIMEOUT_S = 60.0
+
 SENSITIVE_ACTIONS = {
     "send_email",
     "send_message",
@@ -124,37 +126,68 @@ class WorkflowTask:
 
 class GeminiPoolManager:
     """
-    Manages three isolated google.genai.Client instances configured with separate
-    API keys from independent Google Cloud projects:
-    - Main: Conversational Dispatcher
-    - Worker-1: Background Task Worker 1
-    - Worker-2: Background Task Worker 2
+    Routes Main, Worker-1, and Worker-2 requests through the shared KeyPool:
+    - Main: prefers key index 0
+    - Worker-1: prefers key index 1
+    - Worker-2: prefers key index 2
+    If the preferred key is cooling, borrows another healthy key, avoiding the
+    key currently serving the live voice session unless no other key is healthy.
     """
 
     def __init__(self):
         self._clients: Dict[str, Any] = {}
 
-    def get_client(self, pool_id: str):
-        """
-        Retrieve or instantiate isolated client for 'main', 'worker_1', or 'worker_2'.
-        Cleanly falls back to GEMINI_API_KEY if worker sub-keys are omitted.
-        """
+    @staticmethod
+    def _prefer_index(pool_id: str) -> Optional[int]:
         target = pool_id.lower().replace("-", "_")
+        if target == "main":
+            return 0
+        if target == "worker_1":
+            return 1
+        if target == "worker_2":
+            return 2
+        return None
+
+    def get_client_with_index(self, pool_id: str, model: str = "gemini-2.5-flash") -> tuple[Optional[int], Any]:
+        """Retrieve a cached genai.Client and its KeyPool index for the given role."""
+        from core.key_pool import get_key_pool
+
+        target = pool_id.lower().replace("-", "_")
+        pool = get_key_pool()
+        prefer = self._prefer_index(target)
+        avoid = pool.get_live_key_index() if target in ("worker_1", "worker_2") else None
+
+        picked = pool.next_key(model=model, pool="rest", prefer=prefer, avoid=avoid)
+        if picked is not None:
+            idx, _ = picked
+            try:
+                return idx, pool.get_client(idx, timeout_ms=30_000)
+            except Exception as e:
+                logger.warning(f"[GeminiPool] Unable to initialize SDK client for {pool_id} (key #{idx}): {pool.redact(str(e))}")
+                return idx, None
+
         if target in self._clients:
-            return self._clients[target]
+            return None, self._clients[target]
 
         key: Optional[str] = None
         if target == "main":
             key = get_gemini_key()
         elif target == "worker_1":
             key = get_gemini_worker_key_1()
+            if not key:
+                logger.warning("[GeminiPool] Missing GEMINI_KEY_WORKER_1; falling back to main Gemini key.")
+                key = get_gemini_key()
         elif target == "worker_2":
             key = get_gemini_worker_key_2()
+            if not key:
+                logger.warning("[GeminiPool] Missing GEMINI_KEY_WORKER_2; falling back to main Gemini key.")
+                key = get_gemini_key()
         else:
             key = get_gemini_key()
 
         if not key:
-            key = "DUMMY_KEY_FOR_TESTING"
+            logger.warning(f"[GeminiPool] No Gemini API key available for {pool_id}.")
+            return None, None
 
         try:
             from google import genai
@@ -165,10 +198,18 @@ class GeminiPoolManager:
                 http_options=gtypes.HttpOptions(timeout=30000),
             )
             self._clients[target] = client
-            return client
+            return None, client
         except Exception as e:
-            logger.warning(f"[GeminiPool] Unable to initialize SDK client for {pool_id}: {e}")
-            return None
+            logger.warning(f"[GeminiPool] Unable to initialize SDK client for {pool_id}: {pool.redact(str(e))}")
+            return None, None
+
+    def get_client(self, pool_id: str):
+        """
+        Retrieve or instantiate isolated client for 'main', 'worker_1', or 'worker_2'.
+        Cleanly falls back to GEMINI_API_KEY if worker sub-keys are omitted.
+        """
+        _, client = self.get_client_with_index(pool_id)
+        return client
 
 
 # ── Non-Blocking Workflow Dispatcher & Engine ────────────────────────────────
@@ -208,10 +249,13 @@ class BackgroundWorkflowDispatcher:
 
     def start(self, loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
         """Spawn the 2 persistent background asyncio worker loops."""
-        if self._running:
+        target_loop = loop or asyncio.get_event_loop()
+        if self._running and self._loop is target_loop and all(not f.done() for f in self._worker_futures):
             return
+        if self._running:
+            self.stop()
         self._running = True
-        self._loop = loop or asyncio.get_event_loop()
+        self._loop = target_loop
 
         self._worker_futures = [
             self._loop.create_task(self._worker_loop("Worker-1"), name="jarvis-worker-1"),
@@ -273,8 +317,8 @@ class BackgroundWorkflowDispatcher:
         task = WorkflowTask(task_id=task_id, goal=goal, steps=norm_steps)
         self.tasks[task_id] = task
 
-        # Push into queue
-        self.queue.put_nowait(task)
+        # Push into queue (thread-safe when called from executor threads)
+        self._enqueue_threadsafe(task)
 
         # Determine target worker assignment preview
         w1_busy = self.workers["Worker-1"]["active_task"] is not None
@@ -407,8 +451,18 @@ class BackgroundWorkflowDispatcher:
                 self._emit_spoken_alert(f"{worker_name} requires confirmation. {prompt_txt}")
                 self._write_player_log(f"GATE: {worker_name} paused on '{step.title}' awaiting confirmation.")
 
-                # Wait for resolve_worker_approval
-                await task.approval_event.wait()
+                # Wait for resolve_worker_approval with timeout
+                try:
+                    await asyncio.wait_for(task.approval_event.wait(), timeout=APPROVAL_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    step.status = STATE_CANCELLED
+                    step.error = f"Approval timeout after {APPROVAL_TIMEOUT_S:.0f}s."
+                    task.status = STATE_CANCELLED
+                    task.error = step.error
+                    self._emit_spoken_alert(f"{worker_name} cancelled '{step.title}' due to approval timeout.")
+                    self._write_player_log(f"TIMEOUT: {worker_name} '{step.title}' approval timed out.")
+                    self._update_ui_task(task)
+                    return
 
                 if not task.approved:
                     step.status = STATE_CANCELLED
@@ -483,9 +537,10 @@ class BackgroundWorkflowDispatcher:
             bm = BackgroundBrowserManager.get_instance()
             return await bm.execute_task(action, params)
 
-        # 2. Gemini Analysis/Drafting Step via Dedicated Worker Quota Pool
-        if action in ("analyze_text", "synthesize_report", "draft_reply", "reasoning_step") or not action:
-            client = self.pool.get_client(worker_name)
+        # 2. Gemini Analysis/Drafting/Generic Step via Dedicated Worker Quota Pool
+        if action in ("analyze_text", "synthesize_report", "draft_reply", "reasoning_step", "generic_step") or not action:
+            model_name = "gemini-3.5-flash-lite"
+            key_idx, client = self.pool.get_client_with_index(worker_name, model=model_name)
             if client and hasattr(client, "aio") and hasattr(client.aio, "models"):
                 try:
                     prompt = (
@@ -497,31 +552,88 @@ class BackgroundWorkflowDispatcher:
                     )
                     _t0 = time.monotonic()
                     resp = await client.aio.models.generate_content(
-                        model="gemini-2.5-flash",
+                        model=model_name,
                         contents=prompt,
                     )
+                    if key_idx is not None:
+                        from core.key_pool import get_key_pool
+                        get_key_pool().report_success(key_idx, model_name, "rest")
                     try:
                         from core.telemetry_service import get_event_bus
                         get_event_bus().emit_response_perf(
-                            model="gemini-2.5-flash",
+                            model=model_name,
                             latency_ms=(time.monotonic() - _t0) * 1000,
                             key_role=worker_name,
+                            key_index=key_idx,
+                            pool="rest",
                         )
                     except Exception:
                         pass
                     return {"text": resp.text, "status": "generated"}
                 except Exception as ge:
-                    logger.warning(f"[{worker_name}] Gemini model generate error: {ge}")
+                    from core import gemini as _gemini
+                    from core.key_pool import get_key_pool
 
-        # 3. Execution of other actions via action loader / silent runner
-        return {
-            "status": "completed",
-            "action": action,
-            "title": step.title,
-            "output": f"Executed {step.title} successfully in background.",
-        }
+                    pool = get_key_pool()
+                    err_str = str(ge)
+                    if key_idx is not None:
+                        if _gemini.is_auth_error(err_str):
+                            pool.report_failure(key_idx, model_name, "rest", "auth")
+                        elif _gemini.is_quota_error(err_str):
+                            pool.report_failure(key_idx, model_name, "rest", "quota")
+                        elif _gemini.is_unavailable_error(err_str):
+                            pool.report_failure(key_idx, model_name, "rest", "unavailable")
+                    logger.warning(f"[{worker_name}] Gemini model generate error: {pool.redact(err_str)}")
+
+        # 3. Execution of other actions via action loader / ActionRegistry
+        try:
+            from core.action_loader import get_default_registry
+            from core.domain.result import ActionResult, normalize_legacy_return
+        except Exception as imp_err:
+            raise RuntimeError(f"Action loader unavailable: {imp_err}") from imp_err
+
+        registry = get_default_registry()
+        if not registry.has(action):
+            raise RuntimeError(f"Unsupported worker action '{action}' for step '{step.title}'")
+
+        exec_params = {k: v for k, v in params.items() if k != "_context"}
+        loop = asyncio.get_running_loop()
+        raw_res = await loop.run_in_executor(
+            None,
+            lambda: registry.execute(action, exec_params, player=self.player, session_memory=None),
+        )
+        res = normalize_legacy_return(raw_res, action=action)
+        if isinstance(res, ActionResult):
+            if res.status in ("failed", "blocked"):
+                raise RuntimeError(res.error or res.message or f"Action '{action}' {res.status}")
+            return res.to_dict() if hasattr(res, "to_dict") else {"status": res.status, "message": res.message, "data": res.data}
+        return res
 
     # ── Approval & Control API ────────────────────────────────────────────────
+
+    def _enqueue_threadsafe(self, task: WorkflowTask) -> None:
+        """Push a task onto self.queue safely from any thread."""
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+
+        if self._loop and self._loop.is_running() and running_loop is not self._loop:
+            self._loop.call_soon_threadsafe(self.queue.put_nowait, task)
+        else:
+            self.queue.put_nowait(task)
+
+    def _set_event_threadsafe(self, ev: asyncio.Event) -> None:
+        """Set an asyncio.Event safely from any thread."""
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+
+        if self._loop and self._loop.is_running() and running_loop is not self._loop:
+            self._loop.call_soon_threadsafe(ev.set)
+        else:
+            ev.set()
 
     def resolve_worker_approval(self, task_id: str, approved: bool) -> Dict[str, Any]:
         """Resolves paused human-in-the-loop approval on a worker."""
@@ -538,7 +650,7 @@ class BackgroundWorkflowDispatcher:
             }
 
         task.approved = bool(approved)
-        task.approval_event.set()
+        self._set_event_threadsafe(task.approval_event)
         logger.info(f"[Dispatcher] Approval resolved for task {task_id}: approved={approved}")
 
         return {
@@ -557,7 +669,7 @@ class BackgroundWorkflowDispatcher:
         task.cancel_requested = True
         if task.approval_event:
             task.approved = False
-            task.approval_event.set()
+            self._set_event_threadsafe(task.approval_event)
 
         task.status = STATE_CANCELLED
         self._update_ui_task(task)

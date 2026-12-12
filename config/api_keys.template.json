@@ -1,5 +1,10 @@
 {
   "gemini_api_key": "YOUR_GEMINI_API_KEY_HERE",
+  "gemini_api_keys": [
+    "YOUR_GEMINI_API_KEY_1_HERE",
+    "YOUR_GEMINI_API_KEY_2_HERE",
+    "YOUR_GEMINI_API_KEY_3_HERE"
+  ],
   "gemini_worker_key_1": "",
   "gemini_worker_key_2": "",
   "assistant_name": "JARVIS",
@@ -54,5 +59,10 @@
   ],
   "global_mouse_gesture_enabled": false,
   "provider_mode": "auto",
-  "provider_fallback_enabled": true
+  "provider_fallback_enabled": true,
+  "ego_space_name": "JARVIS Workspace",
+  "ego_space_id": "",
+  "max_jarvis_tabs": 8,
+  "ego_health_ttl_seconds": 15.0,
+  "ego_open_timeout_seconds": 15.0
 }

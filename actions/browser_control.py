@@ -63,6 +63,15 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
             return outcome.failed("browser_control", "A 'provider' parameter is required (e.g. 'ego', 'chrome', 'auto').")
         if target_prov in ("edge", "msedge"):
             return outcome.failed("browser_control", "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome.")
+        from memory import config_manager
+        explicit_allowed = config_manager.get_explicit_allowed_browser()
+        if explicit_allowed:
+            norm_target = "chrome" if target_prov == "cdp" else target_prov
+            if norm_target != explicit_allowed:
+                return outcome.failed(
+                    "browser_control",
+                    f"Browser is locked to '{explicit_allowed}' in Settings. Change the allowed browser in Settings to use '{target_prov}'.",
+                )
         msg = prov_mgr.set_provider(target_prov)
         return outcome.done("browser_control", message=msg, action="switch_provider", provider=target_prov)
 
@@ -76,23 +85,35 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
         )
         return outcome.done("browser_control", message=summary, action="list_providers", providers=health_map)
 
-    # Resolve active browser engine (honoring explicit provider='ego'|'chrome')
+    # Resolve active browser engine (honoring Settings allowed_browser lock and explicit provider)
+    from memory import config_manager
+    explicit_allowed = config_manager.get_explicit_allowed_browser()
+
     raw_prov = str(params.get("provider", params.get("browser", ""))).strip().lower()
     if raw_prov in ("edge", "msedge"):
         return outcome.failed("browser_control", "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome.")
 
+    if explicit_allowed:
+        norm_raw = "chrome" if raw_prov == "cdp" else raw_prov
+        if norm_raw and norm_raw != explicit_allowed:
+            return outcome.failed(
+                "browser_control",
+                f"Browser '{raw_prov}' is not allowed in Settings. Only '{explicit_allowed}' is allowed.",
+            )
+        raw_prov = explicit_allowed
+
     is_ego_explicit = raw_prov == "ego" or "ego" in str(params.get("notes", "")).lower()
 
     # Determine foreground vs background:
-    # 1. If chrome is specified: open in Chrome.
+    # 1. If chrome is specified/allowed: open in Chrome.
     # 2. If ego is explicitly mentioned: foreground in Ego.
     # 3. If nothing is specified: background in Ego.
     # (Explicit 'foreground' parameter overrides default)
     if "foreground" in params:
         foreground = bool(params.get("foreground"))
-    elif is_ego_explicit:
-        foreground = True
     elif raw_prov in ("chrome", "cdp"):
+        foreground = True
+    elif is_ego_explicit and not explicit_allowed:
         foreground = True
     else:
         # Default when nothing is specified: do task in background in ego
@@ -131,8 +152,8 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
         else:
             ok, err_msg = provider.check_health(timeout=1.5)
             if not ok:
-                # If in auto mode and preferred (ego) failed, check fallback
-                if prov_mgr._mode == "auto":
+                # If in auto mode and preferred (ego) failed, check fallback (disabled when Settings locks allowed_browser)
+                if not explicit_allowed and prov_mgr._mode == "auto":
                     fallback_prov = prov_mgr.get_provider("chrome")
                     fb_ok, _ = fallback_prov.check_health(timeout=1.0)
                     if fb_ok:
@@ -171,19 +192,12 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
                 data=st.to_dict(),
             )
 
-        # ── Spaces Management (Ego native, CDP simulated) ─────────────────────
-        if action in ("create_space", "new_space", "create_task_space"):
-            space_name = str(params.get("name") or params.get("space_name") or "JARVIS Space").strip()
-            res = provider.create_space(space_name)
-            msg = res if isinstance(res, str) else f"Created and activated Ego task space [{res.id}] '{res.name}'."
-            return outcome.done("browser_control", message=msg, action="create_space", name=space_name)
-
-        if action in ("switch_space", "select_space"):
-            sp_id = params.get("space_id") or params.get("id") or params.get("index")
-            if sp_id is None:
-                return outcome.failed("browser_control", "A 'space_id' is required to switch space.")
-            msg = provider.switch_space(sp_id)
-            return outcome.done("browser_control", message=msg, action="switch_space", space_id=sp_id)
+        # ── Spaces Management (locked to JARVIS's own workspace) ──────────────
+        if action in ("create_space", "new_space", "create_task_space", "switch_space", "select_space"):
+            return outcome.blocked(
+                "browser_control",
+                "JARVIS must only use its own dedicated JARVIS Workspace. Creating or switching to other spaces is disabled.",
+            )
 
         if action in ("close_space", "finish_space"):
             sp_id = params.get("space_id") or params.get("id")
@@ -202,8 +216,18 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
                 msg = f"Active Task Spaces ({provider.name.upper()}):\n" + "\n".join(lines)
             return outcome.done("browser_control", message=msg, action="list_spaces", spaces=[s.to_dict() for s in spaces])
 
-        # ── Guard: Messaging & Web Composer Confirmation Bypass Prevention ─────
+        # ── Guard: Block raw browser_control on web.whatsapp.com ─────────────
+        target_url_param = str(params.get("url") or "").lower()
         active_url = (_get_active_url() or "").lower()
+        if "web.whatsapp.com" in target_url_param or (
+            "web.whatsapp.com" in active_url and action not in ("status", "browser_status", "list_spaces", "spaces")
+        ):
+            return outcome.failed(
+                "browser_control",
+                "Use the dedicated whatsapp_send or whatsapp_read tool for WhatsApp Web instead of browser_control.",
+            )
+
+        # ── Guard: Messaging & Web Composer Confirmation Bypass Prevention ─────
         is_authorized = bool(params.get("_execution_authorized") or params.get("confirmed"))
 
         from actions.whatsapp_gate import (
@@ -315,14 +339,16 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
             )
 
         if not is_authorized:
-            # Guard against typing or submitting into AI chat / web composers
+            # Guard against submitting prompts into AI chat / web composers without confirmation
             ai_chat_domains = ("chatgpt.com", "chat.openai.com", "claude.ai", "gemini.google.com", "web.telegram.org")
             if any(dom in active_url for dom in ai_chat_domains):
-                if action in ("type", "input", "smart_type", "fill_form"):
+                if action in ("type", "input", "smart_type", "fill_form") and (
+                    params.get("press_enter") or params.get("enter")
+                ):
                     return outcome.failed(
                         "browser_control",
-                        "Direct typing into web chat / AI composer requires confirmation. "
-                        "Submit prompts via explicit action instructions.",
+                        "Submitting prompts to web chat via press_enter requires confirmation. "
+                        "Type without press_enter or submit via explicit action instructions.",
                     )
                 if action in ("press", "press_key") and str(params.get("key", "")).lower() == "enter":
                     return outcome.failed(
@@ -536,6 +562,8 @@ TOOL = {
             },
             "url": {"type": "STRING", "description": "URL for navigate or new_tab action."},
             "text": {"type": "STRING", "description": "Text to type into an input field, or text of element to click."},
+            "description": {"type": "STRING", "description": "Accessible label, placeholder, or name of target element to click or type into when index is omitted."},
+            "selector": {"type": "STRING", "description": "Target field label/placeholder/selector when index is omitted."},
             "direction": {"type": "STRING", "description": "Scroll direction: 'up' or 'down'."},
             "amount": {"type": "INTEGER", "description": "Scroll amount in pixels (default: 500)."},
             "key": {"type": "STRING", "description": "Key name for press action (e.g. 'Enter', 'Escape', 'Tab')."},

@@ -524,6 +524,10 @@ def check_doh_warning() -> Optional[str]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 _BROWSER_PROCESSES = {
+    "ego.exe",
+    "ego",
+    "ego-browser.exe",
+    "ego-browser",
     "chrome.exe",
     "chrome",
     "msedge.exe",
@@ -640,6 +644,13 @@ def close_active_distraction_tab_mvp(
             break
 
     if not matched_keyword:
+        try:
+            from actions.browser.ego_space import get_ego_space_manager
+
+            if get_ego_space_manager().is_jarvis_tab(title=title):
+                return False, "Active tab is an in-use JARVIS tab (not on blocked domain)."
+        except Exception:
+            pass
         return False, "No blocked keyword in active tab."
 
     # Check permission

@@ -70,7 +70,7 @@ class MainWindow(
 ):
     _log_sig = pyqtSignal(str)
     _state_sig = pyqtSignal(str)
-    _content_sig = pyqtSignal(str, str)  # (title, text) — thread-safe content display
+    _content_sig = pyqtSignal(object)  # DisplayPayload — thread-safe content display
     _codejob_sig = pyqtSignal(object)  # dev_agent job state — live coding panel
     _reconfig_sig = pyqtSignal()  # trigger setup overlay from any thread
     _video_open_sig = pyqtSignal(str, str, bool, str)  # video, title, muted, audio
@@ -84,6 +84,8 @@ class MainWindow(
     _confirm_hide_sig = pyqtSignal()
     _wake_dl_sig = pyqtSignal(bool, str)  # wake-word install finished (ok, message)
     _quiz_sig = pyqtSignal(str, object, object)  # (topic, questions, grader)
+    _genui_sig = pyqtSignal(str, object)  # (window_id, spec)
+    _genui_update_sig = pyqtSignal(str, object)  # (window_id, patch)
     _quiz_hide_sig = pyqtSignal()
     _review_sig = pyqtSignal(str, str, object, object)  # document review payload
     _open_display_sig = pyqtSignal(str, str, str)  # (content_type, source, encoded_title)
@@ -336,6 +338,9 @@ class MainWindow(
         self._clipboard_sig.connect(self._show_clipboard_panel)
         self._wake_dl_sig.connect(self._on_wake_install_done)
         self._quiz_sig.connect(self._show_quiz)
+        self._genui_windows = {}
+        self._genui_sig.connect(self._show_genui_slot)
+        self._genui_update_sig.connect(self._genui_update_slot)
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
         self._stream_user_sig.connect(self._on_stream_user)
@@ -904,11 +909,13 @@ class MainWindow(
         if self._is_fullscreen:
             self._prev_geom = self.geometry()
             self._was_expanded = self._expanded
+            if not self._expanded:
+                self._toggle_expanded(True)
             if hasattr(self, "hud_ctrl_bar"):
                 self.hud_ctrl_bar.setVisible(False)
             if hasattr(self, "hud_box"):
-                self.hud_box.setMaximumWidth(16777215)
-                self.hud_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+                self.hud_box.setFixedWidth(420)
+                self.hud_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
             screen = QApplication.primaryScreen().geometry()
             self.setGeometry(screen)
             self.hud.set_big_mode(True)
@@ -919,6 +926,8 @@ class MainWindow(
                 self.hud_box.setFixedWidth(420)
                 self.hud_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
             self.hud.set_big_mode(False)
+            was_expanded = bool(getattr(self, "_was_expanded", False))
+            self._toggle_expanded(was_expanded)
             target = getattr(self, "_normal_geom", None) or getattr(self, "_prev_geom", None)
             if not target:
                 screen = QApplication.primaryScreen().availableGeometry()
@@ -1244,6 +1253,36 @@ class MainWindow(
                 if hasattr(self, "_BTN_DIM"):
                     self._gesture_btn.setStyleSheet(self._BTN_DIM)
 
+    def _set_allowed_browser(self, browser: str):
+        try:
+            from memory import config_manager
+            selected = config_manager.save_allowed_browser(browser)
+            self._refresh_browser_btns(selected)
+            combo = getattr(self, "_combo_allowed_browser", None)
+            if combo is not None:
+                idx = combo.findData(selected)
+                if idx >= 0 and combo.currentIndex() != idx:
+                    combo.blockSignals(True)
+                    combo.setCurrentIndex(idx)
+                    combo.blockSignals(False)
+            if hasattr(self, "_log"):
+                self._log.append_log(f"SYS: Allowed browser set to {selected.upper()} ONLY.")
+        except Exception as e:
+            print(f"[JARVIS] Browser setting error: {e}")
+
+    def _refresh_browser_btns(self, selected: str):
+        sel = (selected or "ego").strip().lower()
+        for name, btn in getattr(self, "_browser_btns", {}).items():
+            on = name == sel
+            btn.setChecked(on)
+            if on:
+                btn.setStyleSheet(
+                    f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI}; "
+                    f"border: 1px solid {C.PRI}; border-radius: 3px; }}"
+                )
+            elif hasattr(self, "_BTN_DIM"):
+                btn.setStyleSheet(self._BTN_DIM)
+
     def _build_left_panel(self) -> QWidget:
         w = QWidget()
         w.setFixedWidth(_LEFT_W)
@@ -1527,6 +1566,31 @@ class MainWindow(
         self._gesture_btn.clicked.connect(self._toggle_gesture_mode)
         lay.addWidget(self._gesture_btn)
 
+        # ── Allowed Browser (Ego or Chrome only) ────────────────────────────
+        br_lbl = QLabel("🌐  ALLOWED BROWSER")
+        br_lbl.setFont(QFont("Montserrat", 7, QFont.Weight.Bold))
+        br_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; padding-top: 3px;")
+        lay.addWidget(br_lbl)
+
+        self._browser_btns: dict[str, QPushButton] = {}
+        br_row = QHBoxLayout()
+        br_row.setSpacing(4)
+        for _b_key, _b_label in (("ego", "EGO"), ("chrome", "CHROME")):
+            b = QPushButton(_b_label)
+            b.setCheckable(True)
+            b.setFixedHeight(26)
+            b.setFont(QFont("Montserrat", 7, QFont.Weight.Bold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, bk=_b_key: self._set_allowed_browser(bk))
+            self._browser_btns[_b_key] = b
+            br_row.addWidget(b)
+        lay.addLayout(br_row)
+        try:
+            from memory import config_manager
+            self._refresh_browser_btns(config_manager.get_allowed_browser())
+        except Exception:
+            self._refresh_browser_btns("ego")
+
         w.adjustSize()
         return w
 
@@ -1668,3 +1732,35 @@ class MainWindow(
             except Exception:
                 pass
             self._place_drawer(self._ctrl_drawer, left)
+
+    def _show_genui_slot(self, window_id: str, spec: dict):
+        """Create and show a GenUIWindow on the Qt main thread (cap 4 concurrent)."""
+        from gui.genui import GenUIWindow
+
+        if not hasattr(self, "_genui_windows"):
+            self._genui_windows = {}
+        while len(self._genui_windows) >= 4:
+            oldest_id = next(iter(self._genui_windows))
+            old_win = self._genui_windows.pop(oldest_id, None)
+            if old_win is not None:
+                old_win.close()
+
+        win = GenUIWindow(spec, window_id=window_id)
+        win.setWindowTitle(str(spec.get("title", "JARVIS Panel")))
+        win.resize(460, 420)
+        win.close_requested.connect(lambda wid=window_id: self._close_genui_slot(wid))
+        win.destroyed.connect(lambda _=None, wid=window_id: self._genui_windows.pop(wid, None))
+        self._genui_windows[window_id] = win
+        win.show()
+        win.raise_()
+        win.activateWindow()
+
+    def _close_genui_slot(self, window_id: str):
+        win = getattr(self, "_genui_windows", {}).pop(window_id, None)
+        if win is not None:
+            win.close()
+
+    def _genui_update_slot(self, window_id: str, patch: dict):
+        win = getattr(self, "_genui_windows", {}).get(window_id)
+        if win is not None:
+            win.apply_patch(patch)

@@ -335,7 +335,19 @@ def _usable(idx: int, kind: str) -> bool:
     """Can this device actually be opened at the target rate or a supported fallback rate?
 
     Rejects Windows DirectSound output (silent sink) and opens a real stream to
-    guarantee the endpoint works (including Bluetooth devices running at 44.1/48 kHz)."""
+    guarantee the endpoint works (including Bluetooth devices running at 44.1/48 kHz).
+    Never probes Bluetooth input endpoints (opening them triggers HFP)."""
+    if kind == "input":
+        try:
+            import sounddevice as sd
+
+            info = sd.query_devices(idx)
+            dev_name = str(info.get("name", "")) if isinstance(info, dict) else ""
+            if dev_name and is_bluetooth_device(dev_name):
+                # Mark as available without opening a stream (which would force HFP).
+                return True
+        except Exception:
+            pass
     return find_supported_rate(idx, kind, _RATES.get(kind, 16000)) is not None
 
 
@@ -520,7 +532,18 @@ def get_device_capabilities(kind: str, refresh: bool = False) -> list[dict]:
         devices, apis = [], []
 
     for name in names:
-        idx, rate = resolve_with_rate(name, kind)
+        is_bt = is_bluetooth_device(name)
+        if kind == "input" and is_bt:
+            idx = resolve(name, kind)
+            rate = None
+            verified = False
+            status = "available, unverified"
+            usable = idx is not None
+        else:
+            idx, rate = resolve_with_rate(name, kind)
+            verified = True
+            usable = idx is not None and rate is not None
+            status = "verified" if usable else "unavailable"
         info = devices[idx] if (idx is not None and 0 <= idx < len(devices)) else {}
         h_idx = info.get("hostapi", -1)
         api_name = apis[h_idx] if 0 <= h_idx < len(apis) else "Unknown"
@@ -533,8 +556,10 @@ def get_device_capabilities(kind: str, refresh: bool = False) -> list[dict]:
                 "max_output_channels": int(info.get("max_output_channels", 0)),
                 "default_samplerate": int(round(float(info.get("default_samplerate") or 0))),
                 "supported_samplerate": rate,
-                "is_bluetooth": is_bluetooth_device(name),
-                "usable": idx is not None and rate is not None,
+                "is_bluetooth": is_bt,
+                "verified": verified,
+                "status": status,
+                "usable": usable,
             }
         )
     return results
@@ -867,10 +892,16 @@ def is_bluetooth_device(name: str) -> bool:
             if (now - ts) < _BT_CACHE_TTL:
                 return res
 
-    # 1. Primary: Endpoint metadata from Windows CoreAudio
+    # 1. Primary: Endpoint metadata from OS audio subsystem
     meta_result = None
     try:
-        meta_result = _detect_bluetooth_via_endpoint_metadata(wanted)
+        plat = _platform_is()
+        if plat == "Windows":
+            meta_result = _detect_bluetooth_via_endpoint_metadata(wanted)
+        elif plat == "Darwin":
+            meta_result = _detect_bluetooth_macos(wanted)
+        elif plat == "Linux":
+            meta_result = _detect_bluetooth_linux(wanted)
     except Exception:
         meta_result = None
 
@@ -885,8 +916,19 @@ def is_bluetooth_device(name: str) -> bool:
     if ("usb" in low or "wired" in low) and not ("bluetooth" in low or "bth" in low):
         res = False
     else:
-        # High-confidence Bluetooth indicators (excluding generic 'wireless' or 'headset' which match USB peripherals)
-        bt_keywords = ("bluetooth", "bth", "hands-free", "airpods", "freebuds", "galaxy buds", "pixel buds")
+        bt_keywords = (
+            "bluetooth",
+            "bth",
+            "hands-free",
+            "headset",
+            "airpods",
+            "freebuds",
+            "galaxy buds",
+            "pixel buds",
+            "buds",
+            "wh-",
+            "wf-",
+        )
         res = any(k in low for k in bt_keywords)
 
     with _bt_detection_lock:
@@ -1283,3 +1325,212 @@ def play_tone(name: str, seconds: float = 0.6) -> dict:
 # These delegate to actions/computer_settings, which already owns the
 # per-platform volume plumbing and had a real bug in it (see
 # _win_endpoint_volume there). One implementation, not two.
+
+
+def _detect_bluetooth_macos(name: str) -> bool | None:
+    """Detect Bluetooth audio device on macOS via system_profiler SPAudioDataType."""
+    import json as _json
+    import subprocess as _sp
+
+    try:
+        out = _sp.check_output(
+            ["system_profiler", "SPAudioDataType", "-json"],
+            timeout=3,
+            stderr=_sp.DEVNULL,
+        )
+        data = _json.loads(out.decode("utf-8", errors="ignore"))
+        items = data.get("SPAudioDataType", [])
+        low = name.lower()
+        for group in items:
+            for dev in group.get("_items", []):
+                dname = str(dev.get("_name", "")).lower()
+                if dname and (dname in low or low in dname):
+                    transport = str(dev.get("coreaudio_device_transport", "")).lower()
+                    if "bluetooth" in transport:
+                        return True
+                    if transport:
+                        return False
+    except Exception:
+        pass
+    return None
+
+
+def _detect_bluetooth_linux(name: str) -> bool | None:
+    """Detect Bluetooth audio device on Linux via pactl (PulseAudio/PipeWire)."""
+    import subprocess as _sp
+
+    try:
+        out = _sp.check_output(
+            ["pactl", "list", "sources", "short"],
+            timeout=2,
+            stderr=_sp.DEVNULL,
+        )
+        text = out.decode("utf-8", errors="ignore").lower()
+        low = name.lower()
+        for line in text.splitlines():
+            if "bluez_" in line and (low in line or any(tok in line for tok in low.split() if len(tok) > 3)):
+                return True
+    except Exception:
+        pass
+    return None
+
+
+def is_bluetooth(device) -> bool:
+    """Check whether a device (name string or device dict) is a Bluetooth endpoint."""
+    if isinstance(device, dict):
+        name = str(device.get("name", ""))
+    else:
+        name = str(device or "")
+    return is_bluetooth_device(name)
+
+
+def find_builtin_mic(configured_name: Optional[str] = None) -> Optional[str]:
+    """Alias for find_builtin_microphone()."""
+    return find_builtin_microphone(configured_name=configured_name)
+
+
+class InputChoice:
+    """Result of resolve_input_device(config, devices)."""
+
+    __slots__ = ("device", "reason", "is_bluetooth", "quality_drop_warning")
+
+    def __init__(
+        self,
+        device: Optional[str],
+        reason: str,
+        is_bluetooth: bool = False,
+        quality_drop_warning: bool = False,
+    ) -> None:
+        self.device = device
+        self.reason = reason
+        self.is_bluetooth = is_bluetooth
+        self.quality_drop_warning = quality_drop_warning
+
+    def __repr__(self) -> str:
+        return (
+            f"InputChoice(device={self.device!r}, reason={self.reason!r}, "
+            f"is_bluetooth={self.is_bluetooth!r}, quality_drop_warning={self.quality_drop_warning!r})"
+        )
+
+
+def resolve_input_device(config, devices: Optional[list] = None) -> InputChoice:
+    """
+    Resolve which input device to open based on `audio.bt_mic_policy`
+    ('auto' | 'always_builtin' | 'follow_selection') and `audio.input_device_explicit`.
+    Never relies on OS default when Bluetooth is active unless no built-in mic exists.
+    """
+    def _cfg_get(key: str, default=None):
+        if isinstance(config, dict):
+            audio_sec = config.get("audio", {})
+            if isinstance(audio_sec, dict) and key in audio_sec:
+                return audio_sec[key]
+            return config.get(key, default)
+        getter = getattr(config, f"get_{key}", None)
+        if callable(getter):
+            return getter()
+        return default
+
+    policy = str(_cfg_get("bt_mic_policy", "auto") or "auto").strip().lower()
+    if policy not in ("auto", "always_builtin", "follow_selection"):
+        policy = "auto"
+
+    explicit = bool(_cfg_get("input_device_explicit", False))
+    requested_input = str(_cfg_get("input_device", "") or "").strip()
+    output_device = str(_cfg_get("output_device", "") or "").strip()
+
+    if devices is not None:
+        avail_inputs = [
+            (d.get("name", "") if isinstance(d, dict) else str(d))
+            for d in devices
+        ]
+        avail_inputs = [d for d in avail_inputs if d]
+    else:
+        avail_inputs = list_devices("input")
+
+    def _find_builtin_from_list() -> Optional[str]:
+        candidates = [
+            d for d in avail_inputs
+            if not is_bluetooth_device(d) and not any(k in d.lower() for k in EXCLUDED_INPUT_KEYWORDS)
+        ]
+        if candidates:
+            for pref in ("array", "realtek", "conexant", "intel", "internal", "integrated", "built-in", "microphone"):
+                for d in candidates:
+                    if pref in d.lower():
+                        return d
+            return candidates[0]
+        return None
+
+    def _find_bt_from_list() -> Optional[str]:
+        for d in avail_inputs:
+            if is_bluetooth_device(d):
+                return d
+        return None
+
+    if policy == "follow_selection":
+        chosen = requested_input if (requested_input and requested_input != DEFAULT_LABEL) else (avail_inputs[0] if avail_inputs else None)
+        is_bt = is_bluetooth_device(chosen) if chosen else False
+        return InputChoice(
+            device=chosen,
+            reason="Policy 'follow_selection': using configured input",
+            is_bluetooth=is_bt,
+            quality_drop_warning=is_bt,
+        )
+
+    if policy == "always_builtin":
+        builtin = _find_builtin_from_list()
+        if builtin:
+            return InputChoice(
+                device=builtin,
+                reason="Policy 'always_builtin': using built-in microphone",
+                is_bluetooth=False,
+                quality_drop_warning=False,
+            )
+        bt_fallback = _find_bt_from_list()
+        return InputChoice(
+            device=bt_fallback,
+            reason="Policy 'always_builtin': no built-in mic found; falling back to Bluetooth mic",
+            is_bluetooth=bool(bt_fallback and is_bluetooth_device(bt_fallback)),
+            quality_drop_warning=bool(bt_fallback),
+        )
+
+    # Policy == "auto"
+    if explicit and requested_input and requested_input != DEFAULT_LABEL and is_bluetooth_device(requested_input):
+        if not avail_inputs or requested_input in avail_inputs:
+            logger.info("Audio routing: explicit Bluetooth input selected (hands-free mode)")
+            return InputChoice(
+                device=requested_input,
+                reason="Explicit Bluetooth input selected (hands-free mode)",
+                is_bluetooth=True,
+                quality_drop_warning=True,
+            )
+
+    bt_output_active = is_output_bluetooth(output_device) or any(
+        is_bluetooth_device(d) for d in get_output_devices()
+    )
+    req_is_bt = bool(requested_input and is_bluetooth_device(requested_input))
+
+    if bt_output_active or req_is_bt or not requested_input or requested_input == DEFAULT_LABEL:
+        builtin = _find_builtin_from_list()
+        if builtin:
+            return InputChoice(
+                device=builtin,
+                reason="Bluetooth output active; using built-in mic to preserve A2DP stereo",
+                is_bluetooth=False,
+                quality_drop_warning=False,
+            )
+        bt_fallback = _find_bt_from_list()
+        if bt_fallback:
+            return InputChoice(
+                device=bt_fallback,
+                reason="No built-in mic available; falling back to Bluetooth mic (reduced audio quality)",
+                is_bluetooth=True,
+                quality_drop_warning=True,
+            )
+
+    chosen = requested_input if (requested_input and requested_input != DEFAULT_LABEL) else (avail_inputs[0] if avail_inputs else None)
+    return InputChoice(
+        device=chosen,
+        reason="Using selected non-Bluetooth input",
+        is_bluetooth=False,
+        quality_drop_warning=False,
+    )

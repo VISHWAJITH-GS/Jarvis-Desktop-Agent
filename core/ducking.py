@@ -23,7 +23,7 @@ from typing import Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 DEFAULT_DUCK_RATIO = 0.25
-DEBOUNCE_PAUSE_SECONDS = 0.60
+DEBOUNCE_PAUSE_SECONDS = 0.15
 SPEECH_MIN_DURATION = 0.10
 MAX_DUCK_DURATION = 60.0
 
@@ -125,6 +125,7 @@ class AudioDucker:
 
     def force_restore(self) -> None:
         with self._lock:
+            self._speech_active = False
             for t in (self._restore_timer, self._engage_timer):
                 if t is not None:
                     t.cancel()
@@ -169,15 +170,33 @@ class AudioDucker:
                 self._perform_restore()
 
     def _perform_duck(self) -> None:
+        duck_ratio = DEFAULT_DUCK_RATIO
+        excludes: set[str] = set()
+        try:
+            from memory.config_manager import (
+                get_ducking_enabled,
+                get_ducking_exclude_apps,
+                get_ducking_level,
+            )
+
+            if not get_ducking_enabled():
+                return
+            duck_ratio = max(0.0, min(1.0, get_ducking_level() / 100.0))
+            excludes = {x.lower() for x in get_ducking_exclude_apps()}
+        except Exception:
+            pass
+
         my_pid = os.getpid()
         snap: Dict[str, dict] = {}
         for item in _list_sink_inputs():
             if item["pid"] == my_pid or item["volume"] is None:
                 continue
+            if item["name"].lower() in excludes:
+                continue
             orig = int(item["volume"])
             if orig <= 5:
                 continue
-            ducked = max(5, int(round(orig * DEFAULT_DUCK_RATIO)))
+            ducked = max(5, int(round(orig * duck_ratio)))
             _set_sink_input_volume(item["id"], ducked)
             snap[item["id"]] = {"orig_vol": orig, "ducked_vol": ducked, "name": item["name"]}
         self._snapshot = snap

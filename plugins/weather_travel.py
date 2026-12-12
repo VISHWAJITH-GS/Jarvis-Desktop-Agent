@@ -15,7 +15,6 @@ import json
 import logging
 import urllib.parse
 import urllib.request
-import webbrowser
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
@@ -197,8 +196,9 @@ def flight_open(url: str) -> str:
     if not url or not url.startswith("http"):
         return outcome.failed("flight_open", "Invalid flight URL.")
     try:
-        webbrowser.open(url)
-        return outcome.done("flight_open", url=url, verified=True)
+        from actions.browser import get_browser_provider_manager
+
+        return get_browser_provider_manager().open_url(url, foreground=True, purpose="flight")
     except Exception as e:
         return outcome.failed("flight_open", f"Failed to open browser: {e}")
 

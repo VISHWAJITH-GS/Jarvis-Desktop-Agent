@@ -214,7 +214,7 @@ class WindowAudioMixin:
             return b
 
         self._drawer_rem_btn = _drawer_btn(
-            "REMIND", "Open Reminders Management Matrix", lambda: self._show_reminders("upcoming"), "calendar"
+            "TO-DO", "Open To-Do Matrix", lambda: self._show_tasks("all"), "calendar"
         )
         self._hud_rem_btn = self._drawer_rem_btn
         hdr.addWidget(self._drawer_rem_btn)
@@ -264,7 +264,7 @@ class WindowAudioMixin:
         tabs_row.setSpacing(4)
         self._drawer_tabs = QStackedWidget()
 
-        tab_names = [("CHAT LOG", 0), ("TELEMETRY", 1), ("AUDIO CORE", 2), ("SETTINGS", 3), ("TASKS", 4)]
+        tab_names = [("CHAT LOG", 0), ("TELEMETRY", 1), ("AUDIO CORE", 2), ("SETTINGS", 3), ("TASKS", 4), ("AGENTS", 5)]
         self._tab_btns = []
 
         def _make_tab_btn(name, idx):
@@ -290,6 +290,8 @@ class WindowAudioMixin:
                     self._refresh_brain_btn()
                 elif idx == 4:
                     self._refresh_tasks_tab()
+                elif idx == 5 and hasattr(self, "_agents_tab"):
+                    self._agents_tab.refresh()
 
             btn.clicked.connect(_on_click)
             btn.setStyleSheet(self._tab_btn_style(idx == 0))
@@ -359,6 +361,10 @@ class WindowAudioMixin:
         p4 = self._build_tasks_tab()
         self._drawer_tabs.addWidget(p4)
 
+        from gui.agents_panel import AgentsTabWidget
+        self._agents_tab = AgentsTabWidget()
+        self._drawer_tabs.addWidget(self._agents_tab)
+
         v.addWidget(self._drawer_tabs, stretch=1)
         return w
 
@@ -377,7 +383,7 @@ class WindowAudioMixin:
         if not w:
             return
 
-        tab_title = ["CHAT LOG", "TELEMETRY", "AUDIO CORE", "SETTINGS", "TASKS"][cur_idx] if cur_idx < 5 else f"TAB {cur_idx}"
+        tab_title = ["CHAT LOG", "TELEMETRY", "AUDIO CORE", "SETTINGS", "TASKS", "AGENTS"][cur_idx] if cur_idx < 6 else f"TAB {cur_idx}"
 
         # Create sleek placeholder inside the matrix
         placeholder = QWidget()
@@ -1223,19 +1229,163 @@ class WindowAudioMixin:
         cl_lay.addWidget(self._combo_clock_style)
         c_lay.addWidget(clock_row)
 
-        c_lay.addWidget(_action_btn("REMINDERS MATRIX", lambda: self._show_reminders("upcoming"), "calendar"))
+        # Allowed Browser selector (Ego / Chrome)
+        browser_row = QFrame()
+        browser_row.setStyleSheet("QFrame { background: #14070B; border: 1px solid #4A1522; border-radius: 4px; }")
+        br_lay = QHBoxLayout(browser_row)
+        br_lay.setContentsMargins(10, 6, 10, 6)
+        br_lay.setSpacing(8)
+        br_lbl = QLabel("ALLOWED BROWSER")
+        br_lbl.setFont(keena_font(8, True))
+        br_lbl.setStyleSheet("color: #F2E9EC; background: transparent; border: none;")
+        br_lay.addWidget(br_lbl, stretch=1)
+        self._combo_allowed_browser = QComboBox()
+        self._combo_allowed_browser.setStyleSheet(f"""
+            QComboBox {{
+                background: #0A0406; color: #F2E9EC;
+                border: 1px solid #4A1522; border-radius: 3px;
+                padding: 3px 18px 3px 8px;
+                font-family: 'Montserrat', sans-serif; font-size: 8pt;
+            }}
+            QComboBox QAbstractItemView {{
+                background: #0d0205; color: #ffffff;
+                selection-background-color: {C.PRI};
+            }}
+        """)
+        self._combo_allowed_browser.addItem("Ego", "ego")
+        self._combo_allowed_browser.addItem("Chrome", "chrome")
+        try:
+            from memory.config_manager import get_allowed_browser
+            cur_br = get_allowed_browser()
+            idx_br = self._combo_allowed_browser.findData(cur_br)
+            self._combo_allowed_browser.setCurrentIndex(idx_br if idx_br >= 0 else 0)
+        except Exception:
+            pass
+
+        def _on_allowed_browser_changed(idx: int):
+            br = self._combo_allowed_browser.currentData() or "ego"
+            try:
+                from memory.config_manager import save_allowed_browser
+                selected = save_allowed_browser(br)
+                if hasattr(self, "_refresh_browser_btns"):
+                    self._refresh_browser_btns(selected)
+                if hasattr(self, "_log"):
+                    self._log.append_log(f"SYS: Allowed browser set to {selected.upper()} ONLY.")
+            except Exception as exc:
+                print(f"[UI] Save allowed browser error: {exc}")
+
+        self._combo_allowed_browser.currentIndexChanged.connect(_on_allowed_browser_changed)
+        br_lay.addWidget(self._combo_allowed_browser)
+        c_lay.addWidget(browser_row)
+
+        c_lay.addWidget(_action_btn("TO-DO MATRIX", lambda: self._show_tasks("all"), "calendar"))
         c_lay.addWidget(
             _action_btn("MEMORY & ACTIONS PLATFORM", lambda: self._show_memory_actions("memory"), "database")
         )
         c_lay.addWidget(_action_btn("PLUGIN & EXTENSIONS MANAGER", self._open_plugin_manager))
-        c_lay.addWidget(_action_btn("APPEARANCE & IDENTITY CUSTOMIZATION", self._open_customize))
+        c_lay.addWidget(_action_btn("APPEARANCE & IDENTITY CUSTOMIZATION", self._open_customize, "palette"))
         c_lay.addWidget(_action_btn("PAIR PHONE WEB DASHBOARD", self._open_remote))
-        c_lay.addWidget(_action_btn("BIG SCREEN HUD MODE (F11)", self._toggle_fullscreen))
+        c_lay.addWidget(_action_btn("START UP ACTIONS", self._open_startup_actions_settings, "settings"))
+        c_lay.addWidget(_action_btn("BIG SCREEN HUD MODE (F11)", self._toggle_fullscreen, "expand"))
 
         c_lay.addStretch(1)
         scroll.setWidget(content)
         lay.addWidget(scroll, stretch=1)
         return w
+
+    def _open_startup_actions_settings(self):
+        from memory import config_manager
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Start up actions")
+        dlg.setMinimumWidth(380)
+        dlg.setStyleSheet("""
+            QDialog { background: #0A0406; color: #F2E9EC; border: 1px solid #4A1522; }
+            QLabel { color: #F2E9EC; background: transparent; }
+            QCheckBox { color: #F2E9EC; spacing: 8px; padding: 4px; }
+            QPushButton {
+                background: #14070B; color: #F2E9EC;
+                border: 1px solid #4A1522; border-radius: 4px; padding: 6px 14px;
+            }
+            QPushButton:hover { border-color: #FF1744; }
+        """)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(8)
+
+        from PyQt6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem
+        from PyQt6.QtCore import Qt as _Qt
+
+        cfg = config_manager.get_startup_actions_config()
+        _LABELS = {
+            "greeting": "Startup Greeting",
+            "task_reminder": "Uncompleted Tasks in To-Do Matrix",
+            "classroom_assessments": "Uncompleted Assessments in Student Account (Classroom)",
+            "check_gmail": "Check Gmail on Startup",
+            "news": "Latest News (Tech & Regional)",
+        }
+
+        hint = QLabel("Drag and drop to reorder, check/uncheck to enable:")
+        hint.setStyleSheet("color: #A89096; font-size: 11px;")
+        lay.addWidget(hint)
+
+        order_list = QListWidget()
+        order_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        order_list.setDefaultDropAction(_Qt.DropAction.MoveAction)
+        order_list.setStyleSheet(
+            "QListWidget { background: #14070B; color: #F2E9EC; border: 1px solid #4A1522; border-radius: 4px; padding: 4px; }"
+            "QListWidget::item { padding: 6px; }"
+        )
+        saved_order = list(cfg.get("order") or list(_LABELS.keys()))
+        for k in _LABELS:
+            if k not in saved_order:
+                saved_order.append(k)
+
+        for k in saved_order:
+            if k not in _LABELS:
+                continue
+            item = QListWidgetItem(_LABELS[k])
+            item.setData(_Qt.ItemDataRole.UserRole, k)
+            item.setFlags(item.flags() | _Qt.ItemFlag.ItemIsUserCheckable | _Qt.ItemFlag.ItemIsDragEnabled)
+            item.setCheckState(_Qt.CheckState.Checked if cfg.get(k, True) else _Qt.CheckState.Unchecked)
+            order_list.addItem(item)
+        lay.addWidget(order_list)
+
+        gmail_lbl = QLabel("Gmail Accounts to Check:")
+        lay.addWidget(gmail_lbl)
+        selected_gmails = set(cfg.get("gmail_accounts") or [])
+        gmail_cbs: dict[str, QCheckBox] = {}
+        for email, meta in config_manager.GOOGLE_ACCOUNTS_METADATA.items():
+            gcb = QCheckBox(f"  {email} ({meta['role']} — {meta['access']})")
+            gcb.setChecked(email in selected_gmails)
+            lay.addWidget(gcb)
+            gmail_cbs[email] = gcb
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        save_btn = QPushButton("Save")
+        cancel_btn = QPushButton("Cancel")
+        btns.addWidget(cancel_btn)
+        btns.addWidget(save_btn)
+        lay.addLayout(btns)
+
+        def _save():
+            payload: dict[str, Any] = {
+                "gmail_accounts": [e for e, c in gmail_cbs.items() if c.isChecked()],
+            }
+            new_order: list[str] = []
+            for i in range(order_list.count()):
+                it = order_list.item(i)
+                key = it.data(_Qt.ItemDataRole.UserRole)
+                new_order.append(key)
+                payload[key] = it.checkState() == _Qt.CheckState.Checked
+            payload["order"] = new_order
+            config_manager.save_startup_actions_config(payload)
+            dlg.accept()
+
+        save_btn.clicked.connect(_save)
+        cancel_btn.clicked.connect(dlg.reject)
+        dlg.exec()
 
     def _ui_toggle_wake_val(self, val: bool):
         if self.on_wake_toggle:
@@ -1270,22 +1420,24 @@ class WindowAudioMixin:
         curr = self.geometry()
 
         if self._expanded:
-            new_w = min(1040, screen.width() - 40)
-            new_h = max(580, curr.height())
-            right_anchor = curr.x() + curr.width()
-            new_x = max(screen.left() + 20, right_anchor - new_w)
-            self.setGeometry(new_x, curr.y(), new_w, new_h)
+            if not getattr(self, "_is_fullscreen", False):
+                new_w = min(1040, screen.width() - 40)
+                new_h = max(580, curr.height())
+                right_anchor = curr.x() + curr.width()
+                new_x = max(screen.left() + 20, right_anchor - new_w)
+                self.setGeometry(new_x, curr.y(), new_w, new_h)
             if hasattr(self, "_hud_exp_btn"):
                 self._hud_exp_btn.setText(" COLLAPSE")
                 self._hud_exp_btn.setIcon(get_uicon("angle-small-up", color=C.PRI, size=13))
                 self._hud_exp_btn.setToolTip("Collapse drawer into compact HUD")
         else:
-            new_w = 420
-            new_h = 580
-            right_anchor = curr.x() + curr.width()
-            new_x = max(screen.left() + 20, right_anchor - new_w)
-            self.setGeometry(new_x, curr.y(), new_w, new_h)
-            self.resize(new_w, new_h)
+            if not getattr(self, "_is_fullscreen", False):
+                new_w = 420
+                new_h = 580
+                right_anchor = curr.x() + curr.width()
+                new_x = max(screen.left() + 20, right_anchor - new_w)
+                self.setGeometry(new_x, curr.y(), new_w, new_h)
+                self.resize(new_w, new_h)
             if hasattr(self, "_hud_exp_btn"):
                 self._hud_exp_btn.setText(" EXPAND")
                 self._hud_exp_btn.setIcon(get_uicon("angle-small-down", color=C.PRI, size=13))

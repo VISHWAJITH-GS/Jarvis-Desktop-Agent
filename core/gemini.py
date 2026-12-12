@@ -304,6 +304,18 @@ def is_gone_error(err: str) -> bool:
     return "404" in err or "not found" in low or "is not supported" in low or "permission" in low or "403" in err
 
 
+def is_auth_error(err: str) -> bool:
+    """Invalid or expired API key."""
+    low = err.lower()
+    return (
+        "api key not valid" in low
+        or "api_key_invalid" in low
+        or "api key expired" in low
+        or "invalid_argument: api key" in low
+        or "invalid api key" in low
+    )
+
+
 def live_model() -> str:
     """The Live model to open the conversation with: the first rung that is not
     resting. If every one is resting the ladder is used from the top anyway —
@@ -498,11 +510,11 @@ def _normalize_genai_contents(contents):
     return out
 
 
-async def _live_turn(parts: list, system: str, key: str, timeout_s: float) -> str:
+async def _live_turn(parts: list, system: str, key: str, timeout_s: float, client=None) -> str:
     from google import genai
     from google.genai import types as gtypes
 
-    cl = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
+    cl = client if client is not None else genai.Client(api_key=key, http_options={"api_version": "v1beta"})
     # Silence the persona, or it answers instead of complying.
     #
     # These are conversational models and they behave like it: asked "Reply with
@@ -580,7 +592,7 @@ def _resolve_key_role(resolved_key: Optional[str]) -> str:
     return "main"
 
 
-def _live_call(contents, config, timeout_ms: int, key: str):
+def _live_call(contents, config, timeout_ms: int, key: str, client=None):
     """One throwaway Live session, run on its own loop in its own thread.
 
     A dedicated thread rather than asyncio.run() on the caller's: these are
@@ -613,7 +625,9 @@ def _live_call(contents, config, timeout_ms: int, key: str):
 
     def runner():
         try:
-            box["text"] = asyncio.run(_live_turn(parts, str(system), key, max(10.0, timeout_ms / 1000.0)))
+            box["text"] = asyncio.run(
+                _live_turn(parts, str(system), key, max(10.0, timeout_ms / 1000.0), client=client)
+            )
         except BaseException as e:  # noqa: BLE001
             box["error"] = e
 
@@ -758,6 +772,67 @@ def _provider_call(model: str, contents, config, timeout_ms: int):
     return _Reply(text)
 
 
+def _emit_success_telemetry(
+    model_label: str,
+    route_label: str,
+    latency_s: float,
+    tier: str,
+    key_role: str,
+    key_index: Optional[int] = None,
+    pool: str = "",
+) -> None:
+    try:
+        from core.telemetry_service import get_event_bus
+
+        bus = get_event_bus()
+        bus.record_model_benchmark(model_label, latency_s, True, tier)
+        bus.emit_event("ROUTE", f"route -> {route_label}", level="info")
+        bus.emit_response_perf(
+            model=model_label,
+            latency_ms=latency_s * 1000,
+            key_role=key_role,
+            key_index=key_index,
+            pool=pool,
+        )
+    except Exception:
+        pass
+
+
+def _emit_failure_telemetry(model_label: str, latency_s: float, tier: str, safe_err: str) -> None:
+    try:
+        from core.telemetry_service import get_event_bus
+
+        bus = get_event_bus()
+        bus.record_model_benchmark(model_label, latency_s, False, tier)
+        bus.emit_event("FAULT", f"{model_label} failed: {safe_err[:80]}", level="error")
+        bus.emit_error(f"Google Gemini rejected the request: {safe_err[:100]}")
+    except Exception:
+        pass
+
+
+def _role_to_prefer_index(key_role: str) -> Optional[int]:
+    kr = (key_role or "").strip().lower()
+    if kr == "main":
+        return 0
+    if kr == "worker_1":
+        return 1
+    if kr == "worker_2":
+        return 2
+    return None
+
+
+def _index_to_key_role(idx: Optional[int], resolved_role: str = "") -> str:
+    if resolved_role:
+        return resolved_role
+    if idx == 0:
+        return "main"
+    if idx == 1:
+        return "worker_1"
+    if idx == 2:
+        return "worker_2"
+    return "main"
+
+
 def call(
     contents,
     tier: str = FAST,
@@ -776,11 +851,6 @@ def call(
     a silent None during a session nobody can debug is how the original problem
     stayed hidden.
     """
-    # `tier` is normally FAST or SMART. Anything else is taken to be an explicit
-    # model name — screen_agent lets the user pick one in its settings — and it
-    # is tried first, with the reasoning ladder behind it. So a user's choice is
-    # honoured, and a user's choice that is having an outage still degrades to
-    # something that answers instead of to nothing.
     ladder = _LADDERS.get(tier)
     if ladder is None:
         ladder = (tier,) + tuple(m for m in _LADDERS[SMART] if m != tier)
@@ -790,16 +860,8 @@ def call(
         tname = threading.current_thread().name.lower()
         if any(tag in tname for tag in ("task", "worker", "routine", "proactive", "monitor")):
             key_role = "worker"
-    if not key and key_role:
-        kr = key_role.strip().lower()
-        if kr == "worker":
-            resolved_role, key = get_worker_key()
-        elif kr == "worker_1":
-            from memory.config_manager import get_gemini_worker_key_1
-            resolved_role, key = "worker_1", get_gemini_worker_key_1()
-        elif kr == "worker_2":
-            from memory.config_manager import get_gemini_worker_key_2
-            resolved_role, key = "worker_2", get_gemini_worker_key_2()
+    if key_role:
+        resolved_role = key_role.strip().lower()
 
     # A configured provider joins the ladder — behind Gemini by default, in
     # front of it when the user has asked for that. One config read; on an
@@ -817,8 +879,13 @@ def call(
         rungs = (chosen,) + tuple(r for r in rungs if r != chosen)
         ladder = (chosen,) + tuple(m for m in ladder if m != chosen)
 
-    resolved_key = key or api_key()
-    if not resolved_key:
+    from core.key_pool import get_key_pool
+
+    pool = get_key_pool()
+    explicit_key = key or ("" if pool.size > 0 else api_key())
+    has_gemini_keys = bool(explicit_key) or pool.size > 0
+
+    if not has_gemini_keys:
         # A provider does not need a Gemini key. Before this, a missing key
         # meant every one-shot call in the app failed — which is exactly the
         # situation somebody configuring another provider is trying to leave.
@@ -849,71 +916,159 @@ def call(
             print("[Gemini] nothing on this ladder can read a recording")
             return None
 
-    cl = None
+    prefer_idx = _role_to_prefer_index(resolved_role)
     tried = [m for m in ladder if not _cooling(m)] or list(ladder)
     for model in tried:
-        _t0 = time.monotonic()
-        try:
-            if model == LIVE:
-                reply = _live_call(contents, config, timeout_ms, resolved_key)
-                if reply is not None:
-                    try:
-                        from core.telemetry_service import get_event_bus
-                        _lat = time.monotonic() - _t0
-                        get_event_bus().record_model_benchmark("gemini-live", _lat, True, tier)
-                        get_event_bus().emit_event("ROUTE", f"route -> Google Gemini Live", level="info")
-                        get_event_bus().emit_response_perf(model="gemini-live", latency_ms=_lat * 1000, key_role=(resolved_role or _resolve_key_role(resolved_key)))
-                    except Exception:
-                        pass
-                    return reply
-                raise RuntimeError("the Live turn came back empty")
-            if model.startswith(PROVIDER_PREFIX):
+        if model.startswith(PROVIDER_PREFIX):
+            _t0 = time.monotonic()
+            try:
                 res = _provider_call(model, contents, config, timeout_ms)
-                try:
-                    from core.telemetry_service import get_event_bus
-                    _lat = time.monotonic() - _t0
-                    get_event_bus().record_model_benchmark(model, _lat, True, tier)
-                    get_event_bus().emit_event("ROUTE", f"route -> {model}", level="info")
-                    get_event_bus().emit_response_perf(model=model, latency_ms=_lat * 1000, key_role=(resolved_role or _resolve_key_role(resolved_key)))
-                except Exception:
-                    pass
+                _emit_success_telemetry(
+                    model,
+                    model,
+                    time.monotonic() - _t0,
+                    tier,
+                    resolved_role or "main",
+                    pool="provider",
+                )
                 return res
-            if cl is None:
-                cl = client(timeout_ms=timeout_ms, key=resolved_key)
-            kwargs = {"model": model, "contents": _normalize_genai_contents(contents)}
-            if config is not None:
-                kwargs["config"] = config
-            resp = cl.models.generate_content(**kwargs)
+            except Exception as e:
+                msg = pool.redact(str(e))
+                _emit_failure_telemetry(model, time.monotonic() - _t0, tier, msg)
+                if is_quota_error(msg):
+                    _cool(model)
+                    print(f"[Gemini] {model}: out of quota — skipping it for {_COOLDOWN_SECONDS // 60} minutes")
+                elif is_gone_error(msg):
+                    _cool(model, _GONE_SECONDS)
+                    print(f"[Gemini] {model}: unavailable — set aside")
+                elif is_unavailable_error(msg):
+                    _cool(model, _UNAVAILABLE_SECONDS)
+                    print(f"[Gemini] {model}: not answering — resting it for {_UNAVAILABLE_SECONDS // 60} minutes")
+                else:
+                    print(f"[Gemini] {model}: {type(e).__name__}: {msg[:140]}")
+            continue
+
+        pool_name = "live" if model == LIVE else "rest"
+        model_key = _live_model() if model == LIVE else model
+
+        if explicit_key:
+            # Caller provided an explicit key override (or test mock without KeyPool)
+            _t0 = time.monotonic()
             try:
-                from core.telemetry_service import get_event_bus
-                _lat = time.monotonic() - _t0
-                get_event_bus().record_model_benchmark(model, _lat, True, tier)
-                get_event_bus().emit_event("ROUTE", f"route -> Google Gemini {model}", level="info")
-                get_event_bus().emit_response_perf(model=model, latency_ms=_lat * 1000, key_role=(resolved_role or _resolve_key_role(resolved_key)))
-            except Exception:
-                pass
-            return resp
-        except Exception as e:
+                if model == LIVE:
+                    reply = _live_call(contents, config, timeout_ms, explicit_key)
+                    if reply is not None:
+                        _emit_success_telemetry(
+                            "gemini-live",
+                            "Google Gemini Live",
+                            time.monotonic() - _t0,
+                            tier,
+                            resolved_role or _resolve_key_role(explicit_key),
+                            pool="live",
+                        )
+                        return reply
+                    raise RuntimeError("the Live turn came back empty")
+                cl = client(timeout_ms=timeout_ms, key=explicit_key)
+                kwargs = {"model": model, "contents": _normalize_genai_contents(contents)}
+                if config is not None:
+                    kwargs["config"] = config
+                resp = cl.models.generate_content(**kwargs)
+                _emit_success_telemetry(
+                    model,
+                    f"Google Gemini {model}",
+                    time.monotonic() - _t0,
+                    tier,
+                    resolved_role or _resolve_key_role(explicit_key),
+                    pool="rest",
+                )
+                return resp
+            except Exception as e:
+                msg = pool.redact(str(e))
+                _emit_failure_telemetry(model, time.monotonic() - _t0, tier, msg)
+                if is_quota_error(msg):
+                    _cool(model)
+                    print(f"[Gemini] {model}: out of quota — skipping it for {_COOLDOWN_SECONDS // 60} minutes")
+                elif is_gone_error(msg):
+                    _cool(model, _GONE_SECONDS)
+                    print(f"[Gemini] {model}: unavailable to this key — set aside")
+                elif is_unavailable_error(msg):
+                    _cool(model, _UNAVAILABLE_SECONDS)
+                    print(f"[Gemini] {model}: not answering — resting it for {_UNAVAILABLE_SECONDS // 60} minutes")
+                else:
+                    print(f"[Gemini] {model}: {type(e).__name__}: {msg[:140]}")
+            continue
+
+        # KeyPool round-robin: exhaust healthy keys on the SAME model rung before stepping down.
+        tried_indices: set[int] = set()
+        max_attempts = max(1, pool.size)
+        cur_prefer = prefer_idx
+        for _ in range(max_attempts):
+            picked = pool.next_key(model_key, pool_name, prefer=cur_prefer)
+            if picked is None:
+                break
+            idx, resolved_key = picked
+            if idx in tried_indices:
+                break
+            tried_indices.add(idx)
+            cur_prefer = None  # if preferred key fails, allow fallback to other healthy keys
+
+            _t0 = time.monotonic()
             try:
-                from core.telemetry_service import get_event_bus
-                _lat = time.monotonic() - _t0
-                get_event_bus().record_model_benchmark(model, _lat, False, tier)
-                get_event_bus().emit_event("FAULT", f"{model} failed: {str(e)[:80]}", level="error")
-                get_event_bus().emit_error(f"Google Gemini rejected the request: {str(e)[:100]}")
-            except Exception:
-                pass
-            msg = str(e)
-            if is_quota_error(msg):
-                _cool(model)
-                print(f"[Gemini] {model}: out of quota — skipping it for {_COOLDOWN_SECONDS // 60} minutes")
-            elif is_gone_error(msg):
-                _cool(model, _GONE_SECONDS)
-                print(f"[Gemini] {model}: unavailable to this key — set aside")
-            elif is_unavailable_error(msg):
-                _cool(model, _UNAVAILABLE_SECONDS)
-                print(f"[Gemini] {model}: not answering — resting it for {_UNAVAILABLE_SECONDS // 60} minutes")
-            else:
-                print(f"[Gemini] {model}: {type(e).__name__}: {msg[:140]}")
+                if model == LIVE:
+                    live_cl = pool.get_client(idx, timeout_ms=timeout_ms, api_version="v1beta")
+                    reply = _live_call(contents, config, timeout_ms, resolved_key, client=live_cl)
+                    if reply is not None:
+                        pool.report_success(idx, model_key, pool_name)
+                        _emit_success_telemetry(
+                            "gemini-live",
+                            "Google Gemini Live",
+                            time.monotonic() - _t0,
+                            tier,
+                            _index_to_key_role(idx, resolved_role),
+                            key_index=idx,
+                            pool=pool_name,
+                        )
+                        return reply
+                    raise RuntimeError("the Live turn came back empty")
+
+                cl = pool.get_client(idx, timeout_ms=timeout_ms)
+                kwargs = {"model": model, "contents": _normalize_genai_contents(contents)}
+                if config is not None:
+                    kwargs["config"] = config
+                resp = cl.models.generate_content(**kwargs)
+                pool.report_success(idx, model_key, pool_name)
+                _emit_success_telemetry(
+                    model,
+                    f"Google Gemini {model}",
+                    time.monotonic() - _t0,
+                    tier,
+                    _index_to_key_role(idx, resolved_role),
+                    key_index=idx,
+                    pool=pool_name,
+                )
+                return resp
+            except Exception as e:
+                raw_msg = str(e)
+                safe_msg = pool.redact(raw_msg)
+                _emit_failure_telemetry(model, time.monotonic() - _t0, tier, safe_msg)
+                if is_auth_error(raw_msg):
+                    pool.report_failure(idx, model_key, pool_name, "auth")
+                    print(f"[Gemini] {model} (key #{idx}): auth error — key disabled until config reload")
+                    continue
+                if is_quota_error(raw_msg):
+                    pool.report_failure(idx, model_key, pool_name, "quota")
+                    print(f"[Gemini] {model} (key #{idx}): out of quota — trying next healthy key")
+                    continue
+                if is_unavailable_error(raw_msg):
+                    pool.report_failure(idx, model_key, pool_name, "unavailable")
+                    print(f"[Gemini] {model} (key #{idx}): not answering — trying next healthy key")
+                    continue
+                if is_gone_error(raw_msg):
+                    _cool(model, _GONE_SECONDS)
+                    print(f"[Gemini] {model}: unavailable — set aside")
+                    break
+                print(f"[Gemini] {model} (key #{idx}): {type(e).__name__}: {safe_msg[:140]}")
+                break
     return None
 
 

@@ -32,6 +32,7 @@ import importlib.util
 import inspect
 import re
 import sys
+import threading
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,27 +66,31 @@ class LazyActionHandler:
         self.file_name = file_name
         self._target_fn: Optional[Callable] = None
         self._load_error: Optional[str] = None
+        self._lock = threading.Lock()
 
     def resolve(self) -> Callable:
         if self._target_fn is not None:
             return self._target_fn
-        if self._load_error is not None:
-            raise ImportError(self._load_error)
-        try:
-            mod = importlib.import_module(self.module_name)
-            fn = getattr(mod, self.func_name)
-            self._target_fn = fn
-            return fn
-        except Exception as e:
-            self._load_error = f"Failed to load action '{self.action_name}' from {self.file_name}: {e}"
-            raise ImportError(self._load_error) from e
+        with self._lock:
+            if self._target_fn is not None:
+                return self._target_fn
+            if self._load_error is not None:
+                raise ImportError(self._load_error)
+            try:
+                mod = importlib.import_module(self.module_name)
+                fn = getattr(mod, self.func_name)
+                self._target_fn = fn
+                return fn
+            except Exception as e:
+                self._load_error = f"Failed to load action '{self.action_name}' from {self.file_name}: {e}"
+                raise ImportError(self._load_error) from e
 
     def __call__(self, *args, **kwargs):
         fn = self.resolve()
         return fn(*args, **kwargs)
 
     def __getattr__(self, name):
-        if name in ("action_name", "module_name", "func_name", "file_name", "_target_fn", "_load_error", "resolve"):
+        if name in ("action_name", "module_name", "func_name", "file_name", "_target_fn", "_load_error", "_lock", "resolve"):
             return super().__getattribute__(name)
         fn = self.resolve()
         return getattr(fn, name)
@@ -468,71 +473,148 @@ def _extract_tools_ast(path: Path) -> list[dict] | None:
     return results
 
 
+def _record_to_manifest_entry(rec: ActionRecord) -> dict:
+    handler_name = ""
+    if isinstance(rec.handler, LazyActionHandler):
+        handler_name = rec.handler.func_name
+    elif callable(rec.handler):
+        handler_name = getattr(rec.handler, "__name__", "")
+    return {
+        "name": rec.name,
+        "description": rec.description,
+        "parameters": rec.parameters,
+        "tier": rec.tier,
+        "brief": rec.brief,
+        "behavior": rec.behavior,
+        "scheduling": rec.scheduling,
+        "permission": rec.permission,
+        "handler_name": handler_name,
+        "file": rec.file,
+    }
+
+
+def _record_from_manifest_entry(entry: dict, module_name: str, filename: str) -> ActionRecord:
+    name = entry.get("name", Path(filename).stem)
+    handler_name = entry.get("handler_name") or ""
+    handler: Optional[Callable] = None
+    if handler_name:
+        if module_name in sys.modules and hasattr(sys.modules[module_name], handler_name):
+            handler = getattr(sys.modules[module_name], handler_name)
+        else:
+            handler = LazyActionHandler(name, module_name, handler_name, filename)
+    if not callable(handler):
+        return ActionRecord(name=name, file=filename, error="TOOL['handler'] missing or not callable.")
+    return ActionRecord(
+        name=name,
+        description=entry.get("description", ""),
+        parameters=entry.get("parameters", _DEFAULT_PARAMS),
+        handler=handler,
+        file=filename,
+        valid=True,
+        error="",
+        permission=entry.get("permission", "normal"),
+        behavior=entry.get("behavior"),
+        scheduling=entry.get("scheduling"),
+        tier=entry.get("tier"),
+        brief=entry.get("brief"),
+    )
+
+
 def discover_actions(
-    actions_dir: Path, reserved_names: set[str] | None = None, logger: Callable[[str], None] = print
+    actions_dir: Path,
+    reserved_names: set[str] | None = None,
+    logger: Callable[[str], None] = print,
+    manifest_path: Path | None = None,
+    verbose: bool = False,
 ) -> ActionRegistry:
     """
-    Scans actions_dir for *.py files (skips files starting with '_'). A file is
-    only treated as an action if it exposes a module-level TOOL dict or TOOLS list;
-    files without one (shared helpers, capture-only modules) are silently ignored.
-    Import/validation errors and name collisions are logged and the file is
-    skipped — they NEVER raise out of this function.
+    Scans actions_dir for *.py files (skips files starting with '_'). Uses a
+    persistent manifest cache so unchanged files are registered without
+    importing their modules.
     """
+    from core.tool_manifest import default_manifest_path, load_manifest, save_manifest_atomic
+
+    t0 = time.perf_counter()
     reserved = reserved_names or set()
     actions_dir.mkdir(parents=True, exist_ok=True)
+    mpath = manifest_path or default_manifest_path(actions_dir.parent)
+    manifest = load_manifest(mpath)
+    manifest_files: dict = manifest["files"]
+    manifest_dirty = False
+
     valid: dict[str, ActionRecord] = {}
     all_records: list[ActionRecord] = []
+    seen_rel_keys: set[str] = set()
+    rescanned = 0
+    imported = 0
 
     files = sorted(actions_dir.glob("*.py"), key=lambda p: p.name)  # deterministic order
     for path in files:
         if path.name.startswith("_"):
             continue
+        rel_key = f"actions/{path.name}"
+        seen_rel_keys.add(rel_key)
         try:
+            st = path.stat()
+            mtime = st.st_mtime
+            size = st.st_size
             module_name = f"actions.{path.stem}"
-            tools_list: list[dict] = []
 
-            # 1. If module already imported, reuse it directly
-            if module_name in sys.modules:
-                module = sys.modules[module_name]
-                if hasattr(module, "TOOLS") and isinstance(module.TOOLS, list):
-                    tools_list = [t for t in module.TOOLS if isinstance(t, dict)]
-                elif hasattr(module, "TOOL") and isinstance(module.TOOL, dict):
-                    tools_list = [module.TOOL]
-                else:
-                    continue
+            cached = manifest_files.get(rel_key)
+            if (
+                isinstance(cached, dict)
+                and cached.get("mtime") == mtime
+                and cached.get("size") == size
+                and isinstance(cached.get("tools"), list)
+            ):
+                records_for_file = [
+                    _record_from_manifest_entry(t, module_name, path.name)
+                    for t in cached["tools"]
+                    if isinstance(t, dict)
+                ]
             else:
-                # 2. Try zero-import static AST extraction first
-                ast_tools = _extract_tools_ast(path)
-                if ast_tools is not None:
-                    if not ast_tools:
-                        continue  # Helper / shared module without TOOL, skip without importing
-                    tools_list = ast_tools
-                else:
-                    # 3. Fall back to loading module if static extraction failed
-                    spec = importlib.util.spec_from_file_location(module_name, path)
-                    if spec is None or spec.loader is None:
-                        raise ImportError("could not build import spec")
-                    module = importlib.util.module_from_spec(spec)
-                    sys.modules[module_name] = module
-                    try:
-                        spec.loader.exec_module(module)
-                    except Exception:
-                        sys.modules.pop(module_name, None)
-                        raise
+                rescanned += 1
+                tools_list: list[dict] = []
 
+                if module_name in sys.modules:
+                    module = sys.modules[module_name]
                     if hasattr(module, "TOOLS") and isinstance(module.TOOLS, list):
                         tools_list = [t for t in module.TOOLS if isinstance(t, dict)]
                     elif hasattr(module, "TOOL") and isinstance(module.TOOL, dict):
                         tools_list = [module.TOOL]
+                else:
+                    ast_tools = _extract_tools_ast(path)
+                    if ast_tools is not None:
+                        tools_list = ast_tools
                     else:
-                        continue
+                        imported += 1
+                        spec = importlib.util.spec_from_file_location(module_name, path)
+                        if spec is None or spec.loader is None:
+                            raise ImportError("could not build import spec")
+                        module = importlib.util.module_from_spec(spec)
+                        sys.modules[module_name] = module
+                        try:
+                            spec.loader.exec_module(module)
+                        except Exception:
+                            sys.modules.pop(module_name, None)
+                            raise
 
-            for tool_dict in tools_list:
-                rec = _validate_tool(tool_dict, path.name)
+                        if hasattr(module, "TOOLS") and isinstance(module.TOOLS, list):
+                            tools_list = [t for t in module.TOOLS if isinstance(t, dict)]
+                        elif hasattr(module, "TOOL") and isinstance(module.TOOL, dict):
+                            tools_list = [module.TOOL]
 
+                records_for_file = [_validate_tool(t, path.name) for t in tools_list]
+                manifest_files[rel_key] = {
+                    "mtime": mtime,
+                    "size": size,
+                    "tools": [_record_to_manifest_entry(r) for r in records_for_file if r.valid],
+                }
+                manifest_dirty = True
+
+            for rec in records_for_file:
                 if rec.valid and rec.name in reserved:
                     if rec.name == "screen_process":
-                        # Register screen_processor as the working action handler for screen_process
                         pass
                     else:
                         rec = ActionRecord(
@@ -551,7 +633,8 @@ def discover_actions(
                 all_records.append(rec)
                 if rec.valid:
                     valid[rec.name] = rec
-                    logger(f"Action loaded: {rec.name} ({path.name})")
+                    if verbose:
+                        logger(f"Action loaded: {rec.name} ({path.name})")
                 else:
                     logger(f"Action rejected: {path.name} — {rec.error}")
 
@@ -561,9 +644,19 @@ def discover_actions(
             all_records.append(rec)
             logger(f"Action rejected: {path.name} — {rec.error}")
 
+    # Prune deleted action files from manifest
+    stale_keys = [k for k in list(manifest_files.keys()) if k.startswith("actions/") and k not in seen_rel_keys]
+    for k in stale_keys:
+        del manifest_files[k]
+        manifest_dirty = True
+
+    if manifest_dirty:
+        save_manifest_atomic(mpath, manifest)
+
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
     registry = ActionRegistry(valid, logger)
     registry._all_records = all_records
-    logger(f"Action discovery complete: {len(valid)} active.")
+    logger(f"[Actions] {len(valid)} tools from manifest in {elapsed_ms} ms ({rescanned} re-scanned, {imported} imported)")
     return registry
 
 

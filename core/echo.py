@@ -253,7 +253,9 @@ class EchoGuard:
             # thing it is watching for.
             warming = len(self._residuals) < _WARMUP
             thr = self.threshold
-            speech = (not warming) and best_res >= thr
+            # Fail-open for loud, clearly distinct user speech even during warmup
+            loud_override = (level >= 0.12 and best_res >= 0.25)
+            speech = ((not warming) and best_res >= thr) or loud_override
 
             if speech:
                 self._run += 1

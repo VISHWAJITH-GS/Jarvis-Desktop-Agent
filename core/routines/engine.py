@@ -206,3 +206,43 @@ class RoutineEngine:
                 )
             except Exception as e:
                 logger.error("[Routines] Failed to launch background task for routine '%s': %s", r.title, e)
+
+        elif r.action_type == "agent":
+            agent_name = str(r.action_config.get("agent_name") or "").strip()
+            if not agent_name:
+                return
+
+            def _run_scheduled_agent() -> None:
+                try:
+                    from memory.config_manager import get_small_agents_enabled
+
+                    if not get_small_agents_enabled():
+                        return
+                    from core.agents.manager import AgentManager
+                    from core.agents.runner import SmallAgentRunner
+
+                    spec = AgentManager().get_spec(agent_name)
+                    if spec is None or not spec.enabled:
+                        return
+                    quiet = should_suppress_speech(is_exact_time=r.is_exact_time)
+                    res = SmallAgentRunner(player=self.player).run(
+                        spec,
+                        unattended=True,
+                        in_quiet_hours=quiet,
+                    )
+                    out_mode = (res.data or {}).get("output_mode", spec.output)
+                    if self.player and out_mode != "silent":
+                        if hasattr(self.player, "write_log"):
+                            self.player.write_log(f"[{spec.name}] {res.message}")
+                        if hasattr(self.player, "show_content") and out_mode in ("hud_notification", "both"):
+                            self.player.show_content(f"Agent: {spec.name}", res.message)
+                    if self.speak_fn and out_mode in ("speak", "both") and not quiet:
+                        self.speak_fn(res.message)
+                except Exception as exc:
+                    logger.error("[Routines] Scheduled agent '%s' failed: %s", agent_name, exc)
+
+            threading.Thread(
+                target=_run_scheduled_agent,
+                daemon=True,
+                name=f"RoutineAgent-{agent_name}",
+            ).start()

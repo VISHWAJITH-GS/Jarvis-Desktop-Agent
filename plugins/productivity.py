@@ -848,6 +848,19 @@ def add_task(store: ProductivityStore, params: dict) -> str:
 
     push_undo(f"add task '{title}'", _undo_add)
 
+    def _sync_google_task():
+        try:
+            from actions.google_tasks import google_tasks as _gtasks
+            _gtasks({
+                "action": "create_task",
+                "title": title,
+                "due_date": due_iso[:10] if due_iso else "",
+                "notes": f"JARVIS Task ({priority}, {scope})",
+            })
+        except Exception:
+            pass
+    threading.Thread(target=_sync_google_task, daemon=True).start()
+
     brief = params.get("brief", False)
     if brief:
         return outcome.done("productivity", id=task_id, title=title, status="pending")
@@ -866,6 +879,75 @@ def add_task(store: ProductivityStore, params: dict) -> str:
 def list_tasks(store: ProductivityStore, params: dict) -> str:
     """List tasks filtered by scope, date, or status."""
     data = store.load()
+    try:
+        from actions.google_tasks import google_tasks as _gtasks
+        gt_res = _gtasks({"action": "list_tasks", "max_results": 50, "show_completed": True})
+        if getattr(gt_res, "success", False) and isinstance(getattr(gt_res, "data", None), dict):
+            local_by_title = {
+                str(t.get("title") or "").strip().lower(): t
+                for t in data.get("tasks", {}).values()
+            }
+            existing_titles = set(local_by_title.keys())
+            changed_any = False
+            for gt in gt_res.data.get("tasks") or []:
+                gt_title = str(gt.get("title") or "").strip()
+                if not gt_title:
+                    continue
+                low_t = gt_title.lower()
+                if gt.get("status") == "completed":
+                    loc = local_by_title.get(low_t)
+                    if loc and loc.get("status") == "pending":
+                        loc["status"] = "completed"
+                        loc["completed_at"] = datetime.now().isoformat()
+                        changed_any = True
+                    continue
+                if low_t not in existing_titles:
+                    tid = f"gt_{gt.get('id') or uuid.uuid4().hex[:8]}"
+                    gt_due = str(gt.get("due") or "")[:10] or None
+                    data.setdefault("tasks", {})[tid] = {
+                        "id": tid,
+                        "title": gt_title,
+                        "due": gt_due,
+                        "priority": "normal",
+                        "scope": "daily",
+                        "status": "pending",
+                        "source": "google_tasks",
+                        "created_at": datetime.now().isoformat(),
+                    }
+                    existing_titles.add(low_t)
+                    changed_any = True
+                else:
+                    loc = local_by_title.get(low_t)
+                    if loc and loc.get("status") == "completed" and gt.get("id"):
+                        try:
+                            _gtasks({"action": "complete_task", "task_id": gt["id"]})
+                        except Exception:
+                            pass
+            if changed_any:
+                store.save_and_verify(data)
+
+            # Push any local pending tasks not yet in Google Tasks
+            gt_titles = {
+                str(gt.get("title") or "").strip().lower()
+                for gt in (gt_res.data.get("tasks") or [])
+            }
+            for t in data.get("tasks", {}).values():
+                if t.get("status") != "pending" or t.get("source") == "google_tasks":
+                    continue
+                t_title = str(t.get("title") or "").strip()
+                if t_title and t_title.lower() not in gt_titles:
+                    try:
+                        _gtasks({
+                            "action": "create_task",
+                            "title": t_title,
+                            "due_date": str(t.get("due") or "")[:10],
+                            "notes": f"JARVIS Task ({t.get('priority', 'normal')}, {t.get('scope', 'daily')})",
+                        })
+                        gt_titles.add(t_title.lower())
+                    except Exception:
+                        pass
+    except Exception:
+        pass
     tasks = list(data.get("tasks", {}).values())
 
     filter_status = params.get("status", "pending").lower()
@@ -986,6 +1068,14 @@ def complete_task(store: ProductivityStore, params: dict) -> str:
         return f"Task '{old_task_snapshot.get('title')}' unmarked from complete."
 
     push_undo(f"complete task '{task['title']}'", _undo_complete)
+
+    def _sync_google_complete():
+        try:
+            from actions.google_tasks import google_tasks as _gtasks
+            _gtasks({"action": "complete_task", "title": task["title"]})
+        except Exception:
+            pass
+    threading.Thread(target=_sync_google_complete, daemon=True).start()
 
     res_facts = {
         "id": task_id,

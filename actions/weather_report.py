@@ -1,4 +1,3 @@
-import webbrowser
 from urllib.parse import quote_plus
 
 
@@ -22,9 +21,11 @@ def weather_action(
     url = f"https://www.google.com/search?q={quote_plus(search_query)}"
 
     try:
-        opened = webbrowser.open(url)
-        if not opened:
-            raise RuntimeError("webbrowser.open returned False")
+        from actions.browser import get_browser_provider_manager
+
+        res = get_browser_provider_manager().open_url(url, foreground=True, purpose="weather")
+        if res.startswith("status=failed"):
+            raise RuntimeError(res)
     except Exception as e:
         msg = f"Sir, I couldn't open the browser for the weather report: {e}"
         _log(msg, player)

@@ -103,7 +103,7 @@ def get_system_status() -> dict:
     uptime_h = int(uptime_secs // 3600)
     uptime_m = int((uptime_secs % 3600) // 60)
 
-    return {
+    status = {
         "cpu_percent": round(cpu, 1),
         "ram_percent": round(ram.percent, 1),
         "ram_used_gb": round(ram.used / 1024**3, 1),
@@ -113,6 +113,13 @@ def get_system_status() -> dict:
         "uptime": f"{uptime_h}h {uptime_m}m",
         "process_count": len(psutil.pids()),
     }
+    try:
+        from core.key_pool import key_pool_status
+
+        status["key_pool"] = key_pool_status()
+    except Exception:
+        pass
+    return status
 
 
 class SystemMonitor:

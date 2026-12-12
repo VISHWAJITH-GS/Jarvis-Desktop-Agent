@@ -213,7 +213,7 @@
   },
   {
     "name": "observe_page",
-    "description": "Perception tool: Inspects the live Microsoft Edge session via CDP. Returns list of open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
+    "description": "Perception tool: Inspects the live Chrome or Edge session via CDP. Returns list of open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -324,7 +324,7 @@
   },
   {
     "name": "navigate_to",
-    "description": "Navigates the active Microsoft Edge tab to a new URL.",
+    "description": "Navigates the active Google Chrome tab to a new URL.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -340,7 +340,7 @@
   },
   {
     "name": "switch_tab",
-    "description": "Switches the active tab in Microsoft Edge to the given tab index [0..N].",
+    "description": "Switches the active tab in Google Chrome to the given tab index [0..N].",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -591,7 +591,7 @@
   },
   {
     "name": "browser_control",
-    "description": "Controls browser automation using the chosen engine (Ego Lite by default, or Chrome/Edge CDP when requested). Supports isolated task Spaces, semantic DOM observation, and reliable interactions. BROWSER RULE: Only pass provider='chrome' when the user explicitly instructs to use Chrome. For all other browsing, URL opening, or web searches where no browser is named, proceed directly with provider='ego' without asking. Operates in a strict Observe -> Think -> Act loop: Use action='observe' to view open tabs and indexed interactive elements ([1], [2], [3]...). Use action='click' with index=N to click an element. Use action='type' with index=N and text='...' to type into an input. Use action='navigate' with url='...' and provider='ego'|'chrome' to open pages. Use action='scroll' with direction='up'|'down' to reveal content. Use action='status' to view the active engine and connection state. Use action='create_space' / 'switch_space' / 'close_space' for isolated tasks. Use action='switch_provider' with provider='ego'|'chrome'|'edge'|'auto' to choose engines.",
+    "description": "Controls browser automation using Ego Lite or Google Chrome. Microsoft Edge is NOT supported. BROWSER USAGE RULES: 1. If Chrome is specified, open and execute the task in Chrome (provider='chrome'). 2. If nothing is specified, execute the task in the background in Ego (provider='ego', foreground=False). 3. If Ego is mentioned, execute the task in the foreground in Ego (provider='ego', foreground=True). Operates in a strict Observe -> Think -> Act loop: Use action='observe' to view open tabs and indexed interactive elements ([1], [2], [3]...). Use action='click' with index=N to click an element. Use action='type' with index=N and text='...' to type into an input. Use action='navigate' with url='...' to open pages. Use action='scroll' with direction='up'|'down' to reveal content. Use action='status' to view the active engine and connection state. Use action='create_space' / 'switch_space' / 'close_space' for isolated tasks. Use action='switch_provider' with provider='ego'|'chrome'|'auto' to choose engines.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -641,7 +641,11 @@
         },
         "provider": {
           "type": "STRING",
-          "description": "Target engine name: 'ego' | 'chrome' | 'edge' | 'cdp' | 'auto'. Ask user if not specified."
+          "description": "Target engine name: 'ego' | 'chrome' | 'auto'. Note: Microsoft Edge is not supported."
+        },
+        "foreground": {
+          "type": "BOOLEAN",
+          "description": "Whether to perform the task in the foreground (True) or background (False). Defaults to False (background in Ego) unless Ego is explicitly mentioned."
         },
         "enable_som": {
           "type": "BOOLEAN",
@@ -2170,6 +2174,70 @@
       "required": [
         "action"
       ]
+    }
+  },
+  {
+    "name": "agent_manage",
+    "description": "Manage operative agents: list, run_now, pause, resume, edit, delete, duplicate, logs, last_result, or create_from_description.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "description": "One of: list, run_now, pause, resume, edit, delete, duplicate, logs, last_result, create_from_description."
+        },
+        "name": {
+          "type": "STRING",
+          "description": "Agent name."
+        },
+        "new_name": {
+          "type": "STRING",
+          "description": "Target name for duplicate."
+        },
+        "description": {
+          "type": "STRING",
+          "description": "Plain-language description for create_from_description or edit."
+        },
+        "goal": {
+          "type": "STRING",
+          "description": "Agent goal for edit."
+        },
+        "schedule": {
+          "type": "STRING",
+          "description": "Schedule string for edit or create."
+        },
+        "confirmed": {
+          "type": "BOOLEAN",
+          "description": "Explicit user confirmation for create or delete."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "talk_to_agent",
+    "description": "Switch conversation into scoped chat with a specific operative agent until 'back to Jarvis'.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "name": {
+          "type": "STRING",
+          "description": "Name of the agent to talk to."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "exit_agent_chat",
+    "description": "Exit the active operative agent chat and return to main Jarvis.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
     }
   },
   {

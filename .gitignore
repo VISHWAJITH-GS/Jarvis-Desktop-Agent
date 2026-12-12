@@ -20,8 +20,10 @@ config/whatsapp_web/
 **/Chrome-Jarvis*
 **/Microsoft Edge-Jarvis*
 # Google OAuth tokens (Gmail / Calendar plugins)
+token.json
 **/token*.json
 # Google OAuth client secrets
+credentials.json
 **/client_secret*.json
 *credentials*.json
 .env
@@ -32,6 +34,7 @@ config/whatsapp_web/
 memory/long_term.json
 memory/*.db
 memory/productivity.json*
+memory/issue_todo.json*
 memory/research/
 
 # ── Python build noise ────────────────────────────────────────────────────────
@@ -88,3 +91,5 @@ local_data/
 trace.jsonl*
 memory/*.db-shm
 memory/*.db-wal
+vendor_reference/
+tools/

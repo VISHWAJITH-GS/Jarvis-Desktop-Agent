@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import re
 import threading
-import webbrowser
 from pathlib import Path
 
 _YT = re.compile(r"(youtube\.com/|youtu\.be/)", re.I)
@@ -217,28 +216,34 @@ def video_player(parameters: dict = None, response=None, player=None, session_me
             player.write_log(f"▶ Opened {Path(local).name} in media player.")
         return f"Opened {Path(local).name} in external media player."
 
-    # Direct media URL or YouTube link: open in default browser
+    # Direct media URL or YouTube link: open in JARVIS browser (Ego space)
     page = source if _is_url(source) else _search_page(source)
     try:
-        webbrowser.open(page)
+        from actions.browser import get_browser_provider_manager
+
+        res = get_browser_provider_manager().open_url(page, foreground=True, purpose="video")
+        if res.startswith("status=failed"):
+            return f"Could not open browser: {res}"
     except Exception as e:
         return f"Could not open browser: {e}"
 
     if player and hasattr(player, "write_log"):
-        player.write_log(f"▶ Opened {source} in browser.")
-    return f"Opened {source} in your browser."
+        player.write_log(f"▶ Opened {source} in JARVIS browser.")
+    return f"Opened {source} in JARVIS browser."
 
 
 def _play_youtube(player, source: str, token: int) -> None:
-    """Opens YouTube video in the default browser instead of the HUD display."""
+    """Opens YouTube video in JARVIS browser (Ego space)."""
     if not _still_wanted(token):
         return
 
     page = source if _YT.search(source) else _search_page(source)
     try:
-        webbrowser.open(page)
+        from actions.browser import get_browser_provider_manager
+
+        get_browser_provider_manager().open_url(page, foreground=True, purpose="youtube")
         if player and hasattr(player, "write_log"):
-            player.write_log(f"▶ Opened {source} in browser.")
+            player.write_log(f"▶ Opened {source} in JARVIS browser.")
     except Exception as e:
         _say(player, f"Could not open video in browser: {e}")
 

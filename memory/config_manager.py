@@ -85,11 +85,18 @@ def redact_secret(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
     redacted = text
-    # 1. Redact known stored keys
+    # 1. Redact known stored keys (single key, worker keys, and multi-key pool)
     try:
-        key = get_gemini_key()
-        if key and len(key) >= 8 and key in redacted:
-            redacted = redacted.replace(key, "[REDACTED_API_KEY]")
+        keys_to_redact: list[str] = []
+        single = get_gemini_key()
+        if single:
+            keys_to_redact.append(single)
+        for k in get_gemini_keys():
+            if k and k not in keys_to_redact:
+                keys_to_redact.append(k)
+        for key in keys_to_redact:
+            if key and len(key) >= 8 and key in redacted:
+                redacted = redacted.replace(key, "[REDACTED_API_KEY]")
     except Exception:
         pass
     # 2. Redact regex patterns
@@ -256,14 +263,42 @@ def save_api_keys(gemini_api_key: str) -> None:
     _restrict_file_permissions(CONFIG_FILE)
 
 
+_CONFIG_CACHE_LOCK = __import__("threading").Lock()
+_CONFIG_CACHE_PATH: Optional[Path] = None
+_CONFIG_CACHE_MTIME_NS: Optional[int] = None
+_CONFIG_CACHE_DATA: Optional[dict] = None
+
+
 def load_api_keys() -> dict:
+    global _CONFIG_CACHE_PATH, _CONFIG_CACHE_MTIME_NS, _CONFIG_CACHE_DATA
     if not CONFIG_FILE.exists():
+        with _CONFIG_CACHE_LOCK:
+            _CONFIG_CACHE_PATH = CONFIG_FILE
+            _CONFIG_CACHE_MTIME_NS = None
+            _CONFIG_CACHE_DATA = None
         return {}
     try:
+        mtime_ns = CONFIG_FILE.stat().st_mtime_ns
+        with _CONFIG_CACHE_LOCK:
+            if (
+                _CONFIG_CACHE_PATH == CONFIG_FILE
+                and _CONFIG_CACHE_MTIME_NS == mtime_ns
+                and _CONFIG_CACHE_DATA is not None
+            ):
+                return dict(_CONFIG_CACHE_DATA)
+
         data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         # Auto-migrate plaintext key if keyring is active
         if "gemini_api_key" in data and _is_keyring_available():
             _migrate_plaintext_key_to_keyring(data)
+            try:
+                mtime_ns = CONFIG_FILE.stat().st_mtime_ns
+            except OSError:
+                pass
+        with _CONFIG_CACHE_LOCK:
+            _CONFIG_CACHE_PATH = CONFIG_FILE
+            _CONFIG_CACHE_MTIME_NS = mtime_ns
+            _CONFIG_CACHE_DATA = dict(data) if isinstance(data, dict) else {}
         return data
     except Exception as e:
         print(f"❌ Failed to load api_keys.json: {e}")
@@ -347,6 +382,61 @@ def get_gemini_key_pool() -> dict[str, str | None]:
         "worker_1": get_gemini_worker_key_1(),
         "worker_2": get_gemini_worker_key_2(),
     }
+
+
+_PLACEHOLDER_KEYS = frozenset({
+    "YOUR_GEMINI_API_KEY_HERE",
+    "YOUR_GEMINI_API_KEY_1_HERE",
+    "YOUR_GEMINI_API_KEY_2_HERE",
+    "YOUR_GEMINI_API_KEY_3_HERE",
+    "YOUR_API_KEY_HERE",
+})
+
+
+def get_gemini_keys() -> list[str]:
+    """Return ordered, deduplicated list of configured Gemini API keys.
+
+    Reads ``gemini_api_keys`` (list) from config/api_keys.json when present and
+    non-empty; otherwise falls back to legacy ``gemini_api_key``,
+    ``gemini_worker_key_1``, and ``gemini_worker_key_2`` (and env/keyring).
+    """
+    keys: list[str] = []
+
+    def _add(val: Any) -> None:
+        if not isinstance(val, str):
+            return
+        cleaned = val.strip()
+        if not cleaned or cleaned in _PLACEHOLDER_KEYS:
+            return
+        if cleaned not in keys:
+            keys.append(cleaned)
+
+    env_multi = os.environ.get("GEMINI_API_KEYS", "")
+    if env_multi.strip():
+        for part in env_multi.split(","):
+            _add(part)
+        if keys:
+            return keys
+
+    raw_data: dict = {}
+    if CONFIG_FILE.exists():
+        try:
+            raw_data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            raw_data = {}
+
+    multi = raw_data.get("gemini_api_keys")
+    if isinstance(multi, list):
+        for item in multi:
+            _add(item)
+    if keys:
+        return keys
+
+    # Legacy fallback: main + worker_1 + worker_2
+    _add(get_gemini_key())
+    _add(get_gemini_worker_key_1())
+    _add(get_gemini_worker_key_2())
+    return keys
 
 
 def is_configured() -> bool:
@@ -868,6 +958,14 @@ def save_phase7_trace_learning_enabled(enabled: bool) -> None:
     _save_flag("phase7_trace_learning_enabled", bool(enabled))
 
 
+def get_small_agents_enabled() -> bool:
+    return bool(load_api_keys().get("small_agents_enabled", True))
+
+
+def save_small_agents_enabled(enabled: bool) -> None:
+    _save_flag("small_agents_enabled", bool(enabled))
+
+
 def get_brief_enabled() -> bool:
     return load_api_keys().get("morning_brief_enabled", True)
 
@@ -971,6 +1069,50 @@ def set_output_device(name: str) -> None:
     save_output_device(name)
 
 
+def get_bt_mic_policy() -> str:
+    """Bluetooth mic routing policy: 'auto' (default), 'always_builtin', or 'follow_selection'."""
+    keys = load_api_keys()
+    audio_sec = keys.get("audio", {})
+    val = ""
+    if isinstance(audio_sec, dict) and "bt_mic_policy" in audio_sec:
+        val = str(audio_sec.get("bt_mic_policy") or "")
+    else:
+        val = str(keys.get("bt_mic_policy") or "")
+    norm = val.strip().lower()
+    if norm in ("auto", "always_builtin", "follow_selection"):
+        return norm
+    return "auto"
+
+
+def save_bt_mic_policy(policy: str) -> None:
+    """Save Bluetooth mic routing policy ('auto', 'always_builtin', or 'follow_selection')."""
+    norm = str(policy or "").strip().lower()
+    if norm not in ("auto", "always_builtin", "follow_selection"):
+        norm = "auto"
+    keys = load_api_keys()
+    audio_sec = dict(keys.get("audio", {})) if isinstance(keys.get("audio"), dict) else {}
+    audio_sec["bt_mic_policy"] = norm
+    _patch_config(audio=audio_sec, bt_mic_policy=norm)
+
+
+def get_input_device_explicit() -> bool:
+    """Whether the user explicitly picked a Bluetooth input device in the UI."""
+    keys = load_api_keys()
+    audio_sec = keys.get("audio", {})
+    if isinstance(audio_sec, dict) and "input_device_explicit" in audio_sec:
+        return bool(audio_sec.get("input_device_explicit"))
+    return bool(keys.get("input_device_explicit", False))
+
+
+def save_input_device_explicit(explicit: bool) -> None:
+    """Persist whether the user explicitly picked a Bluetooth input device."""
+    flag = bool(explicit)
+    keys = load_api_keys()
+    audio_sec = dict(keys.get("audio", {})) if isinstance(keys.get("audio"), dict) else {}
+    audio_sec["input_device_explicit"] = flag
+    _patch_config(audio=audio_sec, input_device_explicit=flag)
+
+
 def set_voice_name(voice_name: str) -> None:
     """Alias for save_voice."""
     save_voice(voice_name)
@@ -1062,6 +1204,15 @@ def get_ducking_enabled() -> bool:
 
 def save_ducking_enabled(enabled: bool) -> None:
     _save_flag("ducking_enabled", bool(enabled))
+
+
+def get_spotify_ducking_enabled() -> bool:
+    """Whether JARVIS ducks Spotify while speaking/listening. Default True."""
+    return bool(load_api_keys().get("spotify_ducking", True))
+
+
+def save_spotify_ducking_enabled(enabled: bool) -> None:
+    _save_flag("spotify_ducking", bool(enabled))
 
 
 def get_ducking_level() -> int:
@@ -1584,6 +1735,47 @@ DEFAULT_BROWSER_PROVIDER = "ego"
 DEFAULT_BROWSER_FALLBACK = "chrome"
 VALID_BROWSER_PROVIDERS = ("ego", "chrome", "cdp")
 VALID_BROWSER_MODES = ("auto", "manual")
+VALID_ALLOWED_BROWSERS = ("ego", "chrome")
+
+
+def _normalize_allowed_browser(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    v = value.strip().lower()
+    if v == "cdp":
+        v = "chrome"
+    if v in VALID_ALLOWED_BROWSERS:
+        return v
+    return None
+
+
+def get_explicit_allowed_browser() -> Optional[str]:
+    """Return the explicitly configured allowed browser ('ego' or 'chrome'), or None if unset."""
+    return _normalize_allowed_browser(load_api_keys().get("allowed_browser"))
+
+
+def get_allowed_browser() -> str:
+    """Return the effective allowed browser ('ego' or 'chrome')."""
+    explicit = get_explicit_allowed_browser()
+    if explicit:
+        return explicit
+    pref = _normalize_allowed_browser(get_browser_provider_config().get("preferred"))
+    return pref or DEFAULT_BROWSER_PROVIDER
+
+
+def save_allowed_browser(browser: str) -> str:
+    """Persist the single allowed browser ('ego' or 'chrome') and lock provider config to it."""
+    normalized = _normalize_allowed_browser(browser)
+    if not normalized:
+        raise ValueError(f"Invalid browser '{browser}'. Must be 'ego' or 'chrome'.")
+    _save_flag("allowed_browser", normalized)
+    save_browser_provider_config(
+        preferred=normalized,
+        fallback=normalized,
+        auto_fallback=False,
+        mode="manual",
+    )
+    return normalized
 
 
 def get_browser_provider_config() -> dict[str, Any]:
@@ -1638,6 +1830,56 @@ def save_browser_provider_config(
         if m in VALID_BROWSER_MODES:
             current["mode"] = m
     _save_flag("browser_provider", current)
+
+
+DEFAULT_EGO_SPACE_NAME = "JARVIS Workspace"
+DEFAULT_MAX_JARVIS_TABS = 8
+DEFAULT_EGO_HEALTH_TTL_SECONDS = 15.0
+DEFAULT_EGO_OPEN_TIMEOUT_SECONDS = 15.0
+
+
+def get_ego_space_config() -> dict[str, Any]:
+    """Return hot-reloaded Ego space configuration from mtime-cached config."""
+    data = load_api_keys()
+    space_name = str(data.get("ego_space_name") or DEFAULT_EGO_SPACE_NAME).strip() or DEFAULT_EGO_SPACE_NAME
+    raw_id = data.get("ego_space_id")
+    space_id: Any = None
+    if raw_id not in (None, "", "YOUR_EGO_SPACE_ID"):
+        space_id = raw_id
+    try:
+        max_tabs = max(1, int(data.get("max_jarvis_tabs", DEFAULT_MAX_JARVIS_TABS)))
+    except (TypeError, ValueError):
+        max_tabs = DEFAULT_MAX_JARVIS_TABS
+    try:
+        health_ttl = max(0.5, float(data.get("ego_health_ttl_seconds", DEFAULT_EGO_HEALTH_TTL_SECONDS)))
+    except (TypeError, ValueError):
+        health_ttl = DEFAULT_EGO_HEALTH_TTL_SECONDS
+    try:
+        open_timeout = max(1.0, float(data.get("ego_open_timeout_seconds", DEFAULT_EGO_OPEN_TIMEOUT_SECONDS)))
+    except (TypeError, ValueError):
+        open_timeout = DEFAULT_EGO_OPEN_TIMEOUT_SECONDS
+    return {
+        "ego_space_name": space_name,
+        "ego_space_id": space_id,
+        "max_jarvis_tabs": max_tabs,
+        "ego_health_ttl_seconds": health_ttl,
+        "ego_open_timeout_seconds": open_timeout,
+    }
+
+
+def save_ego_space_id(space_id: Any, space_name: Optional[str] = None) -> None:
+    """Persist the authoritative JARVIS Ego space ID (and optional name) to config."""
+    ensure_config_dir()
+    data: dict = {}
+    if CONFIG_FILE.exists():
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    data["ego_space_id"] = space_id
+    if space_name:
+        data["ego_space_name"] = str(space_name).strip()
+    CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
 def get_default_browser_profile_dir(engine: Optional[str] = None) -> Path:
@@ -2080,3 +2322,78 @@ def is_phone_link_feature_enabled(group: str) -> bool:
 
 
 
+
+
+_STARTUP_ACTION_DEFAULTS = {
+    "greeting": True,
+    "news": True,
+    "task_reminder": True,
+    "classroom_assessments": True,
+    "check_gmail": True,
+    "gmail_accounts": ["vishwajithgs006@gmail.com", "vishwajithgs@student.tce.edu", "vishwajiithofficial@gmail.com"],
+    "order": ["greeting", "task_reminder", "classroom_assessments", "check_gmail", "news"],
+}
+
+GOOGLE_ACCOUNTS_METADATA = {
+    "vishwajithgs006@gmail.com": {"role": "personal", "access": "browser"},
+    "vishwajithgs@student.tce.edu": {"role": "student", "access": "apis"},
+    "vishwajiithofficial@gmail.com": {"role": "professional", "access": "apis"},
+}
+
+
+def get_startup_actions_config() -> dict[str, Any]:
+    """Return startup action toggles and selected Gmail accounts."""
+    out: dict[str, Any] = dict(_STARTUP_ACTION_DEFAULTS)
+    for k, default in _STARTUP_ACTION_DEFAULTS.items():
+        val = get_plugin_setting("startup_actions", k, default)
+        if k in ("gmail_accounts", "order"):
+            out[k] = list(val) if isinstance(val, list) else list(default)
+        else:
+            out[k] = bool(val)
+    return out
+
+
+def save_startup_actions_config(values: dict[str, Any]) -> None:
+    """Persist startup action toggles and selected Gmail accounts."""
+    if not isinstance(values, dict):
+        raise ValueError("startup_actions must be a dict")
+    current = get_startup_actions_config()
+    for k in _STARTUP_ACTION_DEFAULTS:
+        if k in values:
+            if k in ("gmail_accounts", "order"):
+                current[k] = list(values[k]) if isinstance(values[k], list) else []
+            else:
+                current[k] = bool(values[k])
+    save_plugin_config("startup_actions", current)
+
+
+_STARTUP_BRIEFING_DEFAULTS = {
+    "enabled": True,
+    "accounts": ["personal", "vishwajithgs@student.tce.edu"],
+    "lms_url": "https://classroom.google.com",
+    "sections": ["assessments", "events", "mail", "news"],
+    "timeout_s": 12.0,
+    "max_items_per_section": 3,
+    "event_window_days": 7,
+}
+
+
+def get_startup_briefing_config() -> dict[str, Any]:
+    """Return startup_briefing configuration with defaults."""
+    out = dict(_STARTUP_BRIEFING_DEFAULTS)
+    for k, default in _STARTUP_BRIEFING_DEFAULTS.items():
+        val = get_plugin_setting("startup_briefing", k, default)
+        if val is not None:
+            out[k] = val
+    return out
+
+
+def save_startup_briefing_config(values: dict[str, Any]) -> None:
+    """Persist startup_briefing configuration."""
+    if not isinstance(values, dict):
+        raise ValueError("startup_briefing must be a dict")
+    current = get_startup_briefing_config()
+    for k in _STARTUP_BRIEFING_DEFAULTS:
+        if k in values:
+            current[k] = values[k]
+    save_plugin_config("startup_briefing", current)

@@ -174,50 +174,105 @@ class WindowPanelsMixin:
         lay.addWidget(sep)
         self._content_sep = sep
 
-        # ── text display ──────────────────────────────────────────────────────
-        self._content_display = QTextEdit()
-        self._content_display.setReadOnly(True)
-        self._content_display.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._content_display.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._content_display.setFont(QFont("Montserrat", 8))
-        self._content_display.setMinimumHeight(60)
-        self._content_display.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._content_display.setStyleSheet(f"""
-            QTextEdit {{
-                background: {C.DARK};
-                color: {C.TEXT};
-                border: 1px solid {C.BORDER};
-                border-radius: 3px;
-                padding: 6px 8px;
-                selection-background-color: {C.PRI_GHO};
-            }}
-            QScrollBar:vertical, QScrollBar:horizontal {{
-                background: transparent; width: 0px; height: 0px; border: none;
-            }}
-            QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
-                background: transparent; width: 0px; height: 0px;
-            }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-                width: 0; height: 0; border: none;
-            }}
-        """)
-        lay.addWidget(self._content_display)
+        # ── structured content host ───────────────────────────────────────────
+        self._content_host = QWidget()
+        self._content_host.setMinimumHeight(60)
+        self._content_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._content_host_lay = QVBoxLayout(self._content_host)
+        self._content_host_lay.setContentsMargins(0, 0, 0, 0)
+        self._content_host_lay.setSpacing(0)
+        lay.addWidget(self._content_host)
 
         return w
 
-    def _show_content(self, title: str, text: str):
-        """Slot — runs on Qt main thread. Updates and shows the content panel with visual HTML interpretation."""
+    def _show_content(self, payload):
+        """Slot — runs on Qt main thread. Builds and displays a structured content renderer."""
+        import logging as _logging
         import time as _time
+        from core.domain.display import DisplayPayload
+        from gui.display_renderers import build_content_widget
 
-        self.hud.glance(0.0, -0.85, hold=1.3)
-        self._content_title_lbl.setText(title.replace("//", "-").upper()[:48])
-        self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
-        visual_html = format_visual_content_html(text)
-        self._content_display.setHtml(visual_html)
-        self._content_display.moveCursor(self._content_display.textCursor().MoveOperation.Start)
-        self._content_panel.show()
-        if hasattr(self, "left_search_dock"):
-            self.left_search_dock.popup(title, _time.strftime("%I:%M:%S %p"))
+        try:
+            if not isinstance(payload, DisplayPayload):
+                from ui.display_parse import sniff
+
+                payload = sniff(str(payload or ""), title="")
+
+            title = payload.title or "BRIEFING"
+            self.hud.glance(0.0, -0.85, hold=1.3)
+            new_title_key = title.replace("//", "-").upper()[:48]
+            prev_title_key = self._content_title_lbl.text()
+
+            if self._content_panel.isVisible() and prev_title_key and prev_title_key != new_title_key:
+                # Open a separate floating SEARCH window so existing content is not replaced or squished
+                win = QWidget(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+                win.setObjectName("ExtraSearchWindow")
+                win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+                win.setStyleSheet(
+                    f"#ExtraSearchWindow {{ background: {C.DARK}; border: 1px solid {C.BORDER}; border-radius: 8px; }}"
+                )
+                w_lay = QVBoxLayout(win)
+                w_lay.setContentsMargins(10, 8, 10, 10)
+                w_lay.setSpacing(6)
+
+                hdr = QHBoxLayout()
+                t_lbl = QLabel(f"◆ SEARCH — {new_title_key}", win)
+                t_lbl.setStyleSheet(f"color: {C.PRI}; font-weight: bold; font-size: 11px; border: none;")
+                ts_lbl = QLabel(_time.strftime("%I:%M:%S %p"), win)
+                ts_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; font-size: 10px; border: none;")
+                btn_close = QPushButton("✕ DISMISS", win)
+                btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_close.setStyleSheet(
+                    f"color: {C.TEXT}; background: {C.PANEL}; border: 1px solid {C.BORDER}; "
+                    f"border-radius: 4px; padding: 2px 8px; font-size: 10px;"
+                )
+                btn_close.clicked.connect(win.close)
+                hdr.addWidget(t_lbl)
+                hdr.addStretch(1)
+                hdr.addWidget(ts_lbl)
+                hdr.addWidget(btn_close)
+                w_lay.addLayout(hdr)
+
+                widget = build_content_widget(payload, win)
+                widget.setVisible(True)
+                w_lay.addWidget(widget, 1)
+
+                offset = 24 * (len(getattr(self, "_extra_search_wins", [])) % 4)
+                geo = self._content_panel.geometry()
+                top_left = self._content_panel.mapToGlobal(self._content_panel.rect().topLeft())
+                win.resize(max(480, geo.width()), max(480, geo.height()))
+                win.move(top_left.x() + offset, top_left.y() + offset)
+                if not hasattr(self, "_extra_search_wins"):
+                    self._extra_search_wins = []
+                self._extra_search_wins.append(win)
+                win.destroyed.connect(
+                    lambda: self._extra_search_wins.remove(win) if win in self._extra_search_wins else None
+                )
+                win.show()
+                return
+
+            self._content_title_lbl.setText(new_title_key)
+            self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
+
+            while self._content_host_lay.count():
+                child = self._content_host_lay.takeAt(0)
+                if child.widget() is not None:
+                    child.widget().deleteLater()
+
+            widget = build_content_widget(payload, self._content_host)
+            widget.setVisible(True)
+            self._content_host_lay.addWidget(widget)
+
+            self._content_panel.show()
+            if hasattr(self, "left_search_dock"):
+                self.left_search_dock.popup(title, _time.strftime("%I:%M:%S %p"))
+        except Exception as exc:
+            _logging.getLogger(__name__).exception("_show_content failed: %s", exc)
+            err_lbl = QLabel(f"Display error: {exc}", self._content_host)
+            err_lbl.setWordWrap(True)
+            err_lbl.setStyleSheet(f"color: {C.ERR}; background: {C.DARK}; padding: 12px;")
+            self._content_host_lay.addWidget(err_lbl)
+            self._content_panel.show()
 
     def _toggle_search_dock_minimize(self):
         if hasattr(self, "left_search_dock") and self.left_search_dock:
@@ -360,9 +415,24 @@ class WindowPanelsMixin:
         first = self._content_title_lbl.text() != title.upper()[:48]
         self._content_title_lbl.setText(title.replace("//", "-").upper()[:48])
         self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
-        bar = self._content_display.verticalScrollBar()
+
+        display = getattr(self, "_code_job_display", None)
+        if display is None or display.parent() is not self._content_host:
+            while self._content_host_lay.count():
+                child = self._content_host_lay.takeAt(0)
+                if child.widget() is not None:
+                    child.widget().deleteLater()
+            from PyQt6.QtWidgets import QTextEdit
+            display = QTextEdit(self._content_host)
+            display.setReadOnly(True)
+            display.setFrameShape(QFrame.Shape.NoFrame)
+            display.setStyleSheet("background: transparent; border: none;")
+            self._content_host_lay.addWidget(display)
+            self._code_job_display = display
+
+        bar = display.verticalScrollBar()
         keep = 0 if first else bar.value()
-        self._content_display.setHtml("".join(parts))
+        display.setHtml("".join(parts))
         # setHtml jumps to the top; put the reader back where they were.
         bar.setValue(keep)
         if task_win is None and not self._content_panel.isVisible():

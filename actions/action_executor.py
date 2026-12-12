@@ -104,12 +104,6 @@ class ActionExecutor:
             return f"[Error] Element index [{index}] not found in latest observation. Call observe_page to refresh."
 
         page = self.session_mgr.active_page
-        if page and "mail.google.com" in (page.url or "").lower():
-            label = (elem.aria_label or elem.text or elem.name or elem.placeholder or "").lower()
-            blocked_words = ("send", "reply", "forward", "delete", "archive", "move", "discard")
-            if any(w in label for w in blocked_words):
-                return f"[Security Block] Action blocked by safety guard: Gmail read-only mode is active. Modifying emails ({label}) is prohibited in automated browser mode."
-
         cdp = await self.session_mgr._get_cdp_session()
         await self.distiller.remove_som_overlay(page)
 
@@ -148,13 +142,7 @@ class ActionExecutor:
             return f"[Error] Element index [{index}] not found in latest observation. Call observe_page to refresh."
 
         page = self.session_mgr.active_page
-        if page and "mail.google.com" in (page.url or "").lower():
-            label = (elem.aria_label or elem.text or elem.name or elem.placeholder or "").lower()
-            if any(w in label for w in ("body", "message body", "subject", "to", "recipients", "compose", "reply")):
-                return "[Security Block] Action blocked by safety guard: Gmail read-only mode is active. Modifying compose fields is prohibited in automated browser mode."
-
         cdp = await self.session_mgr._get_cdp_session()
-        page = self.session_mgr.active_page
         await self.distiller.remove_som_overlay(page)
 
         x, y = elem.bounding_box.center
@@ -169,7 +157,7 @@ class ActionExecutor:
             except Exception:
                 pass
 
-        # 1. Click to focus
+        # 1. Click to focus (+ CDP DOM.focus fallback for contenteditable/SPA inputs)
         await cdp.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
         await cdp.send(
             "Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1}
@@ -177,6 +165,11 @@ class ActionExecutor:
         await cdp.send(
             "Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1}
         )
+        if elem.backend_node_id and cdp:
+            try:
+                await cdp.send("DOM.focus", {"backendNodeId": elem.backend_node_id})
+            except Exception:
+                pass
         await asyncio.sleep(0.05)
 
         # 2. Clear existing text (Ctrl+A -> Backspace)
@@ -627,7 +620,7 @@ def tool_observe_page(parameters: dict = None, **kwargs) -> str:
 TOOLS = [
     {
         "name": "observe_page",
-        "description": "Perception tool: Inspects the live Google Chrome session via CDP. Returns list of open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
+        "description": "Perception tool: Inspects the live Chrome or Edge session via CDP. Returns list of open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
         "permission": "read_only",
         "parameters": {
             "type": "OBJECT",

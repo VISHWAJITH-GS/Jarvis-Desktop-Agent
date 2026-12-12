@@ -30,6 +30,8 @@ from core.risk_tiers import RiskTier, parse_tier
 
 # A pending confirmation expires after this long (default 60 seconds).
 TIMEOUT_SECONDS = 60.0
+# WhatsApp draft confirmations allow a longer window for reading back & revising.
+DRAFT_TIMEOUT_SECONDS = 120.0
 
 
 
@@ -443,6 +445,7 @@ class PendingAction:
         self.prompt_spoken_at: Optional[float] = None
         self.voice_confirmed: bool = False
         self.voice_confirmed_at: Optional[float] = None
+        self.on_cancel: Optional[Callable[[], Any]] = None
         self.button_confirmed: bool = False
         self.button_confirmed_at: Optional[float] = None
 
@@ -814,10 +817,28 @@ class ConfirmationManager:
             p.status = "expired"
             cls._last_expired = p
             cls._active_id = None
+            cb = getattr(p, "on_cancel", None)
+            if callable(cb):
+                try:
+                    cb()
+                except Exception:
+                    pass
             return None
-        if p.executed or p.status in ("executed", "cancelled"):
+        if p.executed or p.status in ("executed", "cancelled", "superseded"):
             return None
         return p
+
+    @classmethod
+    def supersede_pending(cls, action_id: str) -> bool:
+        """Mark an active PendingAction as superseded so it can never be confirmed."""
+        with cls._lock:
+            p = cls._store.get(action_id)
+            if p is None or p.executed or p.status in ("executed", "cancelled", "superseded"):
+                return False
+            p.status = "superseded"
+            if cls._active_id == action_id:
+                cls._active_id = None
+            return True
 
     @classmethod
     def get_pending(cls, action_id: Optional[str] = None) -> Optional[PendingAction]:
@@ -846,12 +867,18 @@ class ConfirmationManager:
         params: Optional[dict] = None,
         seconds: float = 60.0,
     ) -> Optional[PendingAction]:
-        """Return a recently executed action matching tool and params within seconds."""
+        """Return a recently executed, verified (STATUS_DONE) action matching tool and params."""
         now = time.monotonic()
         with cls._lock:
             for p in reversed(list(cls._store.values())):
                 if (p.executed or p.id in cls._executed_ids) and p.executed_at is not None:
                     if (now - p.executed_at) <= seconds:
+                        if p.result is not None:
+                            norm = outcome.normalize_result(p.result, action_name=p.tool)
+                            if norm.status != outcome.STATUS_DONE:
+                                continue
+                        else:
+                            continue
                         if params is not None:
                             if actions_equivalent(p.tool, p.params, tool_name, params):
                                 return p
@@ -1023,10 +1050,35 @@ class ConfirmationManager:
         if is_status_query(utterance):
             return None
 
-        is_conf = matches_confirm(utterance)
-        is_canc = matches_cancel(utterance)
+        # Check if we are in WhatsApp draft review mode or Spotify disambiguation mode
+        with cls._lock:
+            active_p = cls.get_pending_internal()
+            in_draft_review = active_p is not None and active_p.tool in ("whatsapp_send", "whatsapp")
+            in_spotify_disambig = (
+                active_p is not None
+                and active_p.tool == "spotify_control"
+                and isinstance(active_p.params.get("candidates"), list)
+                and len(active_p.params.get("candidates") or []) > 1
+            )
+
+        is_conf = False
+        is_canc = False
+        if in_spotify_disambig:
+            low_u = re.sub(r"[^\w\s]", "", str(utterance or "").strip().lower())
+            if re.search(r"\b(second|2nd|two|alternative|other one|the second one)\b", low_u):
+                is_canc = True
+
+        if in_draft_review:
+            is_conf = is_strict_draft_confirm(utterance)
+            is_canc = is_strict_draft_cancel(utterance)
+        elif not (in_spotify_disambig and is_canc):
+            is_conf = matches_confirm(utterance)
+            is_canc = matches_cancel(utterance)
 
         if not (is_conf or is_canc):
+            if in_draft_review:
+                # Keep the whatsapp_send draft alive so the model can revise it
+                return None
             # If user asks for something else or changes subject, clear stale pending action (Part 4.2)
             with cls._lock:
                 p = cls.get_pending_internal()
@@ -1047,14 +1099,22 @@ class ConfirmationManager:
 
         # Handle cancellation
         if is_canc:
+            on_cancel_cb = None
             with cls._lock:
                 p = cls.get_pending_internal()
                 if p is not None:
                     p.status = "cancelled"
                     cls._active_id = None
+                    on_cancel_cb = getattr(p, "on_cancel", None)
                     msg = f"Cancelled {p.title}."
                 else:
                     msg = "No pending action to cancel."
+
+            if callable(on_cancel_cb):
+                try:
+                    on_cancel_cb()
+                except Exception:
+                    pass
 
             if _hide_cb:
                 try:
@@ -1107,7 +1167,6 @@ class ConfirmationManager:
                     return outcome.result_done(
                         last_exec.tool,
                         message=dup_msg,
-                        verified=True,
                         data={"id": last_exec.id, "duplicate": True},
                     )
 
@@ -1228,6 +1287,10 @@ class ConfirmationManager:
             res_obj = outcome.normalize_result(raw_res, action_name=p.tool)
             if not res_obj.action:
                 res_obj.action = p.tool
+            if res_obj.status != outcome.STATUS_DONE:
+                with cls._lock:
+                    if cls._last_executed is p:
+                        cls._last_executed = None
 
             speech_text = res_obj.message or res_obj.to_speech_text()
             if player and hasattr(player, "write_log"):
@@ -1359,6 +1422,31 @@ def resolve_by_voice(utterance: str) -> Optional[bool]:
     return ConfirmationManager.resolve_by_voice(utterance)
 
 
+def is_strict_draft_confirm(utterance: str) -> bool:
+    """True ONLY if utterance is essentially just a confirm phrase (no revision/extra clauses).
+
+    Prevents 'yes but change it to X' or 'ok add please' from being treated as a confirm.
+    """
+    clean = re.sub(r"[.!?,;:\s]+$", "", (utterance or "").strip().lower())
+    clean = re.sub(r"^[.!?,;:\s]+", "", clean)
+    if not clean:
+        return False
+    return clean in CONFIRM_WORDS or clean in EXPLICIT_CONFIRM_TOKENS
+
+
+def is_strict_draft_cancel(utterance: str) -> bool:
+    """True ONLY if utterance is essentially just a cancel phrase."""
+    clean = re.sub(r"[.!?,;:\s]+$", "", (utterance or "").strip().lower())
+    clean = re.sub(r"^[.!?,;:\s]+", "", clean)
+    if not clean:
+        return False
+    return clean in CANCEL_WORDS
+
+
+def supersede_pending(action_id: str) -> bool:
+    return ConfirmationManager.supersede_pending(action_id)
+
+
 def intercept_confirmation(utterance: str, player=None, speak=None, turn_id: Optional[str] = None) -> Optional[outcome.ActionResult]:
     return ConfirmationManager.intercept_confirmation(utterance, player=player, speak=speak, turn_id=turn_id)
 
@@ -1408,4 +1496,69 @@ def strip_model_confirmation_phrases(text: str) -> str:
         cleaned = re.sub(p, "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned
+
+
+_ui_confirm_lock = threading.Lock()
+_ui_confirm_event: Optional[threading.Event] = None
+_ui_confirm_result: bool = False
+
+
+def resolve_ui_confirm(accepted: bool) -> bool:
+    """Resolve an active synchronous UI confirmation request (called from Qt banner)."""
+    global _ui_confirm_result
+    with _ui_confirm_lock:
+        ev = _ui_confirm_event
+        if ev is None:
+            return False
+        _ui_confirm_result = bool(accepted)
+        ev.set()
+        return True
+
+
+def request_ui_confirm(
+    title: str,
+    detail: str,
+    tier: str = "MEDIUM",
+    timeout_s: float = 30.0,
+    player: Any = None,
+) -> bool:
+    """Show the on-screen ConfirmBanner and block synchronously until user responds or timeout (fail-closed)."""
+    global _ui_confirm_event, _ui_confirm_result
+
+    show_fn = _show_cb
+    if show_fn is None and player is not None:
+        if hasattr(player, "show_confirm"):
+            show_fn = player.show_confirm
+        elif hasattr(player, "_confirm_sig"):
+            show_fn = lambda t, d, tr="MEDIUM": player._confirm_sig.emit(str(t)[:120], str(d)[:300], str(tr))
+
+    if show_fn is None:
+        return False
+
+    ev = threading.Event()
+    with _ui_confirm_lock:
+        _ui_confirm_event = ev
+        _ui_confirm_result = False
+
+    try:
+        try:
+            show_fn(str(title)[:120], str(detail)[:300], str(tier))
+        except TypeError:
+            show_fn(str(title)[:120], str(detail)[:300])
+    except Exception:
+        with _ui_confirm_lock:
+            _ui_confirm_event = None
+        return False
+
+    completed = ev.wait(timeout=max(1.0, float(timeout_s)))
+    with _ui_confirm_lock:
+        res = _ui_confirm_result if completed else False
+        _ui_confirm_event = None
+        _ui_confirm_result = False
+    if not completed and _hide_cb is not None:
+        try:
+            _hide_cb()
+        except Exception:
+            pass
+    return res
 

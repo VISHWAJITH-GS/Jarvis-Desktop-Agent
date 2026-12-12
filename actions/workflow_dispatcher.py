@@ -17,13 +17,6 @@ from typing import Any, Dict, List, Optional
 
 from core.dispatcher import BackgroundWorkflowDispatcher
 from core.watchers import WatcherManager, WatcherService
-from actions.gesture_control import (
-    enable_gesture_mode,
-    disable_gesture_mode,
-    get_gesture_status,
-    enable_mouse_control,
-    disable_mouse_control,
-)
 
 
 def dispatch_background_workflow(parameters: Optional[Dict[str, Any]] = None, player: Any = None, **kwargs: Any) -> str:
@@ -275,55 +268,5 @@ TOOLS = [
             "properties": {},
         },
         "handler": stop_watching_antigravity,
-    },
-    {
-        "name": "enable_gesture_mode",
-        "description": (
-            "Activates on-demand local MediaPipe hand gesture control mode to control media, "
-            "approve/reject worker tasks, and trigger voice listening from across the room."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {},
-        },
-        "handler": enable_gesture_mode,
-    },
-    {
-        "name": "disable_gesture_mode",
-        "description": (
-            "Deactivates hand gesture control mode and immediately closes the webcam to ensure 0% CPU usage."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {},
-        },
-        "handler": disable_gesture_mode,
-    },
-    {
-        "name": "get_gesture_status",
-        "description": "Returns whether gesture control mode is active and the current state machine status.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {},
-        },
-        "handler": get_gesture_status,
-    },
-    {
-        "name": "enable_mouse_control",
-        "description": "Enables real-time one-finger mouse cursor steering using index fingertip and pinch-to-click.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {},
-        },
-        "handler": enable_mouse_control,
-    },
-    {
-        "name": "disable_mouse_control",
-        "description": "Disables real-time one-finger mouse cursor tracking.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {},
-        },
-        "handler": disable_mouse_control,
     },
 ]

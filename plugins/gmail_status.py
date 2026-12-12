@@ -35,26 +35,36 @@ PLUGIN = {
 }
 
 
-def fetch_gmail_status(query: str = "in:inbox is:unread") -> str:
-    """Fetch Gmail status using Ego (`provider='ego'`) browser automation."""
+def _is_browser_gmail_enabled() -> bool:
+    """Return True only if check_gmail is enabled and vishwajithgs006@gmail.com is selected."""
     try:
-        from actions.browser_control import browser_control
+        from memory.config_manager import get_startup_actions_config
+        cfg = get_startup_actions_config()
+        if not cfg.get("check_gmail", True):
+            return False
+        accounts = [str(a).strip().lower() for a in (cfg.get("gmail_accounts") or [])]
+        return "vishwajithgs006@gmail.com" in accounts
+    except Exception:
+        return False
+
+
+def fetch_gmail_status(query: str = "in:inbox is:unread") -> str:
+    """Fetch Gmail status in the background using headless Ego browser automation."""
+    if not _is_browser_gmail_enabled():
+        return "Browser email checking is disabled because vishwajithgs006@gmail.com is not selected in startup actions."
+    try:
+        from actions.browser import get_browser_provider_manager, get_ego_space_manager
 
         target_url = f"{GMAIL_BASE_URL}/#search/{urllib.parse.quote_plus(query)}"
-        nav_res = browser_control({
-            "action": "navigate",
-            "url": target_url,
-            "provider": "ego",
-        })
-        # Extract readable Gmail thread/inbox text from the active Ego page via _run_script
-        try:
-            from actions.browser.provider_manager import get_browser_provider_manager
-
-            prov = get_browser_provider_manager().get_active_provider()
-            if hasattr(prov, "_run_script") and hasattr(prov, "_build_space_preamble"):
-                js_body = f"""
+        mgr = get_browser_provider_manager()
+        mgr.open_url(target_url, new_tab=True, reuse_if_open=True, foreground=False, purpose="gmail_status")
+        prov = mgr.get_provider("ego")
+        get_ego_space_manager().ensure_space(provider=prov)
+        if hasattr(prov, "_run_script") and hasattr(prov, "_build_space_preamble"):
+            js_body = f"""
 {prov._build_space_preamble()}
-await page.waitForTimeout(1500);
+await page.goto({target_url!r}, {{ waitUntil: 'domcontentloaded', timeout: 15000 }});
+try {{ await page.waitForSelector('tr.zA, div[role="main"]', {{ timeout: 5000 }}); }} catch (_) {{}}
 const summary = await page.evaluate(() => {{
     const rows = Array.from(document.querySelectorAll('tr.zA'));
     if (rows.length > 0) {{
@@ -71,16 +81,14 @@ console.log("===GMAIL_START===");
 console.log(summary || '');
 console.log("===GMAIL_END===");
 """
-                rc, out, err = prov._run_script(js_body, timeout=15.0)
-                combined = (out or "") + "\n" + (err or "")
-                if "===GMAIL_START===" in combined and "===GMAIL_END===" in combined:
-                    start = combined.find("===GMAIL_START===") + len("===GMAIL_START===")
-                    end = combined.find("===GMAIL_END===")
-                    extracted = combined[start:end].strip()
-                    if extracted:
-                        return extracted
-        except Exception as inner_e:
-            logger.debug("Direct Ego page text extraction fallback: %s", inner_e)
+            rc, out, err = prov._run_script(js_body, timeout=20.0)
+            combined = (out or "") + "\n" + (err or "")
+            if "===GMAIL_START===" in combined and "===GMAIL_END===" in combined:
+                start = combined.find("===GMAIL_START===") + len("===GMAIL_START===")
+                end = combined.find("===GMAIL_END===")
+                extracted = combined[start:end].strip()
+                if extracted:
+                    return extracted
 
         return "No unread emails found in Gmail."
     except Exception as e:
@@ -90,10 +98,14 @@ console.log("===GMAIL_END===");
 
 def read_gmail_message(target: str = "") -> str:
     """Open and read a Gmail message in Ego by 1-based index or subject/sender keyword."""
+    if not _is_browser_gmail_enabled():
+        return "Browser email checking is disabled because vishwajithgs006@gmail.com is not selected in startup actions."
     try:
-        from actions.browser.provider_manager import get_browser_provider_manager
+        from actions.browser import get_browser_provider_manager, get_ego_space_manager
 
         prov = get_browser_provider_manager().get_active_provider()
+        if getattr(prov, "name", "") == "ego":
+            get_ego_space_manager().ensure_space(provider=prov)
         if not (hasattr(prov, "_run_script") and hasattr(prov, "_build_space_preamble")):
             return "Ego browser provider is not available to read the email."
 

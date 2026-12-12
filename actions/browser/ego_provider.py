@@ -16,11 +16,13 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from actions.browser.base_provider import BrowserProvider
 from actions.browser.browser_models import BrowserStatus, ElementRef, SpaceInfo, TabInfo
+from memory import config_manager
 
 logger = logging.getLogger("ego_provider")
 
@@ -109,6 +111,10 @@ class EgoLiteProvider(BrowserProvider):
         self._element_map: Dict[int, ElementRef] = {}
         self._lock = threading.Lock()
         self._last_error: Optional[str] = None
+        self._health_cache: Optional[Tuple[float, bool, str]] = None
+        self._warm_connected: bool = False
+        self._reconnect_failures: int = 0
+        self._backoff_until: float = 0.0
 
     @property
     def name(self) -> str:
@@ -171,7 +177,13 @@ class EgoLiteProvider(BrowserProvider):
                 )
                 stdout, stderr = proc.communicate(js_body, timeout=timeout)
                 if proc.returncode != 0:
-                    self._last_error = stderr.strip() or f"Process exited with code {proc.returncode}"
+                    safe_err = config_manager.redact_secret(stderr.strip() or f"Process exited with code {proc.returncode}")
+                    self._last_error = safe_err
+                    self._warm_connected = False
+                    self._health_cache = None
+                else:
+                    self._warm_connected = True
+                    self._reconnect_failures = 0
                 return proc.returncode, stdout, stderr
             except subprocess.TimeoutExpired:
                 try:
@@ -180,10 +192,14 @@ class EgoLiteProvider(BrowserProvider):
                     pass
                 err = f"Ego(lite) command timed out after {timeout:.1f}s."
                 self._last_error = err
+                self._warm_connected = False
+                self._health_cache = None
                 return -1, "", err
             except Exception as e:
-                err = f"Failed to execute ego-browser: {e}"
+                err = config_manager.redact_secret(f"Failed to execute ego-browser: {e}")
                 self._last_error = err
+                self._warm_connected = False
+                self._health_cache = None
                 return -1, "", err
 
     def _build_space_preamble(self) -> str:
@@ -225,11 +241,26 @@ const page = pages[0] ?? (await task.tabs())[0]?.page ?? await task.newPage();
 
     # ── Health & Status ───────────────────────────────────────────────────────
 
-    def check_health(self, timeout: float = 2.0) -> Tuple[bool, str]:
+    def invalidate_health_cache(self) -> None:
+        """Invalidate cached health status (e.g. after a connection drop)."""
+        self._health_cache = None
+        self._warm_connected = False
+
+    def check_health(self, timeout: float = 2.0, force: bool = False) -> Tuple[bool, str]:
         if not self._exe:
             self._exe = locate_ego_executable()
         if not self._exe or not Path(self._exe).is_file():
             return False, f"Ego(lite) executable (ego-browser) was not found at '{self._exe or 'PATH'}'."
+
+        now = time.monotonic()
+        if not force and self._health_cache is not None:
+            cached_ts, cached_ok, cached_msg = self._health_cache
+            ttl = config_manager.get_ego_space_config().get("ego_health_ttl_seconds", 15.0)
+            if (now - cached_ts) < ttl:
+                return cached_ok, cached_msg
+
+        if not force and now < self._backoff_until:
+            return False, self._last_error or "Ego(lite) is in reconnect backoff."
 
         script = """
 try {
@@ -242,8 +273,20 @@ try {
         code, out, err = self._run_script(script, timeout=timeout)
         combined = (out + "\n" + err).strip()
         if code == 0 and '"ok":true' in combined:
-            return True, "Ego(lite) browser is running and responsive."
-        return False, f"Ego(lite) health check failed: {err.strip() or combined}"
+            msg = "Ego(lite) browser is running and responsive."
+            self._health_cache = (time.monotonic(), True, msg)
+            self._warm_connected = True
+            self._reconnect_failures = 0
+            self._backoff_until = 0.0
+            return True, msg
+
+        self._reconnect_failures += 1
+        backoff = min(10.0, 0.5 * (2 ** min(self._reconnect_failures - 1, 4)))
+        self._backoff_until = time.monotonic() + backoff
+        self._warm_connected = False
+        fail_msg = config_manager.redact_secret(f"Ego(lite) health check failed: {err.strip() or combined}")
+        self._health_cache = (time.monotonic(), False, fail_msg)
+        return False, fail_msg
 
     def get_status(self) -> BrowserStatus:
         script = """
@@ -714,16 +757,41 @@ if (targetIdx >= 0 && targetIdx < allTabs.length) {{
                     pass
         return f"Switched tab to index {tab_index} in Ego Space #{self._active_space_id}."
 
-    def close_tab(self, tab_index: Optional[int] = None) -> str:
+    def close_tab(self, tab_index: Optional[int] = None, target_id: Optional[str] = None) -> str:
+        idx_js = json.dumps(tab_index) if tab_index is not None else "null"
+        tid_js = json.dumps(target_id) if target_id else "null"
         script = f"""
 {self._build_space_preamble()}
-await page.close();
-console.log("CLOSED_PAGE");
+const targetIdx = {idx_js};
+const targetTid = {tid_js};
+let closed = false;
+if (targetIdx !== null || targetTid !== null) {{
+    const allTabs = await task.tabs();
+    let match = null;
+    if (targetTid !== null) {{
+        match = allTabs.find(t => t.targetId === targetTid);
+    }}
+    if (!match && targetIdx !== null && targetIdx >= 0 && targetIdx < allTabs.length) {{
+        match = allTabs[targetIdx];
+    }}
+    if (match) {{
+        const p = task.page(match.label || "p1");
+        if (p && typeof p.close === "function") {{
+            await p.close();
+            closed = true;
+        }}
+    }}
+}}
+if (!closed && targetIdx === null && targetTid === null) {{
+    await page.close();
+    closed = true;
+}}
+console.log(closed ? "CLOSED_PAGE" : "PAGE_NOT_FOUND");
 """
         code, out, err = self._run_script(script, timeout=8.0)
         if code == 0 or "CLOSED_PAGE" in (out + err):
-            return f"Closed active tab in Ego Space #{self._active_space_id}."
-        return f"[Ego Error] Closing tab failed: {err.strip() or out.strip()}"
+            return f"Closed tab in Ego Space #{self._active_space_id}."
+        return f"[Ego Error] Closing tab failed: {config_manager.redact_secret(err.strip() or out.strip())}"
 
     def list_tabs(self) -> List[TabInfo]:
         script = f"""
@@ -824,8 +892,8 @@ console.log("WAITED");
         # Fallback to waking background app if GUI not directly found
         return self.open_browser(headed=False)
 
-    def open_browser(self, headed: bool = True) -> bool:
-        """Launch or wake Ego Lite app."""
+    def open_browser(self, headed: bool = True, timeout: Optional[float] = None) -> bool:
+        """Launch or wake Ego Lite app lazily and poll until responsive."""
         if headed:
             return self.bring_to_foreground()
 
@@ -835,15 +903,20 @@ console.log("WAITED");
             return False
 
         try:
-            # Running listTaskSpaces ensures Ego Lite background app is initialized
-            ok, _ = self.check_health(timeout=3.0)
+            ok, _ = self.check_health(timeout=2.0)
             if ok:
                 return True
-            # Spawn ego-browser directly
             subprocess.Popen([self._exe], shell=False)
-            return True
+            max_wait = timeout if timeout is not None else config_manager.get_ego_space_config().get("ego_open_timeout_seconds", 15.0)
+            deadline = time.monotonic() + max(1.0, float(max_wait))
+            while time.monotonic() < deadline:
+                ok, _ = self.check_health(timeout=1.5, force=True)
+                if ok:
+                    return True
+                time.sleep(0.2)
+            return False
         except Exception as e:
-            logger.error(f"Failed to open Ego Lite browser: {e}")
+            logger.error(f"Failed to open Ego Lite browser: {config_manager.redact_secret(str(e))}")
             return False
 
     def disconnect(self) -> None:

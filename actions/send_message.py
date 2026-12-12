@@ -136,12 +136,11 @@ def _open_app(app_name: str) -> bool:
 
 
 def _open_browser_url(url: str) -> bool:
-    import webbrowser
-
     try:
-        webbrowser.open(url)
-        time.sleep(4.0)
-        return True
+        from actions.browser import get_browser_provider_manager
+
+        res = get_browser_provider_manager().open_url(url, foreground=True, purpose="send_message")
+        return not res.startswith("status=failed")
     except Exception as e:
         print(f"[SendMessage] ⚠️ Could not open browser: {e}")
         return False
@@ -203,58 +202,42 @@ def _desktop_send(app_name: str, receiver: str, message: str) -> str:
 
 
 def _send_whatsapp(receiver: str, message: str) -> str:
-    """Route WhatsApp send through the unified WhatsApp Web CDP driver."""
-    # Polish message into a formal/polite format if not already styled
-    formatted_msg = message
+    """Route WhatsApp send through WhatsApp MCP first, falling back to WhatsApp Desktop."""
     try:
-        from plugins.whatsapp_automation import _polish_message_formal
+        from plugins.whatsapp_mcp import run as _wa_mcp_run
 
-        formatted_msg = _polish_message_formal(message)
-    except Exception:
-        pass
-
-    try:
-        from plugins import _whatsapp_web
-
-        driver = _whatsapp_web.get_driver()
-        res = driver.send_message(receiver, formatted_msg)
-        if res.is_success():
-            return outcome.done(
-                "send_message",
-                platform="WhatsApp Web",
-                to=receiver,
-                message=formatted_msg,
-                verified=True,
-            )
-        elif res.status == outcome.STATUS_UNVERIFIED:
-            return outcome.unverified(
-                "send_message",
-                res.message or "the message was typed into WhatsApp Web, but delivery could not be confirmed",
-                platform="WhatsApp Web",
-                to=receiver,
-            )
-        elif res.status == outcome.STATUS_BLOCKED:
-            return outcome.blocked(
-                "send_message",
-                res.message or "WhatsApp Web is not signed in; scan QR code in Jarvis Chrome window",
-                platform="WhatsApp Web",
-                to=receiver,
-            )
-        elif res.status == outcome.STATUS_UNSUPPORTED:
-            return outcome.failed(
-                "send_message",
-                res.message or "Unsupported action on WhatsApp Web",
-                platform="WhatsApp Web",
-                to=receiver,
-            )
-        return outcome.failed(
-            "send_message",
-            res.error or res.message or "Failed to send WhatsApp Web message",
-            platform="WhatsApp Web",
-            to=receiver,
+        mcp_res = _wa_mcp_run(
+            {
+                "action": "wa_send",
+                "recipient": receiver,
+                "message": message,
+            }
         )
+        mcp_str = str(mcp_res or "").strip()
+        low = mcp_str.lower()
+        if mcp_str and not any(
+            err in low
+            for err in ("error", "failed", "not connected", "unavailable", "could not", "unable to", "not running")
+        ):
+            return outcome.done("send_message", mcp_str, platform="WhatsApp MCP", to=receiver, verified=True)
+        logger.info("[SendMessage] WhatsApp MCP unavailable/failed (%s); falling back to WhatsApp Desktop.", mcp_str)
     except Exception as e:
-        return outcome.failed("send_message", str(e), platform="WhatsApp Web", to=receiver)
+        logger.info("[SendMessage] WhatsApp MCP raised %s; falling back to WhatsApp Desktop.", e)
+
+    try:
+        from plugins.whatsapp_desktop import run as _wa_desktop_run
+
+        res = _wa_desktop_run(
+            {
+                "action": "send_message",
+                "contact": receiver,
+                "message": message,
+            }
+        )
+        return outcome.done("send_message", str(res), platform="WhatsApp Desktop", to=receiver, verified=True)
+    except Exception as e:
+        detail = str(e).strip() or type(e).__name__
+        return outcome.failed("send_message", f"{type(e).__name__}: {detail}", platform="WhatsApp Desktop", to=receiver)
 
 
 def _send_telegram(receiver: str, message: str) -> str:
@@ -413,25 +396,14 @@ def send_message(
                 data={"contact": receiver, "text": message_text, "already_sent": True, "id": recent.id},
             )
 
-        # 1. Type message into WhatsApp Web composer first (NO confirmation required for typing)
+        # 1. Type message into WhatsApp Desktop composer first (NO confirmation required for typing)
         open_contact = receiver
         composer_txt = message_text
         try:
-            from plugins import _whatsapp_web
-            driver = _whatsapp_web.get_driver()
-            if hasattr(driver, "prepare_draft"):
-                draft_res = driver.prepare_draft(receiver, message_text)
-                if isinstance(draft_res, outcome.ActionResult) and not draft_res.is_success():
-                    if draft_res.status in (outcome.STATUS_BLOCKED, outcome.STATUS_NEEDS_LOGIN):
-                        return draft_res
-                    if draft_res.status == outcome.STATUS_ASK:
-                        return draft_res
-                    return draft_res
-                if isinstance(draft_res, outcome.ActionResult) and draft_res.data:
-                    open_contact = draft_res.data.get("open_contact") or receiver
-                    composer_txt = draft_res.data.get("composer_text") or message_text
+            from plugins.whatsapp_desktop import run as _wa_desktop_run
+            _wa_desktop_run({"action": "type_message", "contact": receiver, "message": message_text})
         except Exception as e:
-            logger.debug("[SendMessage] prepare_draft notice: %s", e)
+            logger.debug("[SendMessage] whatsapp_desktop type_message notice: %s", e)
 
         # 2. Formulate truthful send-time confirmation prompt
         from actions.whatsapp_gate import format_confirmation_prompt

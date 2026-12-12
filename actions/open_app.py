@@ -396,12 +396,43 @@ def open_app(parameters=None, response=None, player=None, session_memory=None) -
     if clean_spoken in ("msedge", "edge", "microsoft edge", "microsoft-edge"):
         return outcome.failed("open_app", "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome.")
 
-    if clean_spoken in ("ego", "ego browser", "ego lite", "egobrowser"):
+    try:
+        from memory import config_manager as _cm
+        _allowed_browser = _cm.get_explicit_allowed_browser()
+    except Exception:
+        _allowed_browser = None
+
+    if _allowed_browser == "ego" and clean_spoken in ("chrome", "google chrome", "google-chrome"):
+        return outcome.failed(
+            "open_app",
+            "Google Chrome is not allowed in Settings. Only Ego browser is allowed.",
+            app=spoken,
+        )
+    if _allowed_browser == "chrome" and clean_spoken in ("ego", "ego browser", "ego lite", "egobrowser"):
+        return outcome.failed(
+            "open_app",
+            "Ego browser is not allowed in Settings. Only Google Chrome is allowed.",
+            app=spoken,
+        )
+
+    if clean_spoken.startswith(("http://", "https://", "www.")):
         try:
             from actions.browser import get_browser_provider_manager
 
+            return get_browser_provider_manager().open_url(spoken, foreground=True, purpose="open_app")
+        except Exception as e:
+            return outcome.failed("open_app", f"Could not open URL in browser: {e}", app=spoken)
+
+    if clean_spoken in ("ego", "ego browser", "ego lite", "egobrowser"):
+        try:
+            from actions.browser import get_browser_provider_manager, get_ego_space_manager
+
             mgr = get_browser_provider_manager()
             ego_prov = mgr.get_provider("ego")
+            try:
+                get_ego_space_manager().ensure_space(provider=ego_prov)
+            except Exception:
+                pass
             if hasattr(ego_prov, "bring_to_foreground"):
                 ego_prov.bring_to_foreground()
             _log(player, "JARVIS: Ego browser opened in foreground.")
@@ -414,23 +445,18 @@ def open_app(parameters=None, response=None, player=None, session_memory=None) -
         except Exception as e:
             logger.debug(f"[open_app] Ego launch error: {e}")
 
-    if clean_spoken in ("whatsapp", "whatsapp web", "whatsapp desktop", "whatsappweb", "wapp", "wp"):
+    if clean_spoken in ("whatsapp", "whatsapp desktop", "wapp", "wp"):
         try:
-            from plugins import _whatsapp_web
+            from plugins.whatsapp_desktop import run as _wa_desktop_run
 
-            driver = _whatsapp_web.get_driver()
-            state, page, reason = driver.ensure_page_ready(background=False)
-            if state == "blocked":
-                return outcome.blocked("open_app", reason, app="WhatsApp Web")
-            elif state in ("ready", "done"):
-                _log(player, "JARVIS: WhatsApp Web opened in Jarvis browser.")
-                return outcome.done(
-                    "open_app",
-                    "WhatsApp Web opened in Jarvis browser.",
-                    app="WhatsApp Web",
-                    verified=True,
-                )
-            return outcome.failed("open_app", reason, app="WhatsApp Web")
+            msg = _wa_desktop_run({"action": "open_app"}, player=player)
+            _log(player, f"JARVIS: {msg}")
+            return outcome.done(
+                "open_app",
+                msg,
+                app="WhatsApp Desktop",
+                verified=True,
+            )
         except Exception as e:
             return outcome.failed("open_app", f"Could not open WhatsApp Web: {e}", app="WhatsApp Web")
 

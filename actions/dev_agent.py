@@ -363,11 +363,59 @@ def _open_vscode(project_dir: Path) -> bool:
 
 
 def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
+    import shlex
+    import shutil
+    import webbrowser
+
     print(f"[DevAgent] 🚀 Running: {run_command}")
+    cmd = (run_command or "").strip()
+    if not cmd:
+        return "Run error: empty run command."
+
     try:
-        parts = run_command.split()
-        if parts[0].lower() == "python":
+        parts = shlex.split(cmd, posix=False)
+    except ValueError:
+        parts = cmd.split()
+
+    if not parts:
+        return "Run error: empty run command."
+
+    # Strip surrounding quotes on Windows
+    first = parts[0].strip('"\'')
+    target_lower = first.lower()
+
+    # Static web entry (e.g. index.html, start index.html, open index.html)
+    html_candidate = None
+    if target_lower.endswith((".html", ".htm")):
+        html_candidate = first
+    elif target_lower in ("start", "open", "xdg-open") and len(parts) > 1:
+        second = parts[1].strip('"\'')
+        if second.lower().endswith((".html", ".htm")):
+            html_candidate = second
+
+    if html_candidate is not None:
+        html_path = (project_dir / html_candidate).resolve()
+        if not html_path.exists():
+            return f"Run error: HTML entry file not found: {html_path}"
+        uri = html_path.as_uri()
+        try:
+            opened = webbrowser.open(uri)
+            if opened:
+                return f"Opened {html_candidate} in default browser ({uri}) [unverified: browser launch]."
+            return f"Browser launch returned False for {uri} [unverified]."
+        except Exception as e:
+            return f"Run error: failed to open browser for {uri}: {e}"
+
+    try:
+        if target_lower in ("python", "python3", "py"):
             parts[0] = sys.executable
+        else:
+            resolved = shutil.which(first)
+            if resolved is None:
+                if target_lower in ("node", "npm", "npx"):
+                    return f"Command not found: '{first}' is not installed or not on PATH."
+                return f"Command not found: '{first}' not found on PATH."
+            parts[0] = resolved
 
         result = subprocess.run(
             parts,
@@ -530,7 +578,7 @@ def _build_project(
     log(
         f"Coding with {provider.partition('@')[2] or provider}, Gemini as backup."
         if provider
-        else "Coding with the background-request models."
+        else "Coding with Gemini fallback ladder."
     )
     _update("planning")
     log("Planning project structure...")
@@ -1641,7 +1689,7 @@ def _start_improve(folder_raw: str, instruction: str, speak=None, player=None) -
         return f"I am still working on '{_job_name}', sir. One folder at a time."
     _job_name = folder.name
 
-    who = _coding_provider().partition("@")[2] or "the coding model"
+    who = _coding_provider().partition("@")[2] or "gemini-2.5-flash"
     _new_job(folder, who, instruction, player, kind="improve")
     return _run_job(lambda: _improve_folder(folder, instruction, player), folder.name, who, speak, player)
 
@@ -1697,7 +1745,7 @@ def _start_build(description: str, language: str, project_name: str, timeout: in
         return f"I am still working on '{_job_name}', sir. One job at a time."
     name = re.sub(r"[^\w\-]", "_", project_name) if project_name else "new project"
     _job_name = name
-    who = _coding_provider().partition("@")[2] or "the coding model"
+    who = _coding_provider().partition("@")[2] or "gemini-2.5-flash"
     _new_job(PROJECTS_DIR / name, who, description, player, kind="build")
     return _run_job(
         lambda: _build_project(description, language, project_name, timeout, speak=None, player=player),

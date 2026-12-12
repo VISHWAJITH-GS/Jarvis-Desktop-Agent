@@ -758,34 +758,24 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self._logs_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none; margin-top: 2px;")
         lay.addWidget(self._logs_lbl)
 
-        self._task_log_edit = QTextEdit()
-        self._task_log_edit.setReadOnly(True)
-        self._task_log_edit.setFrameShape(QFrame.Shape.NoFrame)
-        self._task_log_edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._task_log_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._task_log_edit.setStyleSheet(f"""
-            QTextEdit {{
+        self._steps_scroll = QScrollArea()
+        self._steps_scroll.setWidgetResizable(True)
+        self._steps_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._steps_scroll.setStyleSheet(f"""
+            QScrollArea {{
                 background: rgba(6, 1, 2, 240);
-                color: {C.TEXT};
                 border: 1px solid rgba(255, 23, 68, 0.3);
-                border-radius: 4px;
-                padding: 6px;
-                font-family: 'Montserrat';
-                font-size: 9px;
-            }}
-            QScrollBar:vertical, QScrollBar:horizontal {{
-                width: 0px;
-                height: 0px;
-                background: transparent;
-                border: none;
-            }}
-            QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
-                background: transparent;
-                width: 0px;
-                height: 0px;
+                border-radius: 6px;
             }}
         """)
-        lay.addWidget(self._task_log_edit, stretch=1)
+        self._steps_container = QWidget()
+        self._steps_container.setStyleSheet("background: transparent; border: none;")
+        self._steps_lay = QVBoxLayout(self._steps_container)
+        self._steps_lay.setContentsMargins(10, 8, 10, 8)
+        self._steps_lay.setSpacing(6)
+        self._steps_lay.addStretch()
+        self._steps_scroll.setWidget(self._steps_container)
+        lay.addWidget(self._steps_scroll, stretch=1)
 
         # ── 4. Task Action Bar ────────────────────────────────────────────────
         act_bar = QHBoxLayout()
@@ -981,60 +971,91 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             f_lines = [f"• {f}" for f in files]
             self._task_files_edit.setHtml("<br>".join(f_lines))
 
-        # Steps / Logs
+        # Steps / Logs — render each step as a checklist row with status icon
         steps = data.get("steps") or []
-        log_lines = []
-        for item in steps:
-            if isinstance(item, (list, tuple)) and len(item) >= 2:
-                t_val, msg = item[0], item[1]
-                log_lines.append(f"[{float(t_val):5.1f}s] {msg}")
-            else:
-                log_lines.append(str(item))
+        while self._steps_lay.count() > 1:
+            child = self._steps_lay.takeAt(0)
+            if child.widget() is not None:
+                child.widget().deleteLater()
 
-        if log_lines:
-            self._task_log_edit.setPlainText("\n".join(log_lines))
-            self._task_log_edit.verticalScrollBar().setValue(self._task_log_edit.verticalScrollBar().maximum())
+        _ICON_MAP = {
+            "DONE": ("✓", C.GREEN, C.TEXT_DIM, False),
+            "RUNNING": ("⠿", C.PRI, C.WHITE, True),
+            "WAITING_APPROVAL": ("◷", C.PRI, C.PRI, True),
+            "FAILED": ("✕", C.RED, C.RED, True),
+            "SKIPPED": ("—", C.TEXT_DIM, C.TEXT_DIM, False),
+            "CANCELLED": ("—", C.TEXT_DIM, C.TEXT_DIM, False),
+            "QUEUED": ("○", C.TEXT_DIM, C.TEXT, False),
+            "PENDING": ("○", C.TEXT_DIM, C.TEXT, False),
+        }
+
+        for item in steps:
+            t_val = None
+            raw_msg = str(item)
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                t_val, raw_msg = item[0], str(item[1])
+
+            status = "QUEUED"
+            label_text = raw_msg.strip()
+            if label_text.startswith("[") and "]" in label_text:
+                tag, rest = label_text[1:].split("]", 1)
+                tag_upper = tag.strip().upper()
+                if tag_upper in _ICON_MAP:
+                    status = tag_upper
+                    label_text = rest.strip()
+
+            icon_char, icon_col, text_col, is_bold = _ICON_MAP.get(status, ("○", C.TEXT_DIM, C.TEXT, False))
+
+            row = QWidget()
+            row.setStyleSheet("background: transparent; border: none;")
+            rlay = QHBoxLayout(row)
+            rlay.setContentsMargins(2, 2, 2, 2)
+            rlay.setSpacing(10)
+
+            ico = QLabel(icon_char)
+            ico.setFixedWidth(16)
+            ico.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ico.setStyleSheet(f"color: {icon_col}; font-size: 12px; font-weight: bold; background: transparent;")
+            rlay.addWidget(ico)
+
+            txt = QLabel(label_text)
+            txt.setWordWrap(True)
+            txt.setFont(keena_font(9, bold=is_bold))
+            txt.setStyleSheet(f"color: {text_col}; background: transparent;")
+            rlay.addWidget(txt, 1)
+
+            if t_val is not None:
+                ts = QLabel(f"{float(t_val):.1f}s")
+                ts.setStyleSheet(f"color: {C.TEXT_DIM}; font-size: 8px; background: transparent;")
+                rlay.addWidget(ts)
+
+            self._steps_lay.insertWidget(self._steps_lay.count() - 1, row)
 
     def _setup_text(self, lay: QVBoxLayout):
-        self._text_edit = QTextEdit()
-        self._text_edit.setReadOnly(True)
-        self._text_edit.setFrameShape(QFrame.Shape.NoFrame)
-        self._text_edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._text_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._text_edit.setFont(QFont("Montserrat", 10))
-        self._text_edit.setStyleSheet(f"""
-            QTextEdit {{
-                background: transparent;
-                color: {C.TEXT};
-                border: none;
-                padding: 10px 12px;
-                selection-background-color: rgba(255, 23, 68, 0.35);
-            }}
-            QScrollBar:vertical, QScrollBar:horizontal {{
-                background: transparent;
-                width: 0px;
-                height: 0px;
-                border: none;
-                margin: 0px;
-            }}
-            QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
-                background: transparent;
-                width: 0px;
-                height: 0px;
-            }}
-        """)
         raw_text = self.source
-        if os.path.exists(self.source) and os.path.isfile(self.source):
+        if isinstance(self.source, str) and os.path.exists(self.source) and os.path.isfile(self.source):
             try:
                 with open(self.source, "r", encoding="utf-8", errors="replace") as f:
                     raw_text = f.read()
             except Exception:
                 pass
 
-        if hasattr(self._text_edit, "setMarkdown"):
-            self._text_edit.setMarkdown(raw_text)
-        else:
-            self._text_edit.setPlainText(raw_text)
+        try:
+            from gui.display_renderers import build_content_widget
+            from ui.display_parse import sniff
+
+            payload = sniff(str(raw_text or ""), title=getattr(self, "display_title", ""))
+            widget = build_content_widget(payload, self)
+            lay.addWidget(widget)
+            return
+        except Exception:
+            pass
+
+        self._text_edit = QTextEdit()
+        self._text_edit.setReadOnly(True)
+        self._text_edit.setFrameShape(QFrame.Shape.NoFrame)
+        self._text_edit.setFont(QFont("Montserrat", 10))
+        self._text_edit.setPlainText(str(raw_text or ""))
         lay.addWidget(self._text_edit)
 
     def _setup_image(self, lay: QVBoxLayout):

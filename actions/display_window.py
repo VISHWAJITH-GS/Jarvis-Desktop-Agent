@@ -236,9 +236,12 @@ def display_window(parameters: dict = None, player=None, session_memory=None) ->
         if not title:
             title = f"Task: {source.get('folder', 'Progress')}"
     elif action in ("show_text", "text", "display_text") or (
-        params.get("text") and action not in ("show_image", "show_video")
+        (params.get("text") or params.get("code")) and action not in ("show_image", "show_video")
     ):
         content_type = "text"
+        if params.get("code") and not source:
+            lang = (params.get("language") or "").strip()
+            source = f"```{lang}\n{params['code']}\n```"
     elif action == "show_video" or (
         isinstance(source, str) and source.lower().endswith((".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv"))
     ):
@@ -307,7 +310,20 @@ TOOL = {
             },
             "text": {
                 "type": "STRING",
-                "description": "Text, article, story, code, or document content to display in the window",
+                "description": "Prose, article, or mixed markdown content (use headings, short paragraphs, bullet lists, and fenced ```lang code blocks).",
+            },
+            "code": {
+                "type": "STRING",
+                "description": "Raw code to display (never JSON-escape quotes or newlines; preserve real newlines).",
+            },
+            "content_type": {
+                "type": "STRING",
+                "description": "Optional hint: 'code', 'prose', 'list', 'steps', or 'table'",
+                "enum": ["code", "prose", "list", "steps", "table"],
+            },
+            "language": {
+                "type": "STRING",
+                "description": "Optional programming language for code (e.g. 'java', 'python', 'javascript')",
             },
             "display_id": {
                 "type": "INTEGER",

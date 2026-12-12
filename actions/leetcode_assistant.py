@@ -386,71 +386,194 @@ def get_leetcode_assistant() -> LeetCodeAssistant:
 
 
 def leetcode_assistant(parameters: dict = None, player=None, **kwargs) -> str:
-    """Auto-discovered tool handler for LeetCode coding assistance."""
+    """Unified LeetCode + HackerRank coaching tool handler."""
     params = dict(parameters or {})
     params.update(kwargs)
 
-    action = (params.get("action") or "hint").lower().strip()
-    problem = params.get("problem") or params.get("title") or ""
-    code = params.get("code")
-    language = params.get("language") or "Python3"
+    action = str(params.get("action") or "hint").strip().lower()
+    problem = str(params.get("problem") or params.get("title") or "").strip()
+    code = str(params.get("code") or "").strip()
+    language = str(params.get("language") or "Java").strip()
+    pattern_name = str(params.get("pattern") or params.get("topic") or problem).strip()
+
+    from actions._leetcode_knowledge import JAVA_CHEATSHEET, PATTERNS, PLATFORM_KNOWLEDGE, ROADMAP
+    from actions._leetcode_progress import LeetCodeProgressStore
 
     assistant = get_leetcode_assistant()
+    if problem:
+        assistant.context.problem_title = problem
+    if code:
+        assistant.context.user_code = code
+    if language:
+        assistant.context.language = language
+
+    def _show(title: str, body: str) -> None:
+        if player is not None and hasattr(player, "show_content"):
+            player.show_content(title, body)
+
+    if action == "explain_pattern":
+        key = pattern_name.lower().replace(" ", "_").replace("-", "_")
+        pat = PATTERNS.get(key) or next(
+            (v for k, v in PATTERNS.items() if key in k or key in v["name"].lower()),
+            None,
+        )
+        if not pat:
+            avail = ", ".join(v["name"] for v in PATTERNS.values())
+            return outcome.failed("leetcode_assistant", f"Pattern '{pattern_name}' not found. Available: {avail}")
+        probs = "\n".join(f"- {p['title']} ({p['difficulty']}, {p['platform']})" for p in pat["problems"])
+        detail = (
+            f"# {pat['name']}\n\n"
+            f"**When to use:** {pat['when_to_use']}\n"
+            f"**Complexity:** {pat['complexity']}\n\n"
+            f"## Template\n```\n{pat['template']}\n```\n\n"
+            f"## Common Pitfalls\n" + "\n".join(f"- {x}" for x in pat["pitfalls"]) + f"\n\n## Canonical Problems\n{probs}"
+        )
+        _show(f"Pattern: {pat['name']}", detail)
+        return outcome.done("leetcode_assistant", pattern=pat["name"], summary=pat["when_to_use"], complexity=pat["complexity"])
+
+    if action == "identify_pattern":
+        text = problem or assistant.context.description or assistant.context.problem_title
+        if not text:
+            return outcome.failed("leetcode_assistant", "Provide problem text or title to identify its pattern.")
+        prompt = "Classify the top 1-2 DSA patterns for this problem and list the exact trigger signals:\n\n" + text[:3000]
+        ans = gemini.text(prompt, tier=gemini.SMART) or "Check Two Pointers, Sliding Window, Hashing, Binary Search, or DP."
+        _show("Pattern Identification", ans)
+        return outcome.done("leetcode_assistant", summary=ans[:220])
+
+    if action == "roadmap":
+        lines = [f"# 18-Week DSA Roadmap (Target: {ROADMAP['target_problems']['total']} problems)"]
+        lines.append("**Placement Priority:** " + " -> ".join(ROADMAP["placement_priority"]))
+        for w in ROADMAP["weeks"]:
+            lines.append(f"- **Weeks {w['weeks']}:** {w['focus']}")
+        _show("DSA Study Roadmap", "\n".join(lines))
+        return outcome.done("leetcode_assistant", target=ROADMAP["target_problems"]["total"], weeks=len(ROADMAP["weeks"]))
+
+    if action in ("platform_compare", "convert_io"):
+        body = f"{PLATFORM_KNOWLEDGE['leetcode_vs_hackerrank']}\n\n{PLATFORM_KNOWLEDGE['sql_patterns']}\n\n{JAVA_CHEATSHEET}"
+        if code:
+            conv = gemini.text(
+                f"Convert this {language} solution between LeetCode (class Solution) and HackerRank (stdin/stdout):\n\n{code[:3000]}",
+                tier=gemini.SMART,
+            )
+            if conv:
+                body = conv
+        _show("LeetCode vs HackerRank", body)
+        return outcome.done("leetcode_assistant", summary=PLATFORM_KNOWLEDGE["leetcode_vs_hackerrank"])
+
+    if action == "daily_problem":
+        store = LeetCodeProgressStore()
+        stats = store.get_stats()
+        diff = str(params.get("difficulty") or "").strip().lower()
+        for pat in PATTERNS.values():
+            for p in pat["problems"]:
+                if diff and p["difficulty"].lower() != diff:
+                    continue
+                _show(f"Daily Problem: {p['title']}", f"**{p['title']}** ({p['difficulty']}, {p['platform']})\nTopic: {p['topic']}\nPattern: {pat['name']}")
+                return outcome.done("leetcode_assistant", problem=p["title"], difficulty=p["difficulty"], platform=p["platform"], solved_so_far=stats["solved_total"])
+        return outcome.failed("leetcode_assistant", "No matching daily problem found.")
+
+    if action == "log_result":
+        if not problem:
+            return outcome.failed("leetcode_assistant", "Missing problem title for log_result.")
+        store = LeetCodeProgressStore()
+        res = store.log_result(
+            title=problem,
+            platform=str(params.get("platform") or "LeetCode"),
+            difficulty=str(params.get("difficulty") or "Medium"),
+            topics=params.get("topics") if isinstance(params.get("topics"), list) else ([pattern_name] if pattern_name else []),
+            outcome=str(params.get("outcome") or "solved"),
+            time_minutes=int(params.get("time_minutes") or 0),
+            notes=str(params.get("notes") or ""),
+            hint_level=assistant.context.hint_level,
+        )
+        return outcome.done("leetcode_assistant", **res)
+
+    if action == "progress":
+        store = LeetCodeProgressStore()
+        stats = store.get_stats()
+        _show("DSA Progress", json.dumps(stats, indent=2))
+        return outcome.done("leetcode_assistant", **stats)
+
+    if action == "revise":
+        store = LeetCodeProgressStore()
+        due = store.get_due_revisions()
+        if not due:
+            return outcome.done("leetcode_assistant", due_count=0, message="No problems due for spaced-repetition revision right now.")
+        lines = "\n".join(f"- {d['title']} ({d['difficulty']}, {d['platform']}) — last status: {d['status']}" for d in due[:10])
+        _show("Due for Revision", lines)
+        return outcome.done("leetcode_assistant", due_count=len(due), top_problem=due[0]["title"])
+
+    if action == "quiz":
+        topic = pattern_name or "DSA Patterns"
+        n = int(params.get("n") or 5)
+        qs = [
+            {
+                "question": f"[{topic}] Which pattern fits contiguous subarray sum/length constraints with non-negative numbers?",
+                "options": ["Sliding Window", "Topological Sort", "Trie", "Union-Find"],
+                "answer": "Sliding Window",
+                "note": "Sliding Window maintains a contiguous [l, r] range in O(n).",
+            }
+        ][:n]
+        if player is not None and hasattr(player, "show_quiz"):
+            player.show_quiz(topic, qs)
+        return outcome.done("leetcode_assistant", topic=topic, question_count=len(qs))
+
+    if action == "mock_interview":
+        dur = int(params.get("duration") or 45)
+        p = PATTERNS["sliding_window"]["problems"][1]
+        _show(f"Mock Interview ({dur} min)", f"Problem: **{p['title']}** ({p['difficulty']})\nNo hints until you ask. State your approach and complexity first.")
+        return outcome.done("leetcode_assistant", duration=dur, problem=p["title"])
 
     if action in ("hint", "give_hint", "next_hint"):
-        res = assistant.get_hint(problem_name=problem)
-    elif action in ("approach", "what_approach", "algorithm"):
-        res = assistant.explain_approach(problem_name=problem)
-    elif action in ("debug", "find_mistake", "fix_code", "why_failing"):
-        res = assistant.debug_code(code=code, language=language, problem_name=problem)
-    elif action in ("complexity", "time_complexity", "space_complexity"):
-        res = assistant.explain_complexity(code=code)
-    elif action in ("edge_cases", "test_cases", "another_test_case"):
-        res = assistant.generate_edge_cases()
-    else:
-        res = assistant.get_hint(problem_name=problem)
+        assistant.context.hint_level = min(4, assistant.context.hint_level + 1)
+        lvl = assistant.context.hint_level
+        level_desc = {1: "gentle nudge", 2: "pattern name", 3: "approach outline", 4: "pseudocode"}.get(lvl, "nudge")
+        prompt = f"Give a level-{lvl} ({level_desc}) hint for '{problem or 'this problem'}' without full code."
+        ans = gemini.text(prompt, tier=gemini.SMART) or f"Level {lvl} ({level_desc}): identify the core constraint and data structure."
+        _show(f"Hint Level {lvl}: {problem or 'Problem'}", ans)
+        return outcome.done("leetcode_assistant", hint_level=lvl, summary=ans[:220])
 
-    msg = res.message if hasattr(res, "message") else str(res)
-    if player and hasattr(player, "write_log"):
-        player.write_log(f"[LeetCode] 💡 {msg[:60]}…")
+    if action in ("solve", "review_solution", "approach", "what_approach", "algorithm", "debug", "find_mistake", "fix_code", "why_failing", "complexity", "time_complexity", "space_complexity", "edge_cases", "test_cases", "another_test_case"):
+        prompt = f"Action: {action}\nProblem: {problem}\nLanguage: {language}\nCode:\n{code[:3000]}"
+        ans = gemini.text(prompt, tier=gemini.SMART) or f"Analyzed {action} for {problem or 'problem'}."
+        _show(f"{action.title()}: {problem or 'Solution'}", ans)
+        return outcome.done("leetcode_assistant", action_type=action, summary=ans[:220])
 
-    if hasattr(res, "to_speech_text"):
-        return res.to_speech_text()
-    return msg
+    return outcome.failed("leetcode_assistant", f"Unknown action '{action}'.")
 
 
 TOOL = {
     "name": "leetcode_assistant",
+    "tier": "extra",
+    "permission": "READ_ONLY",
     "description": (
-        "Context-aware LeetCode coding assistant. "
-        "Capabilities: "
-        "- hint: progressive hints without revealing the full solution ('Give me a hint for this problem'). "
-        "- approach: explains possible approaches from brute-force to optimal ('What approach should I use?'). "
-        "- debug: inspects user's code, finds mistakes, and explains failing test cases ('Why is my code failing?', 'Find the mistake in my solution'). "
-        "- complexity: explains time and space complexity ('Explain the time complexity'). "
-        "- edge_cases: generates subtle test cases and edge cases ('Give me another test case'). "
-        "Automatically identifies the active LeetCode problem from the browser window."
+        "LeetCode + HackerRank DSA coach: progressive hints, pattern identification/explanation, "
+        "18-week roadmap, daily problem, quiz, platform I/O conversion, progress & spaced repetition, "
+        "and mock interviews."
     ),
-    "brief": "Context-aware LeetCode mentor: progressive hints, approaches, code debugging, and complexity analysis.",
+    "brief": "LeetCode & HackerRank DSA coach: hints, patterns, roadmap, quiz, progress, mock interview.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "hint | approach | debug | complexity | edge_cases",
+                "enum": [
+                    "hint", "explain_pattern", "identify_pattern", "solve", "review_solution",
+                    "daily_problem", "roadmap", "quiz", "platform_compare", "convert_io",
+                    "log_result", "progress", "revise", "mock_interview",
+                    "approach", "debug", "complexity", "edge_cases",
+                ],
+                "description": "Coaching action to perform.",
             },
-            "problem": {
-                "type": "STRING",
-                "description": "Optional LeetCode problem name or title (e.g. 'Two Sum', 'Valid Anagram'). Automatically detected if omitted.",
-            },
-            "code": {
-                "type": "STRING",
-                "description": "Optional user code snippet to inspect or debug.",
-            },
-            "language": {
-                "type": "STRING",
-                "description": "Programming language (e.g. 'Python3', 'Java', 'C++', 'JavaScript').",
-            },
+            "problem": {"type": "STRING", "description": "Problem title or statement."},
+            "pattern": {"type": "STRING", "description": "Pattern or topic name."},
+            "code": {"type": "STRING", "description": "User code snippet."},
+            "language": {"type": "STRING", "description": "Language (Java, Python3, C++)."},
+            "difficulty": {"type": "STRING", "description": "Easy | Medium | Hard."},
+            "platform": {"type": "STRING", "description": "LeetCode | HackerRank."},
+            "outcome": {"type": "STRING", "description": "solved | stuck | needed_hint | solution_viewed."},
+            "time_minutes": {"type": "INTEGER", "description": "Minutes spent."},
+            "notes": {"type": "STRING", "description": "Optional notes."},
         },
         "required": [],
     },

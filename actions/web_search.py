@@ -421,15 +421,14 @@ def _summarize_webpage(url_or_query: str) -> str:
 
 
 def _open_search_result(url: str) -> str:
-    """Open verified URL in user's default browser."""
-    import webbrowser
-
+    """Open verified URL in JARVIS's browser (Ego space)."""
     clean_url = url.strip()
     if not clean_url.startswith(("http://", "https://")):
         clean_url = f"https://{clean_url}"
     try:
-        webbrowser.open(clean_url)
-        return f"Opened webpage in browser: {clean_url}"
+        from actions.browser import get_browser_provider_manager
+
+        return get_browser_provider_manager().open_url(clean_url, foreground=True, purpose="web_search")
     except Exception as e:
         return f"Failed to open browser for {clean_url}: {e}"
 

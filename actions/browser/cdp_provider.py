@@ -135,6 +135,23 @@ class CDPProvider(BrowserProvider):
     def observe(self, enable_som: bool = False) -> str:
         return self.session_mgr.run_coroutine(self.executor.observe_page(enable_som=enable_som))
 
+    @staticmethod
+    def _match_click_index(lookup: dict, target_text: str) -> Optional[int]:
+        matched_idx = None
+        for idx, elem in lookup.items():
+            fields = (
+                (elem.aria_label or "").lower(),
+                (elem.text or "").lower(),
+                (elem.name or "").lower(),
+                (elem.placeholder or "").lower(),
+            )
+            if target_text in fields:
+                return idx
+            if any(target_text in f for f in fields):
+                if matched_idx is None:
+                    matched_idx = idx
+        return matched_idx
+
     def click(
         self,
         index: Optional[int] = None,
@@ -148,25 +165,44 @@ class CDPProvider(BrowserProvider):
             return "[Error] Provide 'index' or 'text' for click."
 
         lookup = self.distiller.get_current_lookup_map()
-        if not lookup:
+        matched_idx = self._match_click_index(lookup, target_text) if lookup else None
+        if matched_idx is None:
             self.session_mgr.run_coroutine(self.executor.observe_page())
             lookup = self.distiller.get_current_lookup_map()
-
-        matched_idx = None
-        for idx, elem in lookup.items():
-            label = (elem.aria_label or "").lower()
-            txt = (elem.text or "").lower()
-            name = (elem.name or "").lower()
-            if target_text in (label, txt, name):
-                matched_idx = idx
-                break
-            if target_text in label or target_text in txt or target_text in name:
-                if matched_idx is None:
-                    matched_idx = idx
+            matched_idx = self._match_click_index(lookup, target_text)
 
         if matched_idx is not None:
             return self.session_mgr.run_coroutine(self.executor.click_element(matched_idx))
         return f"[Error] Element matching '{target_text}' not found."
+
+    @staticmethod
+    def _match_type_index(lookup: dict, target_field: str) -> Optional[int]:
+        if target_field:
+            partial_idx = None
+            for idx, elem in lookup.items():
+                fields = (
+                    (elem.placeholder or "").lower(),
+                    (elem.aria_label or "").lower(),
+                    (elem.name or "").lower(),
+                    (elem.text or "").lower(),
+                )
+                if target_field in fields:
+                    return idx
+                if any(target_field in f for f in fields):
+                    if partial_idx is None:
+                        partial_idx = idx
+            return partial_idx
+
+        fallback_idx = None
+        input_roles = ("textbox", "input", "textarea", "searchbox", "combobox")
+        for idx, elem in lookup.items():
+            if elem.is_focused:
+                return idx
+            if fallback_idx is None and (
+                (elem.role or "").lower() in input_roles or (elem.tag or "").lower() in ("input", "textarea")
+            ):
+                fallback_idx = idx
+        return fallback_idx
 
     def type_text(
         self,
@@ -181,26 +217,18 @@ class CDPProvider(BrowserProvider):
             )
         target_field = (selector or "").strip().lower()
         lookup = self.distiller.get_current_lookup_map()
-        if not lookup:
+        matched_idx = self._match_type_index(lookup, target_field) if lookup else None
+        if matched_idx is None:
             self.session_mgr.run_coroutine(self.executor.observe_page())
             lookup = self.distiller.get_current_lookup_map()
-
-        matched_idx = None
-        for idx, elem in lookup.items():
-            ph = (elem.placeholder or "").lower()
-            label = (elem.aria_label or "").lower()
-            name = (elem.name or "").lower()
-            if target_field and (target_field in ph or target_field in label or target_field in name):
-                matched_idx = idx
-                break
-            if elem.is_focused or elem.role in ("textbox", "input", "searchbox"):
-                if matched_idx is None:
-                    matched_idx = idx
+            matched_idx = self._match_type_index(lookup, target_field)
 
         if matched_idx is not None:
             return self.session_mgr.run_coroutine(
                 self.executor.input_text(matched_idx, text, press_enter=press_enter)
             )
+        if target_field:
+            return f"[Error] Input field matching '{target_field}' not found."
         return "[Error] Could not locate an active input field for typing."
 
     def press_key(self, key: str) -> str:

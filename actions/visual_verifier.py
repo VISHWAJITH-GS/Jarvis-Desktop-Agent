@@ -702,8 +702,14 @@ def should_auto_verify(action_name: str, parameters: dict) -> bool:
     params = parameters or {}
     sub_act = str(params.get("action") or "").lower().strip()
 
-    # 1. Sending messages
-    if act in ("send_message", "whatsapp_send", "whatsapp"):
+    # WhatsApp verification is DOM-only; never screenshot JARVIS's own window
+    if act in ("whatsapp_send", "whatsapp"):
+        return False
+    if act == "send_message" and str(params.get("platform") or "").lower().strip() in ("", "whatsapp", "wa"):
+        return False
+
+    # 1. Sending messages (non-WhatsApp)
+    if act == "send_message":
         return True
 
     # 2. Writing / editing / saving files

@@ -28,6 +28,7 @@ line-length = 120
 target-version = "py311"
 extend-exclude = [
     "third_party",
+    "vendor_reference",
     "venv",
     ".venv",
     "build",
@@ -76,6 +77,7 @@ omit = [
     "tests/*",
     "scripts/*",
     "third_party/*",
+    "vendor_reference/*",
 ]
 
 [tool.mypy]

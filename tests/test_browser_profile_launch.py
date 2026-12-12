@@ -248,7 +248,7 @@ class TestBrowserProfileLaunch(unittest.TestCase):
         self.assertEqual(f_cdp["category"], "cdp_timeout")
 
     def test_11_gmail_read_only_and_financial_safety(self):
-        """Verify Gmail write actions are forbidden and financial checkout requires HIGH_IMPACT."""
+        """Verify Gmail compose/typing is IMMEDIATE, send/delete requires confirmation, and financial checkout requires HIGH_IMPACT."""
         from core.permissions import ActionPermissionManager, ActionRiskLevel
 
         mgr = ActionPermissionManager()
@@ -260,20 +260,27 @@ class TestBrowserProfileLaunch(unittest.TestCase):
         )
         self.assertEqual(fin_risk, ActionRiskLevel.HIGH_IMPACT)
 
-        # 2. Gmail read-only guard blocks compose/send/delete
+        # 2. Gmail typing into To / Subject / Body is IMMEDIATE (even if text contains 'send')
+        gmail_type_risk = mgr.get_risk_level(
+            "browser_control",
+            {"action": "type", "url": "https://mail.google.com/mail/u/0/", "text": "Please send the report"},
+        )
+        self.assertEqual(gmail_type_risk, ActionRiskLevel.IMMEDIATE)
+
+        # 3. Gmail irreversible send/delete clicks require confirmation (not forbidden)
         gmail_send_risk = mgr.get_risk_level(
             "browser_control",
             {"action": "click", "url": "https://mail.google.com/mail/u/0/", "text": "Send"},
         )
-        self.assertEqual(gmail_send_risk, ActionRiskLevel.FORBIDDEN)
+        self.assertEqual(gmail_send_risk, ActionRiskLevel.CONFIRMATION_REQUIRED)
 
         gmail_del_risk = mgr.get_risk_level(
             "browser_control",
             {"action": "click", "url": "https://mail.google.com/mail/u/0/", "text": "Delete message"},
         )
-        self.assertEqual(gmail_del_risk, ActionRiskLevel.FORBIDDEN)
+        self.assertEqual(gmail_del_risk, ActionRiskLevel.CONFIRMATION_REQUIRED)
 
-        # 3. Reading/observing Gmail is permitted
+        # 4. Reading/observing Gmail is permitted
         gmail_read_risk = mgr.get_risk_level(
             "browser_control",
             {"action": "observe", "url": "https://mail.google.com/mail/u/0/"},

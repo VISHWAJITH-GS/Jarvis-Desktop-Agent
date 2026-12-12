@@ -48,7 +48,13 @@ def page_to_file(parameters: Optional[Dict[str, Any]] = None, player=None, **kwa
         filename_hint = str(params.get("filename") or "").lower()
         format_type = "md" if filename_hint.endswith(".md") else "txt"
 
-    session_mgr = get_browser_session_manager()
+    try:
+        from actions.browser import get_browser_provider_manager
+
+        prov = get_browser_provider_manager().get_active_provider()
+        session_mgr = getattr(prov, "session_mgr", None) or get_browser_session_manager()
+    except Exception:
+        session_mgr = get_browser_session_manager()
 
     # Guard: verify CDP browser connection
     try:

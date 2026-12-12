@@ -140,9 +140,61 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
     if is_destructive_protected(tool, action):
         return RiskTier.HIGH
 
+    # Action-aware starter agent tools (unknown or missing action fails closed to MEDIUM)
+    if tool == "gmail_status":
+        return RiskTier.LOW
+    if tool == "student_briefing":
+        return RiskTier.LOW
+    if tool == "whatsapp_mcp":
+        if action in ("wa_status", "wa_find_contact", "wa_read_messages", "wa_list_chats", "wa_mark_read"):
+            return RiskTier.LOW
+        return RiskTier.MEDIUM
+    if tool == "vscode_operator":
+        if action in ("status", "open", "diagnostics", "code_info"):
+            return RiskTier.LOW
+        if action == "debug":
+            dbg_act = str(params.get("debug_action") or "inspect").strip().lower()
+            return RiskTier.LOW if dbg_act in ("inspect", "breakpoints") else RiskTier.MEDIUM
+        if action == "command":
+            cmd_id = str(params.get("command_id") or "").strip()
+            safe_cmds = {
+                "workbench.action.quickOpen",
+                "editor.action.formatDocument",
+                "workbench.action.files.save",
+                "workbench.action.toggleSidebarVisibility",
+                "workbench.action.showCommands",
+                "workbench.action.problems.focus",
+            }
+            return RiskTier.LOW if cmd_id in safe_cmds else RiskTier.HIGH
+        return RiskTier.MEDIUM
+    if tool == "notes_manager":
+        if action in (
+            "list",
+            "search",
+            "today",
+            "note_list",
+            "note_search",
+            "note_today",
+            "scratchpad_list",
+            "scratchpad_search",
+        ):
+            return RiskTier.LOW
+        return RiskTier.MEDIUM
+    if tool == "reminder":
+        if action in ("list", "check"):
+            return RiskTier.LOW
+        return RiskTier.MEDIUM
+    if tool == "computer_settings":
+        if action in ("shutdown", "restart", "reboot", "hibernate", "sleep", "power_off", "delete", "format", "reset"):
+            return RiskTier.HIGH
+        if action == "status" or action.startswith("get_") or action.endswith("_status") or action in ("disk_usage", "info"):
+            return RiskTier.LOW
+        return RiskTier.MEDIUM
+
     # 1. Status / read / inspect / list actions -> strictly LOW
     READ_ONLY_TOOLS = {
         "web_search",
+        "deep_research",
         "system_status",
         "recall_memory",
         "save_memory",
@@ -163,6 +215,9 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
         "whatsapp_list_unread",
         "copy_page_text_to_clipboard",
         "page_to_file",
+        "google_calendar",
+        "google_tasks",
+        "gmail_readonly",
     }
     if tool in READ_ONLY_TOOLS:
         return RiskTier.LOW

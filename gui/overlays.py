@@ -1234,17 +1234,23 @@ class AudioDeviceOverlay(_HudOverlay):
             self._profile_lbl.hide()
 
     def _apply(self):
+        from core.audio_devices import is_bluetooth_device
         from memory.config_manager import (
             save_input_device,
             save_output_device,
             save_audio_input_mode,
             save_allow_bluetooth_mic,
+            save_bt_mic_policy,
+            save_input_device_explicit,
         )
 
         new_in = self._in_box.currentData() or ""
         new_out = self._out_box.currentData() or ""
         save_input_device(new_in)
         save_output_device(new_out)
+        save_input_device_explicit(bool(new_in and is_bluetooth_device(new_in)))
+        if hasattr(self, "_bt_policy_box"):
+            save_bt_mic_policy(self._bt_policy_box.currentData() or "auto")
         if hasattr(self, "_routing_box"):
             new_mode = self._routing_box.currentData() or "auto_hybrid"
             save_audio_routing_mode(new_mode)

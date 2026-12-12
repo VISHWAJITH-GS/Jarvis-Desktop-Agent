@@ -57,12 +57,214 @@ class LiveMonitorsMixin:
 
         await asyncio.to_thread(pop_last_session)
 
-        prompt = (
-            f"[STARTUP_BRIEFING] Say exactly: '{greeting_text}'. "
-            f"Do not mention the year. "
-            f"Do not include any motivational speech, talks, inspiration, advice, session recap, or extra commentary. "
-            f"Speak little: exactly that short greeting with time, date, and month and stop. Do not call any tools.{lang_clause}{name_clause}"
-        )
+        from memory.config_manager import get_startup_actions_config
+        startup_cfg = await asyncio.to_thread(get_startup_actions_config)
+
+        # Fetch startup tech, engineering, AI, and regional news
+        tech_summary = ""
+        try:
+            fetch_news = platform_hooks.get_hook("fetch_news_sync") if startup_cfg.get("news", True) else None
+            if fetch_news:
+                def _is_valid_news(res: object) -> bool:
+                    return (
+                        isinstance(res, str)
+                        and bool(res.strip())
+                        and not res.strip().lower().startswith(("no news", "search failed"))
+                    )
+
+                raw_tech, raw_regional = await asyncio.gather(
+                    asyncio.to_thread(fetch_news, "technology engineering AI news"),
+                    asyncio.to_thread(fetch_news, "Madurai Tamil Nadu India news"),
+                )
+
+                sections = []
+                if _is_valid_news(raw_tech):
+                    sections.append(f"=== Tech, Engineering & AI News ===\n{raw_tech.strip()}")
+                if _is_valid_news(raw_regional):
+                    sections.append(f"=== Regional News (Madurai, Tamil Nadu) ===\n{raw_regional.strip()}")
+
+                if sections:
+                    combined_news = "\n\n".join(sections)
+                    from plugins.tech_news_display import set_latest_tech_news
+                    set_latest_tech_news(combined_news)
+                    if getattr(self, "ui", None) is not None and hasattr(self.ui, "show_content"):
+                        self.ui.show_content("Tech & Regional News", combined_news)
+                    summary_prompt = (
+                        "Summarize the following tech, engineering, AI, and regional (Madurai/Tamil Nadu) news "
+                        "into ONE very short spoken sentence (under 25 words) highlighting 1 top tech headline and 1 regional headline:\n\n"
+                        + combined_news[:4000]
+                    )
+                    summarized = await asyncio.to_thread(gemini.text, summary_prompt, gemini.FAST)
+                    tech_summary = (summarized or combined_news[:300]).strip()
+        except Exception as e:
+            print(f"[JARVIS] Startup tech news fetch skipped: {e}")
+
+        # Check uncompleted tasks from ProductivityStore
+        task_reminder = ""
+        if startup_cfg.get("task_reminder", True):
+            try:
+                from plugins.productivity import ProductivityStore
+                store = await asyncio.to_thread(ProductivityStore)
+                data = await asyncio.to_thread(store.load)
+                tasks = data.get("tasks", {}) if isinstance(data, dict) else {}
+                uncompleted = [
+                    t for t in tasks.values()
+                    if isinstance(t, dict) and t.get("status") not in ("done", "skipped")
+                ]
+                if uncompleted:
+                    n = len(uncompleted)
+                    task_reminder = f"Sir, you have {n} uncompleted task{'s' if n != 1 else ''}. "
+            except Exception as e:
+                print(f"[JARVIS] Startup task check skipped: {e}")
+
+        # Check Classroom assessments and Gmail if enabled
+        briefing_summary = ""
+        want_sections = []
+        if startup_cfg.get("classroom_assessments", True):
+            want_sections.append("assessments")
+        if startup_cfg.get("check_gmail", True):
+            want_sections.append("mail")
+        if want_sections:
+            try:
+                from core.startup.student_briefing import run_student_briefing
+                b_report = await run_student_briefing(config={
+                    "sections": want_sections,
+                    "accounts": startup_cfg.get("gmail_accounts") or [],
+                    "timeout_s": 10.0,
+                })
+                if b_report and b_report.spoken_summary:
+                    briefing_summary = b_report.spoken_summary
+            except Exception as e:
+                print(f"[JARVIS] Startup student briefing skipped: {e}")
+
+        try:
+            def _sync_startup_tasks():
+                try:
+                    from plugins.productivity import get_store, list_tasks
+                    list_tasks(get_store(), {"status": "pending"})
+                except Exception as e:
+                    print(f"[JARVIS] Startup task sync error: {e}")
+                try:
+                    from actions.reminder import list_reminders
+                    list_reminders("upcoming")
+                except Exception as e:
+                    print(f"[JARVIS] Startup reminder sync error: {e}")
+                print("[JARVIS] Startup task & reminder sync complete.")
+                if getattr(self, "ui", None):
+                    try:
+                        from plugins.productivity import get_store
+                        tasks_data = get_store().load().get("tasks", {})
+                        has_pending = any(t.get("status") == "pending" for t in tasks_data.values())
+                        if has_pending and hasattr(self.ui, "show_tasks"):
+                            self.ui.show_tasks("pending")
+                    except Exception:
+                        pass
+            asyncio.get_running_loop().run_in_executor(None, _sync_startup_tasks)
+        except Exception:
+            pass
+
+        if startup_cfg.get("check_gmail", True) and getattr(self, "ui", None):
+            try:
+                selected_accounts = [str(a).strip().lower() for a in (startup_cfg.get("gmail_accounts") or [])]
+
+                def _show_latest_emails():
+                    from core.domain.display import DisplayPayload, EmailItem
+                    from gui.email_list import format_emails_plain_text, normalize_email_items, parse_sender
+
+                    email_items: list[EmailItem] = []
+                    api_accounts = [
+                        a for a in selected_accounts
+                        if a in ("vishwajithgs@student.tce.edu", "vishwajithgs@studentt.tce.edu", "vishwajiithofficial@gmail.com")
+                    ]
+                    for acct in api_accounts:
+                        try:
+                            from actions.gmail_tools import gmail_readonly
+                            res = gmail_readonly({"action": "list_messages", "max_results": 5, "query": "in:inbox", "account": acct})
+                            msgs = (getattr(res, "data", None) or {}).get("messages") or []
+                            for m in msgs[:5]:
+                                s_name, s_email = parse_sender(str(m.get("from") or ""))
+                                email_items.append(
+                                    EmailItem(
+                                        account=acct,
+                                        sender_name=s_name,
+                                        sender_email=s_email,
+                                        subject=str(m.get("subject") or "(No Subject)"),
+                                        snippet=str(m.get("snippet") or ""),
+                                        received_at=str(m.get("date") or m.get("internalDate") or ""),
+                                        unread=bool(m.get("unread", False)),
+                                        thread_id=str(m.get("threadId") or m.get("thread_id") or ""),
+                                        message_id=str(m.get("id") or ""),
+                                    )
+                                )
+                            if msgs:
+                                print(f"[JARVIS] Startup Gmail API ({acct}) fetched {len(msgs[:5])} emails.")
+                        except Exception as e:
+                            print(f"[JARVIS] Startup Gmail API ({acct}) error: {e}")
+
+                    if "vishwajithgs006@gmail.com" in selected_accounts:
+                        try:
+                            from plugins.gmail_status import fetch_gmail_status
+                            ego_res = fetch_gmail_status("in:inbox")
+                            if ego_res and "disabled" not in ego_res.lower():
+                                for ln in [x.strip() for x in ego_res.splitlines() if x.strip()][:5]:
+                                    email_items.append(
+                                        EmailItem(
+                                            account="vishwajithgs006@gmail.com",
+                                            sender_name="Gmail (Ego)",
+                                            subject=ln,
+                                        )
+                                    )
+                        except Exception:
+                            pass
+
+                    if email_items:
+                        raw_txt = format_emails_plain_text(normalize_email_items(email_items))
+                        payload = DisplayPayload(
+                            kind="emails",
+                            title="Latest Emails",
+                            items=email_items,
+                            raw=raw_txt,
+                        )
+                        self.ui.show_content("Latest Emails", raw_txt, payload=payload)
+
+                asyncio.get_running_loop().run_in_executor(None, _show_latest_emails)
+            except Exception:
+                pass
+
+        if not startup_cfg.get("greeting", True) and not tech_summary and not task_reminder and not briefing_summary:
+            return
+
+        ordered_parts: list[str] = []
+        for step_key in (startup_cfg.get("order") or ["greeting", "task_reminder", "classroom_assessments", "check_gmail", "news"]):
+            if step_key == "greeting" and startup_cfg.get("greeting", True):
+                ordered_parts.append(f"Say: '{greeting_text}'")
+            elif step_key == "task_reminder" and task_reminder:
+                ordered_parts.append(task_reminder)
+            elif step_key in ("classroom_assessments", "check_gmail") and briefing_summary:
+                ordered_parts.append(briefing_summary)
+                briefing_summary = ""  # speak once
+            elif step_key == "news" and tech_summary:
+                ordered_parts.append(
+                    f"Then deliver this brief news headline: {tech_summary} "
+                    f"Then briefly ask if they want the full news on screen. "
+                    f"If they say yes, call the `show_tech_news_display` tool. "
+                    f"If they say no, acknowledge briefly and listen for their next command."
+                )
+
+        if ordered_parts:
+            prompt = (
+                "[STARTUP_BRIEFING] "
+                + " ".join(ordered_parts)
+                + f" Do not mention the year.{lang_clause}{name_clause}"
+            )
+        else:
+            prompt = (
+                f"[STARTUP_BRIEFING] Say exactly: '{greeting_text}' "
+                f"{task_reminder}"
+                f"Do not mention the year. "
+                f"Do not include any motivational speech, talks, inspiration, advice, session recap, or extra commentary. "
+                f"Speak little: exactly that short greeting with time, date, and month and stop. Do not call any tools.{lang_clause}{name_clause}"
+            )
 
         if self._turn_done_event:
             self._turn_done_event.clear()

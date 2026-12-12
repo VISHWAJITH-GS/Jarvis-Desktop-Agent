@@ -78,6 +78,11 @@ PERMISSION_LEVELS = {READ_ONLY, NORMAL, SENSITIVE, DESTRUCTIVE, FORBIDDEN}
 ACTION_PERMISSIONS: dict[str, str] = {
     # Read-only tools (Immediate)
     "web_search": READ_ONLY,
+    "history": READ_ONLY,
+    "learned_skills": NORMAL,
+    "scheduler": NORMAL,
+    "create_interactive_display": NORMAL,
+    "update_interactive_display": NORMAL,
     "system_status": READ_ONLY,
     "recall_memory": READ_ONLY,
     "file_processor": READ_ONLY,
@@ -159,6 +164,9 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "whatsapp_send_file": SENSITIVE,
     "gmail_search": READ_ONLY,
     "gmail_read": READ_ONLY,
+    "gmail_readonly": READ_ONLY,
+    "google_calendar": READ_ONLY,
+    "google_tasks": READ_ONLY,
     "gmail_draft": NORMAL,
     "gmail_send": SENSITIVE,
     "gmail_reply": SENSITIVE,
@@ -169,7 +177,7 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "spotify_now_playing": READ_ONLY,
     "spotify_volume": NORMAL,
     "spotify_like": NORMAL,
-    "spotify_playlist": NORMAL,
+    "spotify_playlist": SENSITIVE,
     "chatgpt_ask": SENSITIVE,
     "chatgpt_continue": SENSITIVE,
     "chatgpt_read_last": READ_ONLY,
@@ -1484,19 +1492,15 @@ class ActionPermissionManager:
                 if any(k in target_url for k in financial_keywords):
                     return ActionRiskLevel.HIGH_IMPACT
 
-                # Per-site read-only guards: Gmail read-only
+                # Per-site guard for Gmail: allow composing/typing/replying freely,
+                # and require confirmation only for irreversible send/delete clicks.
                 if "mail.google.com" in target_url:
+                    if sub_act in ("type", "input", "smart_type", "fill_form", "observe", "get_elements", "get_text", "read", "inspect"):
+                        return ActionRiskLevel.IMMEDIATE
                     text_param = str(params.get("text") or params.get("description") or "").lower()
-                    blocked_gmail = ("send", "reply", "forward", "delete", "archive", "move", "compose")
-                    if any(w in text_param for w in blocked_gmail) or sub_act in (
-                        "send",
-                        "reply",
-                        "forward",
-                        "delete",
-                        "archive",
-                        "move",
-                    ):
-                        return ActionRiskLevel.FORBIDDEN
+                    irreversible_gmail = ("send", "delete")
+                    if any(w in text_param for w in irreversible_gmail) or sub_act in ("send", "delete"):
+                        return ActionRiskLevel.CONFIRMATION_REQUIRED
 
             if act in ("whatsapp_send", "whatsapp"):
                 return ActionRiskLevel.CONFIRMATION_REQUIRED

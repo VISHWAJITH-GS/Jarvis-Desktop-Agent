@@ -1160,11 +1160,20 @@ class AudioManager:
             self._preferred_input = matched
             if persist:
                 try:
-                    from memory.config_manager import save_input_device
+                    from memory.config_manager import save_input_device, save_input_device_explicit
 
                     save_input_device(matched)
+                    save_input_device_explicit(bool(matched and audio_devices.is_bluetooth_device(matched)))
                 except Exception as exc:
                     logger.warning("[AudioManager] Could not persist input device: %s", exc)
+
+            # Switching from a Bluetooth mic back to a built-in/non-BT mic (user-persisted):
+            # reopen the output stream so the OS returns from HFP to A2DP stereo.
+            if persist and prev_in and audio_devices.is_bluetooth_device(prev_in) and not audio_devices.is_bluetooth_device(matched):
+                if self._out_stream is not None:
+                    cur_out = self._preferred_output or self._active_output_name
+                    self._close_output_locked()
+                    self._open_output_locked(cur_out, reason="restore_a2dp")
 
             self._update_bluetooth_presence()
             with self._state_lock:
@@ -1470,9 +1479,20 @@ class AudioManager:
 
             if bt_added and not target_out:
                 target_out = cur_out[1] or bt_added[0]
-            if bt_added and not target_in:
-                # If Windows switched default input to Bluetooth too, follow Windows default
-                target_in = cur_in[1] or ""
+
+            # Apply Bluetooth-aware mic routing policy when a Bluetooth device
+            # connects or becomes the OS default input, so it does not hijack
+            # input onto HFP unless the user explicitly chose it.
+            if bt_added or (default_in_changed and cur_in[1] and audio_devices.is_bluetooth_device(cur_in[1])):
+                try:
+                    import memory.config_manager as _cm
+
+                    choice = audio_devices.resolve_input_device(_cm)
+                    if choice.device:
+                        target_in = choice.device
+                except Exception:
+                    if not target_in:
+                        target_in = audio_devices.find_builtin_mic() or cur_in[1] or ""
 
             reason = (
                 "bluetooth_connect"
