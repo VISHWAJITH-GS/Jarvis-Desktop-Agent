@@ -2326,10 +2326,10 @@ def is_phone_link_feature_enabled(group: str) -> bool:
 
 _STARTUP_ACTION_DEFAULTS = {
     "greeting": True,
-    "news": True,
+    "news": False,
     "task_reminder": True,
-    "classroom_assessments": True,
-    "check_gmail": True,
+    "classroom_assessments": False,
+    "check_gmail": False,
     "gmail_accounts": ["vishwajithgs006@gmail.com", "vishwajithgs@student.tce.edu", "vishwajiithofficial@gmail.com"],
     "order": ["greeting", "task_reminder", "classroom_assessments", "check_gmail", "news"],
 }

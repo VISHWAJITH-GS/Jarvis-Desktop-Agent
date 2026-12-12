@@ -304,6 +304,21 @@ class AntigravityWatcher:
 class WatcherManager:
     """Central service managing background watchers and injecting proactive voice alerts."""
 
+    _instance: Optional["WatcherManager"] = None
+    _inst_lock = threading.Lock()
+
+    @classmethod
+    def get_instance(cls, player: Any = None, live_session: Any = None) -> "WatcherManager":
+        with cls._inst_lock:
+            if cls._instance is None:
+                cls._instance = cls(live_session=live_session, player=player)
+            else:
+                if player is not None:
+                    cls._instance.player = player
+                if live_session is not None:
+                    cls._instance.live_session = live_session
+            return cls._instance
+
     def __init__(self, live_session: Any = None, player: Any = None):
         self.live_session = live_session
         self.player = player
@@ -338,6 +353,23 @@ class WatcherManager:
         self.antigravity_watcher.stop()
         self.update_hud_badge()
         return "Antigravity task watcher stopped."
+
+    # ── Dict-returning wrappers expected by tool_dispatcher ──────────────────
+    def watch_contact_messages(self, contact_name: str, app_filter: Optional[List[str]] = None, one_shot: bool = True) -> dict:
+        msg = self.watch_contact(contact_name, app_filter=app_filter, one_shot=one_shot)
+        return {"status": "done", "message": msg, "contact": contact_name}
+
+    def stop_watching_contact(self, contact_name: str) -> dict:
+        msg = self.unwatch_contact(contact_name)
+        return {"status": "done", "message": msg, "contact": contact_name}
+
+    def watch_antigravity_task(self, workspace_hint: str = "") -> dict:
+        msg = self.watch_antigravity()
+        return {"status": "done", "message": msg, "workspace_hint": workspace_hint}
+
+    def stop_watching_antigravity(self) -> dict:
+        msg = self.stop_antigravity_watch()
+        return {"status": "done", "message": msg}
 
     def _handle_contact_alert(self, alert: ContactMessageAlert) -> None:
         self.update_hud_badge()

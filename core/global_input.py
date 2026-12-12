@@ -271,19 +271,118 @@ class GlobalInputController:
                 )
                 return True
 
-            # Non-Windows safe fallback: try pynput first, then keyboard.
+            # Linux X11 zero-dep fallback via libX11.so.6, then pynput/keyboard
+            if self._start_x11_poll():
+                return True
             if self._start_pynput():
                 return True
             if self._start_keyboard_lib():
                 return True
 
-            logger.warning(
-                "[GlobalInput] No global hotkey backend available on %s "
-                "(install 'pynput' or 'keyboard' for system-wide shortcuts).",
-                platform.system(),
-            )
+            logger.info("[GlobalInput] No global hotkey backend available on Linux (DISPLAY not set).")
             self._backend = "none"
             return False
+
+    def _start_x11_poll(self) -> bool:
+        import ctypes
+        import os
+
+        if not os.environ.get("DISPLAY"):
+            return False
+        try:
+            x11 = ctypes.CDLL("libX11.so.6")
+            x11.XOpenDisplay.restype = ctypes.c_void_p
+            x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+            x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+            x11.XStringToKeysym.restype = ctypes.c_ulong
+            x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            x11.XKeysymToKeycode.restype = ctypes.c_uint
+            x11.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_char * 32]
+            disp = x11.XOpenDisplay(None)
+            if not disp:
+                return False
+            x11.XCloseDisplay(disp)
+        except Exception:
+            return False
+
+        self._backend = "x11_poll"
+        self._thread = threading.Thread(
+            target=self._x11_monitor_loop,
+            args=(x11,),
+            name="jarvis-global-input-x11",
+            daemon=True,
+        )
+        self._thread.start()
+        logger.info("[GlobalInput] Started X11 global hotkey listener.")
+        return True
+
+    def _x11_monitor_loop(self, x11: Any) -> None:
+        import ctypes
+
+        disp = x11.XOpenDisplay(None)
+        if not disp:
+            return
+        _XSYM = {
+            "ctrl": (0xFFE3, 0xFFE4),
+            "control": (0xFFE3, 0xFFE4),
+            "shift": (0xFFE1, 0xFFE2),
+            "alt": (0xFFE9, 0xFFEA),
+            "menu": (0xFFE9, 0xFFEA),
+            "space": (0x0020,),
+            "backspace": (0xFF08,),
+            "esc": (0xFF1B,),
+            "escape": (0xFF1B,),
+            "enter": (0xFF0D,),
+            "return": (0xFF0D,),
+        }
+        for c in range(ord("a"), ord("z") + 1):
+            _XSYM[chr(c)] = (c,)
+        for d in range(10):
+            _XSYM[str(d)] = (ord(str(d)),)
+
+        def _compile(chord_name: str) -> list[list[int]]:
+            tokens = _normalize_chord_tokens(chord_name)
+            return [
+                [x11.XKeysymToKeycode(disp, s) for s in _XSYM[t]]
+                for t in tokens
+                if t in _XSYM
+            ]
+
+        def _is_down(raw: bytes, kcs: list[list[int]]) -> bool:
+            return bool(kcs) and all(
+                any(kc > 0 and (raw[kc >> 3] & (1 << (kc & 7))) for kc in grp)
+                for grp in kcs
+            )
+
+        try:
+            keymap = (ctypes.c_char * 32)()
+            prev_l = prev_f = prev_e = False
+            while not self._stop_event.is_set():
+                try:
+                    x11.XQueryKeymap(disp, keymap)
+                    raw = bytes(keymap)
+                    c_l = _compile(self._listening_chord_name)
+                    c_f = _compile(self._force_listening_chord_name)
+                    c_e = _compile(self._emergency_chord_name)
+                    now_l = _is_down(raw, c_l)
+                    now_f = _is_down(raw, c_f)
+                    now_e = _is_down(raw, c_e)
+                    if now_l and not prev_l:
+                        self._fire_callback(self._on_toggle_listening, "toggle_listening")
+                    if now_f and not prev_f:
+                        self._fire_callback(self._on_force_listening, "force_listening")
+                    if now_e and not prev_e:
+                        self._fire_callback(self._on_emergency_stop, "emergency_stop")
+                    prev_l, prev_f, prev_e = now_l, now_f, now_e
+                except Exception:
+                    break
+                self._stop_event.wait(0.05)  # 20 Hz
+        finally:
+            try:
+                x11.XCloseDisplay(disp)
+            except Exception:
+                pass
 
     def stop(self) -> None:
         """Stop the global input listener cleanly without leaking hooks."""
