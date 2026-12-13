@@ -119,13 +119,21 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
         # Default when nothing is specified: do task in background in ego
         foreground = False
 
-    if raw_prov in ("chrome", "cdp"):
+    if raw_prov in ("chrome", "cdp", "brave"):
         provider = prov_mgr.get_provider("chrome")
     elif raw_prov == "ego":
-        provider = prov_mgr.get_provider("ego")
+        import shutil
+        if shutil.which("ego-browser"):
+            provider = prov_mgr.get_provider("ego")
+        else:
+            provider = prov_mgr.get_provider("chrome")
     else:
-        # If nothing is specified, default strictly to ego
-        provider = prov_mgr.get_provider("ego")
+        import shutil
+        pref = config_manager.get_browser_provider_config().get("preferred", "chrome")
+        if pref == "ego" and shutil.which("ego-browser"):
+            provider = prov_mgr.get_provider("ego")
+        else:
+            provider = prov_mgr.get_provider("chrome")
 
     if getattr(provider, "name", "") == "ego":
         if hasattr(provider, "is_foreground"):

@@ -604,9 +604,8 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
     matches = appidentity.running(app_name)
 
     if not matches:
-        # Before failing, if on Windows and linux_uia is available, try closing window by title/name directly
-        # (useful for UWP apps or apps where process name doesn't match spoken name)
-        if is_windows and linux_uia.is_available():
+        # Before failing, if linux_uia is available, try closing window by title/name directly
+        if linux_uia.is_available():
             uia_res = linux_uia.close_window(app_name)
             if uia_res.get("status") == "success" or uia_res.get("verified"):
                 return outcome.done("close_app", app=app_name, closed=app_name, verified=True)

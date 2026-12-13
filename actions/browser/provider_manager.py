@@ -78,7 +78,9 @@ class BrowserProviderManager:
         """Retrieve a specific provider by name."""
         target = (name or self._active_provider_name or "ego").lower()
         if target in ("edge", "msedge"):
-            raise RuntimeError("Microsoft Edge is disabled. Jarvis is restricted to only Ego and Chrome.")
+            raise RuntimeError("Microsoft Edge is disabled. Jarvis is restricted to Brave.")
+        if target == "brave":
+            target = "chrome"
         if target in self._providers:
             return self._providers[target]
         if "ego" in self._providers:
@@ -172,7 +174,9 @@ class BrowserProviderManager:
         """Explicitly switch active browser provider (sets manual mode)."""
         clean = name.strip().lower()
         if clean in ("edge", "msedge"):
-            return "Microsoft Edge is disabled. Jarvis is configured to only use Ego or Chrome."
+            return "Microsoft Edge is disabled. Jarvis is restricted to Brave."
+        if clean == "brave":
+            clean = "chrome"
         if clean not in self._providers and clean not in ("auto", "ego", "chrome", "cdp"):
             return f"Invalid provider '{name}'. Available: auto, ego, chrome."
 
@@ -235,7 +239,9 @@ class BrowserProviderManager:
 
         req_prov = (provider or "").strip().lower()
         if req_prov in ("edge", "msedge"):
-            return outcome.failed("open_url", "Microsoft Edge is disabled. Jarvis only uses Ego or Chrome.")
+            return outcome.failed("open_url", "Microsoft Edge is disabled. Jarvis only uses Brave.")
+        if req_prov == "brave":
+            req_prov = "chrome"
 
         explicit_allowed = config_manager.get_explicit_allowed_browser()
         if explicit_allowed:

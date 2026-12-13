@@ -25,6 +25,7 @@ logger = logging.getLogger("browser_session")
 DEFAULT_CHROME_PORT = 9222
 DEFAULT_EDGE_PORT = 9223
 DEFAULT_CDP_PORTS = {
+    "brave": DEFAULT_CHROME_PORT,
     "chrome": DEFAULT_CHROME_PORT,
     "edge": DEFAULT_EDGE_PORT,
 }
@@ -40,37 +41,41 @@ def get_default_cdp_url(engine: str = "chrome") -> str:
     return f"http://127.0.0.1:{port}"
 
 
-def locate_browser_executable(engine: str = "chrome") -> str:
-    """Locate Chrome executable per operating system, raising a clear error if not installed."""
+def locate_browser_executable(engine: str = "brave") -> str:
+    """Locate Brave browser executable per operating system, raising a clear error if not installed."""
     import platform
     import shutil
     from pathlib import Path
 
-    eng = (engine or "chrome").lower().strip()
+    eng = (engine or "brave").lower().strip()
     if eng in ("edge", "msedge"):
-        raise RuntimeError("Microsoft Edge is disabled. Jarvis is restricted to only Google Chrome and Ego.")
+        raise RuntimeError("Microsoft Edge is disabled. Jarvis is restricted to Brave browser.")
 
     sys_name = platform.system()
 
     candidates: list[str] = []
     if sys_name == "Windows":
         candidates = [
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"),
         ]
     elif sys_name == "Darwin":
         candidates = [
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
         ]
     else:
         candidates = [
-            "/usr/bin/google-chrome",
-            "/usr/bin/google-chrome-stable",
-            "/usr/bin/chromium-browser",
-            "/usr/bin/chromium",
+            "/usr/bin/brave-browser",
+            "/usr/bin/brave-browser-stable",
+            "/opt/brave.com/brave/brave-browser",
+            "/usr/bin/brave",
         ]
-    which_path = shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
+    which_path = (
+        shutil.which("brave-browser")
+        or shutil.which("brave-browser-stable")
+        or shutil.which("brave")
+    )
     if which_path:
         candidates.insert(0, which_path)
 
@@ -80,7 +85,7 @@ def locate_browser_executable(engine: str = "chrome") -> str:
 
     raise RuntimeError(
         f"Could not locate executable for browser engine '{eng}'. "
-        f"Please verify that Google Chrome is installed on this machine, "
+        f"Please verify that Brave Browser is installed on this machine, "
         f"or update 'browser_engine' in your configuration."
     )
 

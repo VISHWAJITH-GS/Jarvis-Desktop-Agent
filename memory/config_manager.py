@@ -1710,12 +1710,12 @@ def save_providers(
 
 
 # ── Browser Engine & Dedicated Profile Directory ──────────────────────────────
-DEFAULT_BROWSER_ENGINE = "chrome"
-VALID_BROWSER_ENGINES = ("chrome",)
+DEFAULT_BROWSER_ENGINE = "brave"
+VALID_BROWSER_ENGINES = ("brave",)
 
 
 def get_browser_engine() -> str:
-    """Return the configured browser engine (always 'chrome', Edge is disallowed)."""
+    """Return the configured browser engine (always 'brave')."""
     val = load_api_keys().get("browser_engine")
     if isinstance(val, str):
         v = val.strip().lower()
@@ -1725,24 +1725,24 @@ def get_browser_engine() -> str:
 
 
 def save_browser_engine(engine: str) -> None:
-    """Persist browser engine selection ('chrome'). Edge is disabled."""
+    """Persist browser engine selection ('brave')."""
     e = str(engine or "").strip().lower()
     _save_flag("browser_engine", e if e in VALID_BROWSER_ENGINES else DEFAULT_BROWSER_ENGINE)
 
 
-# ── Hybrid Browser Provider Configuration (Ego Lite + Chrome) ─────────────────
-DEFAULT_BROWSER_PROVIDER = "ego"
+# ── Hybrid Browser Provider Configuration (Brave CDP) ─────────────────────────
+DEFAULT_BROWSER_PROVIDER = "chrome"
 DEFAULT_BROWSER_FALLBACK = "chrome"
-VALID_BROWSER_PROVIDERS = ("ego", "chrome", "cdp")
+VALID_BROWSER_PROVIDERS = ("ego", "chrome", "cdp", "brave")
 VALID_BROWSER_MODES = ("auto", "manual")
-VALID_ALLOWED_BROWSERS = ("ego", "chrome")
+VALID_ALLOWED_BROWSERS = ("ego", "chrome", "brave")
 
 
 def _normalize_allowed_browser(value: Any) -> Optional[str]:
     if not isinstance(value, str):
         return None
     v = value.strip().lower()
-    if v == "cdp":
+    if v in ("cdp", "brave"):
         v = "chrome"
     if v in VALID_ALLOWED_BROWSERS:
         return v
@@ -1887,7 +1887,14 @@ def get_default_browser_profile_dir(engine: Optional[str] = None) -> Path:
     eng = (engine or get_browser_engine()).lower()
     sys_name = platform.system()
 
-    if eng == "edge":
+    if eng == "brave":
+        if sys_name == "Windows":
+            return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "BraveSoftware" / "Brave-Browser" / "JarvisProfile"
+        elif sys_name == "Darwin":
+            return Path.home() / "Library" / "Application Support" / "BraveSoftware" / "Brave-Browser-Jarvis"
+        else:
+            return Path.home() / ".config" / "BraveSoftware" / "Brave-Browser-Jarvis"
+    elif eng == "edge":
         if sys_name == "Windows":
             return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Microsoft" / "Edge" / "JarvisProfile"
         elif sys_name == "Darwin":
@@ -1908,7 +1915,14 @@ def get_system_default_data_dirs(engine: Optional[str] = None) -> list[Path]:
     eng = (engine or get_browser_engine()).lower()
     sys_name = platform.system()
     dirs = []
-    if eng == "edge":
+    if eng == "brave":
+        if sys_name == "Windows":
+            dirs.append(Path(os.environ.get("LOCALAPPDATA", "")) / "BraveSoftware" / "Brave-Browser" / "User Data")
+        elif sys_name == "Darwin":
+            dirs.append(Path.home() / "Library" / "Application Support" / "BraveSoftware" / "Brave-Browser")
+        else:
+            dirs.append(Path.home() / ".config" / "BraveSoftware" / "Brave-Browser")
+    elif eng == "edge":
         if sys_name == "Windows":
             dirs.append(Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Edge" / "User Data")
         elif sys_name == "Darwin":

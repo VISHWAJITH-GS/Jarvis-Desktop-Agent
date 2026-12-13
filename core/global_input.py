@@ -209,7 +209,7 @@ class GlobalInputController:
 
     @property
     def is_running(self) -> bool:
-        if self._backend == "windows_poll":
+        if self._backend in ("windows_poll", "x11_poll"):
             return self._thread is not None and self._thread.is_alive()
         if self._backend == "pynput":
             return self._pynput_listener is not None and bool(getattr(self._pynput_listener, "running", False))
@@ -357,27 +357,48 @@ class GlobalInputController:
 
         try:
             keymap = (ctypes.c_char * 32)()
-            prev_l = prev_f = prev_e = False
+            period = 1.0 / max(10.0, self._poll_hz)
             while not self._stop_event.is_set():
                 try:
+                    with self._lock:
+                        mute_chord_name = self._listening_chord_name
+                        force_chord_name = self._emergency_chord_name
+
                     x11.XQueryKeymap(disp, keymap)
                     raw = bytes(keymap)
-                    c_l = _compile(self._listening_chord_name)
-                    c_f = _compile(self._force_listening_chord_name)
-                    c_e = _compile(self._emergency_chord_name)
-                    now_l = _is_down(raw, c_l)
-                    now_f = _is_down(raw, c_f)
-                    now_e = _is_down(raw, c_e)
-                    if now_l and not prev_l:
-                        self._fire_callback(self._on_toggle_listening, "toggle_listening")
-                    if now_f and not prev_f:
-                        self._fire_callback(self._on_force_listening, "force_listening")
-                    if now_e and not prev_e:
-                        self._fire_callback(self._on_emergency_stop, "emergency_stop")
-                    prev_l, prev_f, prev_e = now_l, now_f, now_e
-                except Exception:
-                    break
-                self._stop_event.wait(0.05)  # 20 Hz
+
+                    c_mute = _compile(mute_chord_name)
+                    if len(c_mute) >= 2:
+                        mute_down = _is_down(raw, c_mute)
+                        now = time.monotonic()
+                        if mute_down:
+                            if not self._listening_latched:
+                                if self._listening_down_time == 0.0:
+                                    self._listening_down_time = now
+                                elif now - self._listening_down_time >= 0.04:
+                                    self._listening_latched = True
+                                    self._dispatch(self.on_toggle_mute, "Global Toggle Mute")
+                        else:
+                            self._listening_latched = False
+                            self._listening_down_time = 0.0
+
+                    c_force = _compile(force_chord_name)
+                    if len(c_force) >= 1:
+                        force_down = _is_down(raw, c_force)
+                        now = time.monotonic()
+                        if force_down:
+                            if not self._emergency_latched:
+                                if self._emergency_down_time == 0.0:
+                                    self._emergency_down_time = now
+                                elif now - self._emergency_down_time >= 0.04:
+                                    self._emergency_latched = True
+                                    self._dispatch(self.on_force_listening, "Global Force Listening")
+                        else:
+                            self._emergency_latched = False
+                            self._emergency_down_time = 0.0
+                except Exception as e:
+                    logger.debug("[GlobalInput] X11 monitor tick exception: %s", e)
+                self._stop_event.wait(period)
         finally:
             try:
                 x11.XCloseDisplay(disp)

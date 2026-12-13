@@ -513,7 +513,22 @@ def _close_app_linux(target: str) -> dict:
         rc, _, _ = _run_cmd(["wmctrl", "-c", target])
         if rc == 0:
             return {"success": True, "verified": True, "message": f"Closed '{target}'."}
-    rc, _, err = _run_cmd(["pkill", "-i", "-f", target])
+    try:
+        from core import appidentity
+        matches = appidentity.running(target)
+        if matches:
+            closed_count = 0
+            for m in matches:
+                try:
+                    psutil.Process(m.pid).terminate()
+                    closed_count += 1
+                except Exception:
+                    pass
+            if closed_count > 0:
+                return {"success": True, "verified": True, "message": f"Closed '{target}'."}
+    except Exception:
+        pass
+    rc, _, _ = _run_cmd(["pkill", "-i", "-x", target])
     if rc == 0:
         return {"success": True, "verified": True, "message": f"Closed '{target}'."}
     return {"success": False, "message": f"No running window or process matched '{target}'."}
