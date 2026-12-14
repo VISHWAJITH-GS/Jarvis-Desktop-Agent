@@ -222,14 +222,20 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         # _awake mirrors active listening state; voice_state is authoritative.
         # Wake words ("Jarvis", "Hello") at threshold 0.100 wake JARVIS from
         # SLEEPING, whether entered manually, at boot, or via 3-minute idle sleep.
-        self._wake_enabled = get_wake_word_enabled()
-        self._auto_sleep_enabled = get_auto_sleep_enabled()
+        # Wake-word detector and idle auto-sleep are disabled; Gemini Live
+        # handles continuous listening and prefix filtering directly.
+        self._wake_enabled = False
+        self._auto_sleep_enabled = False
         self._wake_words = get_wake_words()
         self._wake_threshold = get_wake_word_threshold()
         self._awake = True
         self._wake_detector: WakeWordDetector | None = None
         self._wake_detector_lock = threading.Lock()
         self._wake_sleep_timeout = get_idle_sleep_timeout()
+
+        from core.activation_gate import TurnActivationGate
+
+        self._activation_gate = TurnActivationGate()
 
         # Restore the saved push-to-talk preference. Doing it here rather than
         # in __init__ means the hotkey thread only exists once there is a
@@ -439,6 +445,21 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         parts.append(sys_prompt)
         from core.self_knowledge import JARVIS_SELF_KNOWLEDGE
         parts.append(JARVIS_SELF_KNOWLEDGE)
+        parts.append(
+            "You are JARVIS, a continuously listening AI personal assistant.\n\n"
+            "COMMAND PROCESSING RULES:\n"
+            "- Continuously monitor incoming audio.\n"
+            "- Respond only when the user's utterance begins with the exact word \"Jarvis\".\n"
+            "- Treat \"Jarvis\" as a command prefix, not as a separate wake-up event.\n"
+            "- Process the complete instruction following the prefix.\n"
+            "- If an utterance does not begin with \"Jarvis\", remain completely silent.\n"
+            "- Do not acknowledge, respond to, or execute tools for unrelated conversations.\n"
+            "- Do not generate activation sounds or wake-up acknowledgements.\n"
+            "- If the user says only \"Jarvis\", respond briefly with \"Yes, sir?\".\n"
+            "- Execute authorized commands and provide concise, natural voice responses.\n"
+            "- Never interpret your own audio responses as user commands.\n"
+            "- Continue listening after completing every response."
+        )
 
         cfg = dict(
             response_modalities=["AUDIO"],
@@ -748,6 +769,8 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
                     _orig_send = session.send_client_content
 
                     async def _send_and_arm(*a, **kw):
+                        if getattr(self, "_activation_gate", None) is not None:
+                            self._activation_gate.authorize_system_turn("client_content")
                         result = await _orig_send(*a, **kw)
                         self._arm_stall()
                         return result
@@ -765,6 +788,8 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
                     self._vision_busy = False
                     self._vision_last_time = 0.0
                     self._interrupted = False
+                    if getattr(self, "_activation_gate", None) is not None:
+                        self._activation_gate.reset("session_connect")
 
                     print("[JARVIS] Connected.")
                     if _resumed_with:

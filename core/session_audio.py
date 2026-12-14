@@ -231,6 +231,28 @@ class LiveAudioMixin:
         out_buf, in_buf = [], []
         confirm_handled_in_turn = False
 
+        from core.activation_gate import GateState, TurnActivationGate, matches_jarvis_prefix
+
+        gate = getattr(self, "_activation_gate", None)
+        if gate is None:
+            gate = TurnActivationGate()
+            self._activation_gate = gate
+        else:
+            gate.reset("recv_start")
+
+        def _flush_gate_buffers():
+            for _item in gate.drain_buffered_audio():
+                if self._turn_done_event and self._turn_done_event.is_set():
+                    self._turn_done_event.clear()
+                self.audio_in_queue.put_nowait(_item)
+            for _otxt in gate.drain_buffered_out_text():
+                if _otxt and not _is_repeat_chunk(_otxt, out_buf):
+                    out_buf.append(_otxt)
+                    if hasattr(self, "_visemes"):
+                        self._visemes.feed_text(_otxt)
+                    if hasattr(self, "ui") and self.ui and hasattr(self.ui, "stream_reply_text"):
+                        self.ui.stream_reply_text(" ".join(out_buf).strip())
+
         try:
             while True:
                 async for response in self.session.receive():
@@ -262,64 +284,91 @@ class LiveAudioMixin:
                         raise _ReconnectSignal(keep_context=True)
 
                     if response.data:
-                        if self._interrupted or (
+                        if self._interrupted or gate.is_rejected or (
                             hasattr(self, "voice_state")
                             and (self.voice_state.is_disabled or self.voice_state.is_sleeping)
                         ):
-                            pass  # discard: interrupted, muted, or sleeping
+                            pass  # discard: interrupted, rejected, muted, or sleeping
                         else:
-                            if self._turn_done_event and self._turn_done_event.is_set():
-                                self._turn_done_event.clear()
                             # Split into ~50 ms chunks so interrupt() stops audio within 50 ms
                             # (24000 Hz × 2 bytes/sample × 0.05 s = 2400 bytes per slice)
                             _audio_data = response.data
                             _SLICE = 2400
                             cur_gen = self.voice_state.generation_id if hasattr(self, "voice_state") else 0
-                            for _i in range(0, len(_audio_data), _SLICE):
-                                self.audio_in_queue.put_nowait((cur_gen, _audio_data[_i : _i + _SLICE]))
+                            if gate.is_authorized:
+                                if self._turn_done_event and self._turn_done_event.is_set():
+                                    self._turn_done_event.clear()
+                                for _i in range(0, len(_audio_data), _SLICE):
+                                    self.audio_in_queue.put_nowait((cur_gen, _audio_data[_i : _i + _SLICE]))
+                            else:
+                                for _i in range(0, len(_audio_data), _SLICE):
+                                    gate.buffer_audio((cur_gen, _audio_data[_i : _i + _SLICE]))
 
                     if response.server_content:
                         sc = response.server_content
 
+                        if getattr(sc, "interrupted", False):
+                            gate.reset("server_interrupted")
+                            in_buf = []
+                            out_buf = []
+                            confirm_handled_in_turn = False
+                            if hasattr(self, "_visemes"):
+                                self._visemes.reset()
+
                         if sc.output_transcription and sc.output_transcription.text:
                             txt = _clean_transcript(sc.output_transcription.text)
-                            # A turn that involves a tool call passes through
-                            # several turn_completes, and the API re-sends the
-                            # tail of the transcript across them. Comparing only
-                            # against the previous chunk missed that — once
-                            # out_buf had been flushed and emptied, the repeat
-                            # sailed straight back in, which logged the answer
-                            # twice AND made the avatar mouth it twice.
-                            if txt and not _is_repeat_chunk(txt, out_buf):
-                                out_buf.append(txt)
-                                # Hand the words to the mouth as they arrive, so
-                                # the avatar can form the consonants the audio
-                                # alone cannot show. Pure string work — it adds
-                                # nothing measurable to the response path.
-                                self._visemes.feed_text(txt)
-                                if hasattr(self, "ui") and self.ui:
-                                    partial_reply = " ".join(out_buf).strip()
-                                    if hasattr(self.ui, "stream_reply_text"):
-                                        self.ui.stream_reply_text(partial_reply)
+                            if txt:
+                                if gate.is_rejected:
+                                    pass  # discard unauthorized output text
+                                elif gate.is_pending:
+                                    gate.buffer_out_text(txt)
+                                elif not _is_repeat_chunk(txt, out_buf):
+                                    out_buf.append(txt)
+                                    self._visemes.feed_text(txt)
+                                    if hasattr(self, "ui") and self.ui:
+                                        partial_reply = " ".join(out_buf).strip()
+                                        if hasattr(self.ui, "stream_reply_text"):
+                                            self.ui.stream_reply_text(partial_reply)
 
                         if sc.input_transcription and sc.input_transcription.text:
-                            txt = _clean_transcript(sc.input_transcription.text)
+                            raw_in = sc.input_transcription.text
+                            txt = _clean_transcript(raw_in)
                             if txt:
-                                in_buf.append(txt)
-                                self._record_activity()
-                                try:
-                                    from core.skill_learning.learning_manager import LearningManager
-                                    lm = LearningManager.get_instance()
-                                    if lm and lm.is_learning_active():
-                                        lm.record_narration(txt)
-                                except Exception:
-                                    pass
-                                if hasattr(self, "voice_state"):
-                                    self.voice_state.start_processing()
-                                if hasattr(self, "ui") and self.ui:
-                                    partial_user = " ".join(in_buf).strip()
-                                    if hasattr(self.ui, "stream_user_text"):
-                                        self.ui.stream_user_text(partial_user)
+                                is_speaking_now = self._tail_active() or (
+                                    hasattr(self, "voice_state") and self.voice_state.is_speaking
+                                )
+                                is_self_voice = False
+                                if is_speaking_now and len(txt) >= 4:
+                                    try:
+                                        from core.speech_filter import should_drop_transcript
+
+                                        drop_self, _ = should_drop_transcript(txt, is_speaking_or_tail=True)
+                                        is_self_voice = bool(drop_self)
+                                    except Exception:
+                                        is_self_voice = False
+
+                                prev_auth = gate.is_authorized
+                                gate.feed_input_fragment(raw_in, is_self_voice=is_self_voice)
+                                if not prev_auth and gate.is_authorized:
+                                    _flush_gate_buffers()
+
+                                if not gate.is_rejected:
+                                    in_buf.append(txt)
+                                    self._record_activity()
+                                    try:
+                                        from core.skill_learning.learning_manager import LearningManager
+
+                                        lm = LearningManager.get_instance()
+                                        if lm and lm.is_learning_active():
+                                            lm.record_narration(txt)
+                                    except Exception:
+                                        pass
+                                    if hasattr(self, "voice_state"):
+                                        self.voice_state.start_processing()
+                                    if hasattr(self, "ui") and self.ui and gate.is_authorized:
+                                        partial_user = " ".join(in_buf).strip()
+                                        if hasattr(self.ui, "stream_user_text"):
+                                            self.ui.stream_user_text(partial_user)
 
                         if sc.turn_complete:
                             if self._turn_done_event:
@@ -329,6 +378,7 @@ class LiveAudioMixin:
                             # flag and skip all further processing for that turn.
                             if self._interrupted:
                                 self._interrupted = False
+                                gate.reset("interrupted")
                                 in_buf = []
                                 out_buf = []
                                 confirm_handled_in_turn = False
@@ -340,6 +390,24 @@ class LiveAudioMixin:
                                         self.ui.stream_reply_text("")
                                 if hasattr(self, "voice_state") and not self.voice_state.is_disabled:
                                     self.voice_state.finish_speaking()
+                                continue
+
+                            gate.finalize_utterance()
+                            if gate.is_authorized:
+                                _flush_gate_buffers()
+                            else:
+                                in_buf = []
+                                out_buf = []
+                                confirm_handled_in_turn = False
+                                self._visemes.reset()
+                                if hasattr(self, "ui") and self.ui:
+                                    if hasattr(self.ui, "stream_user_text"):
+                                        self.ui.stream_user_text("")
+                                    if hasattr(self.ui, "stream_reply_text"):
+                                        self.ui.stream_reply_text("")
+                                if hasattr(self, "voice_state") and not self.voice_state.is_disabled:
+                                    self.voice_state.finish_speaking()
+                                gate.reset("turn_complete_rejected")
                                 continue
 
                             full_in = " ".join(in_buf).strip()
@@ -432,8 +500,35 @@ class LiveAudioMixin:
                                         )
                                     )
                             out_buf = []
+                            gate.reset("turn_complete")
 
                     if response.tool_call:
+                        if gate.is_pending and matches_jarvis_prefix(gate.transcript):
+                            gate.finalize_utterance()
+                            if gate.is_authorized:
+                                _flush_gate_buffers()
+
+                        if not gate.is_authorized:
+                            gate.state = GateState.REJECTED
+                            gate.drain_buffered_audio()
+                            gate.drain_buffered_out_text()
+                            fn_responses = []
+                            for fc in response.tool_call.function_calls:
+                                print(f"[ActivationGate] BLOCKED tool call '{fc.name}' (unauthorized turn)")
+                                fn_responses.append(
+                                    types.FunctionResponse(
+                                        id=fc.id,
+                                        name=fc.name,
+                                        response={
+                                            "result": "Tool execution blocked: utterance did not start with Jarvis.",
+                                            "status": "blocked",
+                                            "silent": True,
+                                        },
+                                    )
+                                )
+                            await self.session.send_tool_response(function_responses=fn_responses)
+                            continue
+
                         intercepted_result = None
                         if in_buf and not confirm_handled_in_turn and confirm_gate.get_pending() is not None:
                             pending_in = " ".join(in_buf).strip()
@@ -468,6 +563,7 @@ class LiveAudioMixin:
                                 fr = await self._execute_tool(fc)
                             fn_responses.append(fr)
                         await self.session.send_tool_response(function_responses=fn_responses)
+                        gate.authorize_system_turn("tool_response")
                         await self._flush_pending_vision()
         except Exception as e:
             print(f"[JARVIS] ❌ Recv: {e}")

@@ -816,7 +816,7 @@ class WindowAudioMixin:
         self._combo_voice.currentTextChanged.connect(self._on_voice_combo_changed)
         lay.addWidget(self._combo_voice)
 
-        lay.addWidget(_hdr("WAKE ENGINE & SHORTCUTS"))
+        lay.addWidget(_hdr("AUDIO CONTROLS & SHORTCUTS"))
 
         def _make_switch_row(label_txt: str, init_val: bool, toggle_fn):
             row = QWidget()
@@ -831,26 +831,6 @@ class WindowAudioMixin:
             sw.toggled.connect(toggle_fn)
             rl.addWidget(sw)
             return row, sw
-
-        wake_init = False
-        if hasattr(self, "wake_get_state") and self.wake_get_state:
-            try:
-                wake_init = bool(self.wake_get_state().get("enabled", False))
-            except Exception:
-                pass
-
-        sleep_init = True
-        if hasattr(self, "auto_sleep_is_enabled") and self.auto_sleep_is_enabled:
-            try:
-                sleep_init = bool(self.auto_sleep_is_enabled())
-            except Exception:
-                pass
-
-        r_wake, self._wake_pill = _make_switch_row("WAKE WORD DETECTION", wake_init, lambda val: self._ui_toggle_wake_val(val))
-        lay.addWidget(r_wake)
-
-        r_sleep, self._sleep_pill = _make_switch_row("AUTO-SLEEP POWER SAVING", sleep_init, lambda val: self._toggle_auto_sleep_val(val))
-        lay.addWidget(r_sleep)
 
         r_mute, self._mute_pill = _make_switch_row("MICROPHONE MUTE (F4)", getattr(self, "_muted", False), lambda val: self._toggle_mute())
         lay.addWidget(r_mute)

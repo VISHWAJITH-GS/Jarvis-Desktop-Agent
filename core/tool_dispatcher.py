@@ -52,6 +52,17 @@ class ToolDispatcher:
         except Exception:
             pass
 
+        # Deterministic activation gate (defense-in-depth)
+        _gate = getattr(live, "_activation_gate", None)
+        if _gate is not None and not _gate.is_authorized:
+            msg = f"Action '{name}' blocked: utterance did not start with Jarvis."
+            print(f"[ActivationGate] BLOCKED tool '{name}' in ToolDispatcher")
+            return types.FunctionResponse(
+                id=fc.id,
+                name=name,
+                response={"result": msg, "status": "blocked", "silent": True},
+            )
+
         # Central permission policy gate
         try:
             from core.permissions import resolve_action_policy, POLICY_DENY, POLICY_ALLOW, log_permission_decision

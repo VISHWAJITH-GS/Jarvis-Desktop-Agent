@@ -37,6 +37,10 @@ class DirectWhatsAppClient:
         timeout: float = 10.0,
     ) -> None:
         self.install_dir = Path(install_dir) if install_dir else Path(".")
+        if not (self.install_dir / "whatsapp-bridge").exists():
+            local_fallback = Path(__file__).resolve().parent.parent.parent / "tools" / "whatsapp-mcp"
+            if (local_fallback / "whatsapp-bridge").exists():
+                self.install_dir = local_fallback
         self.bridge_token = bridge_token or ""
         self.base_url = base_url.rstrip("/")
         self.timeout = float(timeout)
