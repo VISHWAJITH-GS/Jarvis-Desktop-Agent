@@ -245,6 +245,20 @@ def resample_pcm_int16(samples, src_rate: int, dst_rate: int):
     return np.clip(np.rint(resampled), -32768, 32767).astype(np.int16)
 
 
+def mono_to_stereo_int16(samples):
+    """Convert 1D mono int16 PCM samples into interleaved 2-channel stereo int16 PCM."""
+    import numpy as np
+
+    arr = np.asarray(samples, dtype=np.int16)
+    if arr.ndim == 2 and arr.shape[1] == 2:
+        return arr
+    if arr.ndim > 1:
+        arr = arr[:, 0]
+    if arr.size == 0:
+        return np.zeros((0, 2), dtype=np.int16)
+    return np.repeat(arr[:, None], 2, axis=1)
+
+
 def find_supported_rate(idx: Optional[int], kind: str, preferred_rate: Optional[int] = None) -> Optional[int]:
     """Probe and return a working hardware sample rate for `idx` ('input' or 'output').
 
@@ -271,6 +285,7 @@ def find_supported_rate(idx: Optional[int], kind: str, preferred_rate: Optional[
 
         # Build ordered candidate rate list: target -> device default -> fallbacks
         candidates: list[int] = [target]
+        dev_info = None
         try:
             dev_info = sd.query_devices(idx) if idx is not None else sd.query_devices(kind=kind)
             default_sr = int(round(float(dev_info.get("default_samplerate") or 0)))
@@ -278,6 +293,14 @@ def find_supported_rate(idx: Optional[int], kind: str, preferred_rate: Optional[
                 candidates.append(default_sr)
         except Exception:
             pass
+
+        # Never open a Bluetooth input stream just to probe sample rates (triggers HFP)
+        if kind == "input" and dev_info is not None:
+            dev_name = str(dev_info.get("name", "") or "")
+            if dev_name and is_bluetooth_device(dev_name):
+                default_sr = int(round(float(dev_info.get("default_samplerate") or 16000)))
+                return default_sr if default_sr > 0 else 16000
+
         for r in _FALLBACK_RATES.get(kind, (48000, 44100, 16000)):
             if r not in candidates:
                 candidates.append(r)
@@ -1313,6 +1336,61 @@ def play_tone(name: str, seconds: float = 0.6) -> dict:
         return {"ok": False, "verdict": f"This output could not be played: {e}"}
 
 
+def play_stereo_test(name: str = "", seconds: float = 0.45) -> dict:
+    """Play distinct left-channel (440 Hz) then right-channel (660 Hz) stereo test tones."""
+    idx = resolve(name, "output") if (name and name != DEFAULT_LABEL) else None
+    if name and name != DEFAULT_LABEL and idx is None:
+        return {
+            "ok": False,
+            "verdict": f"Output device '{name}' is unavailable.",
+        }
+    try:
+        import numpy as np
+        import sounddevice as sd
+
+        dev_info = sd.query_devices(idx) if idx is not None else sd.query_devices(kind="output")
+        max_ch = int(dev_info.get("max_output_channels", 2) or 2)
+        channels = 2 if max_ch >= 2 else 1
+        rate = int(round(float(dev_info.get("default_samplerate") or 48000))) or 48000
+
+        n_per = max(1, int(rate * seconds))
+        t = np.linspace(0, seconds, n_per, endpoint=False)
+        left_tone = (np.sin(2 * np.pi * 440 * t) * 7500).astype(np.int16)
+        right_tone = (np.sin(2 * np.pi * 660 * t) * 7500).astype(np.int16)
+        silence = np.zeros(n_per, dtype=np.int16)
+
+        if channels == 2:
+            seg_l = np.column_stack([left_tone, silence])
+            seg_r = np.column_stack([silence, right_tone])
+            pcm = np.vstack([seg_l, seg_r])
+        else:
+            pcm = np.concatenate([left_tone, right_tone])
+
+        st = sd.RawOutputStream(
+            samplerate=rate,
+            channels=channels,
+            dtype="int16",
+            device=idx,
+            blocksize=1024,
+        )
+        st.start()
+        t0 = time.monotonic()
+        st.write(pcm.tobytes())
+        elapsed = time.monotonic() - t0
+        st.stop()
+        st.close()
+
+        dev_label = name if (name and name != DEFAULT_LABEL) else (dev_info.get("name") or "System Default")
+        return {
+            "ok": True,
+            "channels": channels,
+            "samplerate": rate,
+            "verdict": f"Played Left (440 Hz) -> Right (660 Hz) on '{dev_label}' ({channels}ch @ {rate} Hz, {elapsed:.2f}s).",
+        }
+    except Exception as e:
+        return {"ok": False, "verdict": f"Stereo test failed: {e}"}
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  Output volume, so the panel can set it where the device is chosen
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1413,11 +1491,118 @@ class InputChoice:
         )
 
 
+def _get_endpoint_bus_info(name: str) -> dict:
+    """Inspect Windows CoreAudio/MMDevice properties without opening any audio stream."""
+    info = {"id": "", "friendly": "", "bus": "", "is_le_audio": False}
+    if _platform_is() != "Windows" or not name or name == DEFAULT_LABEL:
+        return info
+    try:
+        from pycaw.pycaw import AudioUtilities
+
+        wanted = _fold(name)
+        wanted_raw = name.strip()
+        for dev in AudioUtilities.GetAllDevices():
+            try:
+                dev_id = str(getattr(dev, "id", "") or "").strip()
+                friendly = getattr(dev, "FriendlyName", "") or ""
+                if dev_id != wanted_raw and dev_id.upper() != wanted_raw.upper() and _fold(friendly) != wanted:
+                    continue
+                info["id"] = dev_id
+                info["friendly"] = friendly
+                props = getattr(dev, "properties", {}) or {}
+                joined = " ".join(str(v).upper() for v in props.values() if isinstance(v, str))
+                dev_id_u = dev_id.upper()
+                if "BTHLE" in joined or "BTHLE" in dev_id_u or "LE_AUDIO" in joined:
+                    info["bus"] = "bthle"
+                    info["is_le_audio"] = True
+                elif any(b in joined or b in dev_id_u for b in ("BTHENUM", "BTHHFENUM", "BTH\\", "MICROSOFT_BLUETOOTH", "BTHA2DPSRC")):
+                    info["bus"] = "bt_classic"
+                elif "USB\\" in joined or "USB" == joined.strip():
+                    info["bus"] = "usb"
+                elif "HDAUDIO\\" in joined or "HDAUDIO" == joined.strip():
+                    info["bus"] = "hdaudio"
+                return info
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return info
+
+
+def is_le_audio_endpoint(name: str) -> bool:
+    """True only when Windows CoreAudio/MMDevice metadata explicitly reports Bluetooth LE Audio."""
+    if not name or name == DEFAULT_LABEL:
+        return False
+    return bool(_get_endpoint_bus_info(name).get("is_le_audio", False))
+
+
+def is_hands_free_endpoint(name: str) -> bool:
+    """True when the endpoint is a Bluetooth Classic HFP/HSP hands-free endpoint."""
+    low = (name or "").lower()
+    if any(k in low for k in ("hands-free", "handsfree", "ag audio", "hfp", "hsp")):
+        return True
+    if "headset" in low and is_bluetooth_device(name) and not is_le_audio_endpoint(name):
+        return True
+    return False
+
+
+def classify_endpoint(name: str, kind: str = "output") -> dict:
+    """Classify an audio endpoint using CoreAudio/MMDevice metadata and safe fallbacks."""
+    label = (name or "").strip()
+    low = label.lower()
+    meta = _get_endpoint_bus_info(label)
+    is_bt = is_bluetooth_device(label)
+    is_le = bool(meta.get("is_le_audio", False))
+    is_hfp = is_bt and is_hands_free_endpoint(label) and not is_le
+
+    if any(k in low for k in EXCLUDED_INPUT_KEYWORDS) or any(k in low for k in ("vb-audio", "virtual", "cable", "blackhole")):
+        return {"category": "virtual", "is_bluetooth": False, "is_hands_free": False, "is_le_audio": False, "profile": "Virtual Audio Device"}
+
+    if is_le:
+        return {"category": "bt_le_audio", "is_bluetooth": True, "is_hands_free": False, "is_le_audio": True, "profile": "Bluetooth LE Audio (LC3)"}
+
+    if is_bt:
+        if kind == "input" or is_hfp:
+            cat = "bt_hfp_input" if kind == "input" else "bt_hfp_output"
+            return {"category": cat, "is_bluetooth": True, "is_hands_free": True, "is_le_audio": False, "profile": "Bluetooth HFP (Hands-Free Mono)"}
+        return {"category": "bt_a2dp_output", "is_bluetooth": True, "is_hands_free": False, "is_le_audio": False, "profile": "Bluetooth A2DP (Stereo)"}
+
+    if kind == "input":
+        if meta.get("bus") == "usb" or "usb" in low:
+            return {"category": "usb_mic", "is_bluetooth": False, "is_hands_free": False, "is_le_audio": False, "profile": "USB Microphone"}
+        if any(k in low for k in ("array", "internal", "integrated", "built-in", "realtek", "intel", "conexant")):
+            return {"category": "builtin_mic", "is_bluetooth": False, "is_hands_free": False, "is_le_audio": False, "profile": "Built-in Microphone Array"}
+        return {"category": "wired_mic", "is_bluetooth": False, "is_hands_free": False, "is_le_audio": False, "profile": "Wired / Analog Microphone"}
+
+    return {"category": "speaker", "is_bluetooth": False, "is_hands_free": False, "is_le_audio": False, "profile": "Stereo Speakers / Line Out"}
+
+
+def prefer_a2dp_output(name: str, output_devices: Optional[list] = None) -> str:
+    """In Stereo Priority mode, avoid Bluetooth HFP output endpoints and pick the A2DP stereo sibling."""
+    wanted = (name or "").strip()
+    if not wanted or not is_hands_free_endpoint(wanted):
+        return wanted
+    outs = output_devices if output_devices is not None else get_output_devices()
+    # Look for a non-HFP Bluetooth stereo output (e.g. 'Headphones (OPPO Enco Buds2)')
+    for d in outs:
+        if is_bluetooth_device(d) and not is_hands_free_endpoint(d):
+            return d
+    # Fall back to non-Bluetooth speakers
+    for d in outs:
+        if not is_bluetooth_device(d):
+            return d
+    return wanted
+
+
 def resolve_input_device(config, devices: Optional[list] = None) -> InputChoice:
     """
-    Resolve which input device to open based on `audio.bt_mic_policy`
-    ('auto' | 'always_builtin' | 'follow_selection') and `audio.input_device_explicit`.
-    Never relies on OS default when Bluetooth is active unless no built-in mic exists.
+    Resolve which input device to open based on `audio_routing_mode`:
+      - 'stereo_priority' (default) / 'built_in_only' / 'always_builtin':
+        Force built-in / non-Bluetooth mic. NEVER open Bluetooth Classic mic.
+      - 'intelligent_hybrid' / 'auto_hybrid':
+        Use Bluetooth LE Audio mic if verified in CoreAudio metadata; else built-in mic.
+      - 'hands_free' / 'bluetooth_only' / 'follow_selection':
+        Allow Bluetooth mic when explicitly selected (with quality warning).
     """
     def _cfg_get(key: str, default=None):
         if isinstance(config, dict):
@@ -1430,13 +1615,23 @@ def resolve_input_device(config, devices: Optional[list] = None) -> InputChoice:
             return getter()
         return default
 
+    raw_mode = str(_cfg_get("audio_routing_mode", "") or "").strip().lower()
     policy = str(_cfg_get("bt_mic_policy", "auto") or "auto").strip().lower()
-    if policy not in ("auto", "always_builtin", "follow_selection"):
-        policy = "auto"
+    if raw_mode in ("stereo_priority", "built_in_only"):
+        mode = "stereo_priority"
+    elif raw_mode in ("intelligent_hybrid", "auto_hybrid"):
+        mode = "intelligent_hybrid"
+    elif raw_mode in ("hands_free", "bluetooth_only"):
+        mode = "hands_free"
+    elif policy == "always_builtin":
+        mode = "stereo_priority"
+    elif policy == "follow_selection":
+        mode = "hands_free"
+    else:
+        mode = "stereo_priority"
 
     explicit = bool(_cfg_get("input_device_explicit", False))
     requested_input = str(_cfg_get("input_device", "") or "").strip()
-    output_device = str(_cfg_get("output_device", "") or "").strip()
 
     if devices is not None:
         avail_inputs = [
@@ -1466,71 +1661,50 @@ def resolve_input_device(config, devices: Optional[list] = None) -> InputChoice:
                 return d
         return None
 
-    if policy == "follow_selection":
-        chosen = requested_input if (requested_input and requested_input != DEFAULT_LABEL) else (avail_inputs[0] if avail_inputs else None)
+    if mode == "hands_free":
+        chosen = requested_input if (requested_input and requested_input != DEFAULT_LABEL) else (_find_bt_from_list() or (avail_inputs[0] if avail_inputs else None))
         is_bt = is_bluetooth_device(chosen) if chosen else False
         return InputChoice(
             device=chosen,
-            reason="Policy 'follow_selection': using configured input",
+            reason="Hands-Free Mode: Bluetooth microphone permitted (reduced stereo quality)",
             is_bluetooth=is_bt,
             quality_drop_warning=is_bt,
         )
 
-    if policy == "always_builtin":
-        builtin = _find_builtin_from_list()
-        if builtin:
-            return InputChoice(
-                device=builtin,
-                reason="Policy 'always_builtin': using built-in microphone",
-                is_bluetooth=False,
-                quality_drop_warning=False,
-            )
-        bt_fallback = _find_bt_from_list()
-        return InputChoice(
-            device=bt_fallback,
-            reason="Policy 'always_builtin': no built-in mic found; falling back to Bluetooth mic",
-            is_bluetooth=bool(bt_fallback and is_bluetooth_device(bt_fallback)),
-            quality_drop_warning=bool(bt_fallback),
-        )
+    if mode == "intelligent_hybrid":
+        for d in avail_inputs:
+            if is_bluetooth_device(d) and is_le_audio_endpoint(d):
+                return InputChoice(
+                    device=d,
+                    reason="Intelligent Hybrid: Bluetooth LE Audio simultaneous stereo+mic supported",
+                    is_bluetooth=True,
+                    quality_drop_warning=False,
+                )
 
-    # Policy == "auto"
-    if explicit and requested_input and requested_input != DEFAULT_LABEL and is_bluetooth_device(requested_input):
+    # Stereo Priority (and Intelligent Hybrid fallback when LE Audio is unsupported):
+    # If user explicitly picked a non-Bluetooth mic (e.g., USB or wired mic), honor it.
+    if explicit and requested_input and requested_input != DEFAULT_LABEL and not is_bluetooth_device(requested_input):
         if not avail_inputs or requested_input in avail_inputs:
-            logger.info("Audio routing: explicit Bluetooth input selected (hands-free mode)")
             return InputChoice(
                 device=requested_input,
-                reason="Explicit Bluetooth input selected (hands-free mode)",
-                is_bluetooth=True,
-                quality_drop_warning=True,
-            )
-
-    bt_output_active = is_output_bluetooth(output_device) or any(
-        is_bluetooth_device(d) for d in get_output_devices()
-    )
-    req_is_bt = bool(requested_input and is_bluetooth_device(requested_input))
-
-    if bt_output_active or req_is_bt or not requested_input or requested_input == DEFAULT_LABEL:
-        builtin = _find_builtin_from_list()
-        if builtin:
-            return InputChoice(
-                device=builtin,
-                reason="Bluetooth output active; using built-in mic to preserve A2DP stereo",
+                reason="Stereo Priority: using selected non-Bluetooth microphone",
                 is_bluetooth=False,
                 quality_drop_warning=False,
             )
-        bt_fallback = _find_bt_from_list()
-        if bt_fallback:
-            return InputChoice(
-                device=bt_fallback,
-                reason="No built-in mic available; falling back to Bluetooth mic (reduced audio quality)",
-                is_bluetooth=True,
-                quality_drop_warning=True,
-            )
 
-    chosen = requested_input if (requested_input and requested_input != DEFAULT_LABEL) else (avail_inputs[0] if avail_inputs else None)
+    builtin = _find_builtin_from_list()
+    if builtin:
+        return InputChoice(
+            device=builtin,
+            reason="Stereo Priority: using built-in/non-Bluetooth mic to preserve A2DP stereo",
+            is_bluetooth=False,
+            quality_drop_warning=False,
+        )
+
+    # Never silently switch to Bluetooth HFP in Stereo Priority / Intelligent Hybrid
     return InputChoice(
-        device=chosen,
-        reason="Using selected non-Bluetooth input",
+        device=None,
+        reason="No compatible non-Bluetooth microphone found (Stereo Priority blocks Bluetooth HFP)",
         is_bluetooth=False,
         quality_drop_warning=False,
     )
