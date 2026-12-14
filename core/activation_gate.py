@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import enum
 import logging
+import os
 import re
 from typing import Any, Callable
 
@@ -32,6 +33,29 @@ _JARVIS_VARIANTS = (
     "gervis",
     "garvis",
     "chavis",
+    "javed",
+    "javid",
+    "jales",
+    "jalesh",
+    "llaves",
+    "charvis",
+    "charves",
+    "ja vis",
+    "ja rvis",
+    "जार्विस",
+    "जारविस",
+    "जार्विश",
+    "जार्वेस",
+    "जालेश",
+    "जालेस",
+    "जालिस",
+    "चार्विस",
+    "चार्वेस",
+    "चारविस",
+    "चार विस",
+    "चार विश",
+    "चार वेस",
+    "चार वेज",
 )
 _JARVIS_PREFIX_RE = re.compile(
     r"^[\s\"'.,!?;:\-–—]*(?:" + "|".join(_JARVIS_VARIANTS) + r")(?=$|[\s.,!?;:\-–—\"'])",
@@ -145,7 +169,8 @@ class TurnActivationGate:
                 self.state = GateState.AUTHORIZED
                 if not self._decision_logged:
                     self._decision_logged = True
-                    self._log(f"[ActivationGate] ACCEPTED (prefix='Jarvis', chars={len(full)})")
+                    _dbg = f" first={_LEADING_TRIM_RE.sub('', full).split()[0]!r}" if (os.environ.get("JARVIS_GATE_DEBUG") == "1" and full.strip()) else ""
+                    self._log(f"[ActivationGate] ACCEPTED (prefix='Jarvis', chars={len(full)}{_dbg})")
                 return self.state
             return self.state
 
@@ -161,7 +186,8 @@ class TurnActivationGate:
             self.state = GateState.REJECTED
             if not self._decision_logged:
                 self._decision_logged = True
-                self._log(f"[ActivationGate] REJECTED (missing 'Jarvis' prefix, chars={len(full)})")
+                _dbg = f" first={_LEADING_TRIM_RE.sub('', full).split()[0]!r}" if (os.environ.get("JARVIS_GATE_DEBUG") == "1" and full.strip()) else ""
+                self._log(f"[ActivationGate] REJECTED (missing 'Jarvis' prefix, chars={len(full)}{_dbg})")
             # Discard any buffered unauthorized output immediately
             self._buffered_audio.clear()
             self._buffered_out_text.clear()
@@ -190,8 +216,9 @@ class TurnActivationGate:
         self.state = GateState.REJECTED
         if not self._decision_logged:
             self._decision_logged = True
+            _dbg = f" first={_LEADING_TRIM_RE.sub('', full).split()[0]!r}" if (os.environ.get("JARVIS_GATE_DEBUG") == "1" and full.strip()) else ""
             self._log(
-                f"[ActivationGate] REJECTED (missing 'Jarvis' prefix at turn_complete, chars={len(full)})"
+                f"[ActivationGate] REJECTED (missing 'Jarvis' prefix at turn_complete, chars={len(full)}{_dbg})"
             )
         self._buffered_audio.clear()
         self._buffered_out_text.clear()

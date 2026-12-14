@@ -671,6 +671,7 @@ class LiveAudioMixin:
                         # Barge-in needs to know what we are playing, not just
                         # how loud: the guard subtracts this from the microphone.
                         self._out_level = max(f[0] for f in frames)
+                        self.ui.set_audio_level(self._out_level)
                         self._echo.note_output(pcm, RECEIVE_SAMPLE_RATE, self._out_level)
                     else:
                         lvl = _pcm_level(pcm)

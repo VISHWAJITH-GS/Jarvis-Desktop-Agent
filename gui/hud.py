@@ -446,7 +446,10 @@ class HudCanvas(QWidget):
 
     def set_audio_level(self, level: float) -> None:
         try:
-            lv = max(0.0, min(1.0, float(level)))
+            raw = max(0.0, min(1.0, float(level)))
+            # Apply a gentle perceptual boost so normal laptop mic speech
+            # visibly drives the HUD frequency bars.
+            lv = min(1.0, (raw**0.75) * 1.45) if raw > 0.0 else 0.0
             if lv > self._live_amp:
                 self._live_amp = lv
         except (TypeError, ValueError):
@@ -673,10 +676,10 @@ class HudCanvas(QWidget):
             self.spin = (getattr(self, "spin", 0.0) + dt * speed) % 360.0
 
             if st == "SPEAKING":
-                self._level_target = max(amp, 0.35 + 0.65 * abs(math.sin(now * 5.3) * math.sin(now * 2.1 + 1)))
+                self._level_target = max(amp * 1.4, self._live_amp * 1.4, 0.25 + 0.55 * amp)
             elif st == "LISTENING":
                 # Live sound frequency indication when user talks to JARVIS
-                self._level_target = max(amp * 1.5, self._live_amp * 1.5)
+                self._level_target = min(1.0, max(amp * 1.8, self._live_amp * 1.8))
             elif st in ("THINKING", "PROCESSING"):
                 self._level_target = 0.2 + 0.2 * abs(math.sin(now * 3.5))
             else:
@@ -686,7 +689,7 @@ class HudCanvas(QWidget):
             cur_lvl += (self._level_target - cur_lvl) * min(1.0, dt * 14)
             self.level = cur_lvl
 
-            lvl_sample = self.level * random.uniform(0.55, 1.0) if st == "LISTENING" else 0.0
+            lvl_sample = self.level * random.uniform(0.55, 1.0) if st in ("LISTENING", "SPEAKING") else 0.0
             if hasattr(self, "wave") and isinstance(self.wave, list) and len(self.wave) > 1:
                 self.wave = self.wave[1:] + [lvl_sample]
 
