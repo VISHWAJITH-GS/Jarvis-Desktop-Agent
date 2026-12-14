@@ -1,9 +1,12 @@
 import json
+import logging
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 from core import outcome
 from core.lazyimport import LazyModule, installed

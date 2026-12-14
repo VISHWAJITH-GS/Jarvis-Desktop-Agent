@@ -5,6 +5,7 @@ actions/student_briefing.py — On-demand Student Startup Briefing tool.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from core import outcome
@@ -22,8 +23,13 @@ def student_briefing(parameters: dict = None, player=None, **kwargs) -> str:
     if section:
         cfg["sections"] = [section]
 
-    # Run in a dedicated event loop on this worker thread (never share voice loop)
-    report = asyncio.run(run_student_briefing(config=cfg))
+    # Run in a dedicated event loop on a worker thread (never share voice loop)
+    try:
+        asyncio.get_running_loop()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            report = pool.submit(asyncio.run, run_student_briefing(config=cfg)).result()
+    except RuntimeError:
+        report = asyncio.run(run_student_briefing(config=cfg))
 
     if player is not None and hasattr(player, "show_content"):
         lines = []

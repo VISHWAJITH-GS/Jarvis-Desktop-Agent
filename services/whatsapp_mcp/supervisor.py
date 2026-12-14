@@ -109,7 +109,12 @@ class WhatsAppBridgeSupervisor:
                 raise WhatsAppBridgeError("whatsapp_mcp.install_dir is not configured.")
             bridge_dir = Path(self.install_dir) / "whatsapp-bridge"
             if not bridge_dir.exists():
-                raise WhatsAppBridgeError(f"Bridge directory not found: {bridge_dir}")
+                local_fallback = Path(__file__).resolve().parent.parent.parent / "tools" / "whatsapp-mcp"
+                if (local_fallback / "whatsapp-bridge").exists():
+                    self.install_dir = str(local_fallback)
+                    bridge_dir = local_fallback / "whatsapp-bridge"
+                else:
+                    raise WhatsAppBridgeError(f"Bridge directory not found: {bridge_dir}")
 
             self._cleanup_stale_pid()
             tok = self.ensure_token()
