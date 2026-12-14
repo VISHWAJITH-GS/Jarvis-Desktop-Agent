@@ -155,9 +155,7 @@ class AudioManager:
         self._active_output_idx: Optional[int] = None
         self._hw_input_rate: int = self._target_in_rate
         self._hw_output_rate: int = self._target_out_rate
-        self._hw_output_channels: int = 2
         self._output_latency: float = 0.20
-        self._input_level: float = 0.0
 
         # Live UI status indicators
         self._input_status: str = STATUS_INITIALIZING
@@ -177,8 +175,7 @@ class AudioManager:
 
         # Hybrid Bluetooth Audio Architecture state
         self._transition_lock = threading.RLock()
-        self._routing_mode: str = "stereo_priority"
-        self._routing_strategy: str = "Built-in Mic + Stereo Output"
+        self._routing_mode: str = "auto_hybrid"
         self._active_input_role: str = "builtin"
         self._transition_state: str = "idle"
         self._last_frame_received_ts: float = 0.0
@@ -326,8 +323,6 @@ class AudioManager:
                 "bluetooth_status": bt_status,
                 "input_sample_rate": self._hw_input_rate,
                 "output_sample_rate": self._hw_output_rate,
-                "output_channels": self._hw_output_channels,
-                "input_level": self._input_level,
                 "target_input_rate": self._target_in_rate,
                 "target_output_rate": self._target_out_rate,
                 "init_status": self._init_status,
@@ -335,14 +330,6 @@ class AudioManager:
                 "last_error": self._last_error,
                 "output_latency": self._output_latency,
                 "routing_mode": self._routing_mode,
-                "routing_strategy": self._routing_strategy,
-                "bt_profile": (
-                    "Bluetooth HFP (Hands-Free Mono)"
-                    if (self._active_input_role == "bluetooth" and not audio_devices.is_le_audio_endpoint(self._active_input_name))
-                    else ("Bluetooth LE Audio (LC3)" if audio_devices.is_le_audio_endpoint(self._active_output_name) else ("Bluetooth A2DP (Stereo)" if audio_devices.is_bluetooth_device(self._active_output_name) else "Local Stereo"))
-                ),
-                "le_audio_supported": audio_devices.is_le_audio_endpoint(self._active_output_name or self._bluetooth_device),
-                "stereo_protected": self._active_input_role != "bluetooth",
                 "active_input_role": self._active_input_role,
                 "transition_state": self._transition_state,
                 "builtin_microphone": self._builtin_mic_name,
@@ -434,28 +421,19 @@ class AudioManager:
             )
 
             # Determine initial startup microphone based on routing mode:
-            import memory.config_manager as _cm_mod
-
-            choice = audio_devices.resolve_input_device(_cm_mod)
-            if preferred_input is not None and (
-                self._routing_mode == "hands_free" or not audio_devices.is_bluetooth_device(preferred_input)
-            ):
-                target_in = self._preferred_input
+            # When preferred_input is not explicitly given, auto_hybrid / built_in_only
+            # starts on laptop built-in mic so Bluetooth earbuds stay in high-quality
+            # A2DP stereo music playback while JARVIS is sleeping.
+            if preferred_input is None and self._routing_mode in ("auto_hybrid", "built_in_only"):
+                target_in = self._builtin_mic_name or audio_devices.DEFAULT_LABEL
+                self._active_input_role = "builtin"
             else:
-                target_in = choice.device or ""
-            self._routing_strategy = choice.reason
-            self._active_input_role = "bluetooth" if (target_in and audio_devices.is_bluetooth_device(target_in)) else "builtin"
+                target_in = self._preferred_input
+                self._active_input_role = "bluetooth" if audio_devices.is_bluetooth_device(target_in) else "builtin"
 
             # Initialize output first (so input routing knows if output is Bluetooth)
             out_ok = self._open_output_locked(self._preferred_output, reason="startup")
-            if not target_in and self._routing_mode in ("stereo_priority", "built_in_only", "intelligent_hybrid", "auto_hybrid"):
-                in_ok = False
-                with self._state_lock:
-                    self._input_status = STATUS_FAILED
-                    self._last_error = "No compatible non-Bluetooth microphone found (Stereo Priority blocks Bluetooth HFP)."
-                self._log_ui(f"SYS: {self._last_error}")
-            else:
-                in_ok = self._open_input_locked(target_in, reason="startup")
+            in_ok = self._open_input_locked(target_in, reason="startup")
 
             with self._state_lock:
                 self._initialized = True
@@ -529,25 +507,6 @@ class AudioManager:
         is_default_req = not wanted or wanted == audio_devices.DEFAULT_LABEL
         using_fallback = False
 
-        # Enforce Stereo Priority: block Bluetooth Classic mic endpoints (including if OS default is BT)
-        if self._routing_mode in ("stereo_priority", "built_in_only"):
-            check_label = wanted
-            if is_default_req:
-                _ep_id, _ep_name = audio_devices.get_current_default_endpoint("input")
-                check_label = _ep_name or ""
-            if check_label and audio_devices.is_bluetooth_device(check_label):
-                builtin_alt = self._builtin_mic_name or audio_devices.find_builtin_microphone() or ""
-                if builtin_alt and not audio_devices.is_bluetooth_device(builtin_alt):
-                    wanted = builtin_alt
-                    is_default_req = False
-                else:
-                    err_msg = f"Stereo Priority blocked Bluetooth microphone '{check_label}' and no built-in microphone was found."
-                    with self._state_lock:
-                        self._input_status = STATUS_FAILED
-                        self._last_error = err_msg
-                    self._log_ui(f"SYS: {err_msg}")
-                    return False
-
         # Determine target index & supported sample rate
         if is_default_req:
             target_idx = None
@@ -586,15 +545,6 @@ class AudioManager:
 
         def _wrapped_callback(indata, frames, time_info, status) -> None:
             self._last_frame_received_ts = time.monotonic()
-            try:
-                import numpy as np
-
-                arr = np.asarray(indata, dtype=np.float32)
-                if arr.size:
-                    rms = float(np.sqrt(np.mean(arr * arr))) / 32768.0
-                    self._input_level = min(1.0, max(0.0, rms * 4.0))
-            except Exception:
-                pass
             cb = self._user_in_callback
             if cb is None:
                 return
@@ -696,41 +646,19 @@ class AudioManager:
         is_default_req = not wanted or wanted == audio_devices.DEFAULT_LABEL
         using_fallback = False
 
-        # Avoid Bluetooth hands-free output endpoints in Stereo Priority / Intelligent Hybrid
-        if self._routing_mode not in ("hands_free", "bluetooth_only"):
-            wanted = audio_devices.prefer_a2dp_output(wanted)
-            is_default_req = not wanted or wanted == audio_devices.DEFAULT_LABEL
-
         if is_default_req:
             target_idx = None
+            hw_rate = audio_devices.find_supported_rate(None, "output", self._target_out_rate)
             chosen_label = self._resolve_display_for_index(None, audio_devices.DEFAULT_LABEL, "output")
-            if self._routing_mode not in ("hands_free", "bluetooth_only") and audio_devices.is_hands_free_endpoint(chosen_label):
-                alt_out = audio_devices.prefer_a2dp_output(chosen_label)
-                if alt_out and alt_out != chosen_label:
-                    wanted = alt_out
-                    is_default_req = False
-            hw_rate = audio_devices.find_supported_rate(None, "output", 48000) if is_default_req else None
-        if not is_default_req:
+        else:
             target_idx, hw_rate = audio_devices.resolve_with_rate(wanted, "output")
             if target_idx is None or hw_rate is None:
                 using_fallback = True
                 target_idx = None
-                hw_rate = audio_devices.find_supported_rate(None, "output", 48000)
+                hw_rate = audio_devices.find_supported_rate(None, "output", self._target_out_rate)
                 chosen_label = self._resolve_display_for_index(None, audio_devices.DEFAULT_LABEL, "output")
             else:
                 chosen_label = self._resolve_display_for_index(target_idx, wanted, "output")
-
-        hw_channels = 2
-        try:
-            dev_info = sd.query_devices(target_idx) if target_idx is not None else sd.query_devices(kind="output")
-            max_ch = int(dev_info.get("max_output_channels", 2) or 2)
-            hw_channels = 2 if max_ch >= 2 else 1
-            if hw_channels == 2:
-                def_sr = int(round(float(dev_info.get("default_samplerate") or 0)))
-                if def_sr in (48000, 44100):
-                    hw_rate = def_sr
-        except Exception:
-            hw_channels = 2
 
         if hw_rate is None:
             err_msg = f"No usable sample rate found for output '{wanted or audio_devices.DEFAULT_LABEL}'"
@@ -754,7 +682,7 @@ class AudioManager:
         def _create_and_start():
             st = sd.RawOutputStream(
                 samplerate=hw_rate,
-                channels=hw_channels,
+                channels=1,
                 dtype="int16",
                 blocksize=hw_blocksize,
                 device=target_idx,
@@ -807,7 +735,6 @@ class AudioManager:
             self._active_output_idx = target_idx
             self._active_output_name = chosen_label
             self._hw_output_rate = hw_rate
-            self._hw_output_channels = hw_channels
             self._output_latency = lat
             if using_fallback or is_default_req:
                 self._output_status = STATUS_SYSTEM_DEFAULT if using_fallback else STATUS_CONNECTED
@@ -852,25 +779,21 @@ class AudioManager:
         with self._io_lock:
             st = self._out_stream
             hw_rate = self._hw_output_rate
-            hw_channels = self._hw_output_channels
 
         if st is None:
             self._trigger_output_recovery("output stream missing")
             return False
 
         payload = pcm_24k_bytes
-        if hw_rate != self._target_out_rate or hw_channels == 2:
+        if hw_rate != self._target_out_rate:
             try:
                 import numpy as np
 
                 pcm = np.frombuffer(pcm_24k_bytes, dtype=np.int16)
-                if hw_rate != self._target_out_rate:
-                    pcm = audio_devices.resample_pcm_int16(pcm, self._target_out_rate, hw_rate)
-                if hw_channels == 2:
-                    pcm = audio_devices.mono_to_stereo_int16(pcm)
-                payload = pcm.tobytes()
+                resampled = audio_devices.resample_pcm_int16(pcm, self._target_out_rate, hw_rate)
+                payload = resampled.tobytes()
             except Exception as exc:
-                logger.warning("[AudioManager] Output resample/stereo convert error: %s", exc)
+                logger.warning("[AudioManager] Output resample error: %s", exc)
                 return False
 
         try:
@@ -883,38 +806,6 @@ class AudioManager:
             logger.warning("[AudioManager] Output write error (device may have disconnected): %s", exc)
             self._trigger_output_recovery(str(exc))
             return False
-
-    def test_stereo_playback(self, seconds: float = 0.45) -> Dict[str, Any]:
-        """Play distinct Left (440 Hz) and Right (660 Hz) test tones while mic capture stays active."""
-        with self._io_lock:
-            st = self._out_stream
-            hw_rate = self._hw_output_rate
-            hw_channels = self._hw_output_channels
-            out_name = self._active_output_name
-
-        if st is not None and hw_channels == 2:
-            try:
-                import numpy as np
-
-                n_per = max(1, int(hw_rate * seconds))
-                t = np.linspace(0, seconds, n_per, endpoint=False)
-                left_tone = (np.sin(2 * np.pi * 440 * t) * 7500).astype(np.int16)
-                right_tone = (np.sin(2 * np.pi * 660 * t) * 7500).astype(np.int16)
-                silence = np.zeros(n_per, dtype=np.int16)
-                pcm = np.vstack([np.column_stack([left_tone, silence]), np.column_stack([silence, right_tone])])
-                with self._io_lock:
-                    if self._out_stream is st and self._out_stream is not None:
-                        self._out_stream.write(pcm.tobytes())
-                        return {
-                            "ok": True,
-                            "channels": hw_channels,
-                            "samplerate": hw_rate,
-                            "verdict": f"Played Left (440 Hz) -> Right (660 Hz) on '{out_name}' ({hw_channels}ch @ {hw_rate} Hz).",
-                        }
-            except Exception as exc:
-                logger.debug("[AudioManager] Active-stream stereo test fallback: %s", exc)
-
-        return audio_devices.play_stereo_test(out_name, seconds=seconds)
 
     def _trigger_output_recovery(self, reason: str) -> None:
         with self._state_lock:
@@ -1588,23 +1479,20 @@ class AudioManager:
 
             if bt_added and not target_out:
                 target_out = cur_out[1] or bt_added[0]
-            if self._routing_mode not in ("hands_free", "bluetooth_only") and target_out:
-                target_out = audio_devices.prefer_a2dp_output(target_out)
 
-            # Always enforce routing mode on hot-swap so Bluetooth HFP never hijacks input
-            if bt_added or bt_removed or default_in_changed or self._routing_mode in ("stereo_priority", "built_in_only", "intelligent_hybrid", "auto_hybrid"):
+            # Apply Bluetooth-aware mic routing policy when a Bluetooth device
+            # connects or becomes the OS default input, so it does not hijack
+            # input onto HFP unless the user explicitly chose it.
+            if bt_added or (default_in_changed and cur_in[1] and audio_devices.is_bluetooth_device(cur_in[1])):
                 try:
                     import memory.config_manager as _cm
 
                     choice = audio_devices.resolve_input_device(_cm)
-                    self._routing_strategy = choice.reason
                     if choice.device:
                         target_in = choice.device
-                    elif self._routing_mode in ("stereo_priority", "built_in_only", "intelligent_hybrid", "auto_hybrid"):
-                        target_in = ""
                 except Exception:
                     if not target_in:
-                        target_in = audio_devices.find_builtin_mic() or ""
+                        target_in = audio_devices.find_builtin_mic() or cur_in[1] or ""
 
             reason = (
                 "bluetooth_connect"

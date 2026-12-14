@@ -1120,44 +1120,36 @@ def set_voice_name(voice_name: str) -> None:
 
 # ── Audio Input Routing & Bluetooth Mode Settings ──────────────────────────
 
-ROUTING_MODE_STEREO_PRIORITY = "stereo_priority"
-ROUTING_MODE_INTELLIGENT_HYBRID = "intelligent_hybrid"
-ROUTING_MODE_HANDS_FREE = "hands_free"
-# Backward-compatible aliases
-ROUTING_MODE_AUTO_HYBRID = ROUTING_MODE_INTELLIGENT_HYBRID
-ROUTING_MODE_BUILTIN_ONLY = ROUTING_MODE_STEREO_PRIORITY
-ROUTING_MODE_BLUETOOTH_ONLY = ROUTING_MODE_HANDS_FREE
-DEFAULT_ROUTING_MODE = ROUTING_MODE_STEREO_PRIORITY
-
-_ROUTING_MODE_ALIASES = {
-    "stereo_priority": ROUTING_MODE_STEREO_PRIORITY,
-    "built_in_only": ROUTING_MODE_STEREO_PRIORITY,
-    "intelligent_hybrid": ROUTING_MODE_INTELLIGENT_HYBRID,
-    "auto_hybrid": ROUTING_MODE_INTELLIGENT_HYBRID,
-    "hands_free": ROUTING_MODE_HANDS_FREE,
-    "bluetooth_only": ROUTING_MODE_HANDS_FREE,
-}
+ROUTING_MODE_AUTO_HYBRID = "auto_hybrid"
+ROUTING_MODE_BUILTIN_ONLY = "built_in_only"
+ROUTING_MODE_BLUETOOTH_ONLY = "bluetooth_only"
+DEFAULT_ROUTING_MODE = ROUTING_MODE_AUTO_HYBRID
 
 
 def get_audio_routing_mode() -> str:
     """
-    Audio routing mode:
-      • 'stereo_priority' (default): Built-in/non-BT mic + Bluetooth A2DP stereo output.
-        Never opens Bluetooth Classic microphone endpoints.
-      • 'intelligent_hybrid': Uses Bluetooth LE Audio when supported; otherwise built-in mic + stereo output.
-      • 'hands_free': Allows Bluetooth microphone capture (explicit selection only).
+    Hybrid Bluetooth audio routing mode:
+      • 'auto_hybrid': Laptop mic for wake word in sleep (preserves A2DP stereo music);
+                       switches to OPPO Bluetooth mic during conversation.
+      • 'built_in_only': Always use Laptop built-in mic (music always stays stereo).
+      • 'bluetooth_only': Always use OPPO Bluetooth mic (holds HFP call mode).
+    Default: 'auto_hybrid'.
     """
     val = str(load_api_keys().get("audio_routing_mode", DEFAULT_ROUTING_MODE) or DEFAULT_ROUTING_MODE).strip().lower()
-    if val in _ROUTING_MODE_ALIASES:
-        return _ROUTING_MODE_ALIASES[val]
-    # Never silently enable hands-free mode from legacy flags unless explicitly saved as hands_free/bluetooth_only
+    if val in (ROUTING_MODE_AUTO_HYBRID, ROUTING_MODE_BUILTIN_ONLY, ROUTING_MODE_BLUETOOTH_ONLY):
+        return val
+    # Backward compatibility with older audio_input_mode / allow_bluetooth_mic flags
+    if load_api_keys().get("allow_bluetooth_mic", False):
+        return ROUTING_MODE_BLUETOOTH_ONLY
     if load_api_keys().get("audio_input_mode") == "manual":
-        return ROUTING_MODE_STEREO_PRIORITY
+        return ROUTING_MODE_BUILTIN_ONLY
     return DEFAULT_ROUTING_MODE
 
 
 def save_audio_routing_mode(mode: str) -> None:
-    norm = _ROUTING_MODE_ALIASES.get(str(mode or "").strip().lower(), DEFAULT_ROUTING_MODE)
+    norm = str(mode or "").strip().lower()
+    if norm not in (ROUTING_MODE_AUTO_HYBRID, ROUTING_MODE_BUILTIN_ONLY, ROUTING_MODE_BLUETOOTH_ONLY):
+        norm = DEFAULT_ROUTING_MODE
     _patch_config(audio_routing_mode=norm)
 
 

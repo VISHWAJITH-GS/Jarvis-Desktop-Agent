@@ -714,21 +714,8 @@ class WindowAudioMixin:
         self._lbl_audio_state = _st_lbl("STATUS: Initializing · Switch: Idle")
         self._lbl_audio_routing = _st_lbl("ROUTING: Automatic Hybrid · A2DP Stereo: Restored")
         self._lbl_audio_dest = _st_lbl("AUDIO DESTINATION: Initializing...")
-        self._lbl_audio_profile = _st_lbl("PROFILE: Local Stereo · LE Audio: No · Latency: -- ms")
-        self._lbl_audio_level = _st_lbl("MIC LEVEL: [..........] 0%")
         self._waveform_viz = AudioWaveformVisualizer(self._audio_status_card)
         st_lay.addWidget(self._waveform_viz)
-
-        self._btn_test_stereo = QPushButton("Test Stereo Playback")
-        self._btn_test_stereo.setFont(keena_font(7, True))
-        self._btn_test_stereo.setStyleSheet(
-            f"QPushButton {{ background: {C.PANEL}; color: {C.TEXT}; border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 8px; }}"
-            f"QPushButton:hover {{ border-color: {C.PRI}; color: #ffffff; }}"
-        )
-        self._btn_test_stereo.clicked.connect(self._on_test_stereo_clicked)
-        st_lay.addWidget(self._btn_test_stereo)
-        self._lbl_stereo_test = _st_lbl("")
-        st_lay.addWidget(self._lbl_stereo_test)
         lay.addWidget(self._audio_status_card)
 
         combo_style = f"""
@@ -756,14 +743,14 @@ class WindowAudioMixin:
         self._combo_routing.setStyleSheet(combo_style)
         from memory.config_manager import (
             get_audio_routing_mode,
-            ROUTING_MODE_STEREO_PRIORITY,
-            ROUTING_MODE_INTELLIGENT_HYBRID,
-            ROUTING_MODE_HANDS_FREE,
+            ROUTING_MODE_AUTO_HYBRID,
+            ROUTING_MODE_BUILTIN_ONLY,
+            ROUTING_MODE_BLUETOOTH_ONLY,
         )
 
-        self._combo_routing.addItem("Stereo Priority — Default (Built-in Mic + Stereo Output)", ROUTING_MODE_STEREO_PRIORITY)
-        self._combo_routing.addItem("Intelligent Hybrid (LE Audio if supported, else Stereo Priority)", ROUTING_MODE_INTELLIGENT_HYBRID)
-        self._combo_routing.addItem("Hands-Free Mode (Bluetooth Mic — Reduced Quality)", ROUTING_MODE_HANDS_FREE)
+        self._combo_routing.addItem("Automatic Hybrid (OPPO Earbuds + Laptop Wake Mic)", ROUTING_MODE_AUTO_HYBRID)
+        self._combo_routing.addItem("Laptop Microphone Only (Preserves Stereo Always)", ROUTING_MODE_BUILTIN_ONLY)
+        self._combo_routing.addItem("OPPO Microphone Only (Continuous Hands-Free)", ROUTING_MODE_BLUETOOTH_ONLY)
         cur_rm = get_audio_routing_mode()
         idx_rm = self._combo_routing.findData(cur_rm)
         self._combo_routing.setCurrentIndex(idx_rm if idx_rm >= 0 else 0)
@@ -963,15 +950,9 @@ class WindowAudioMixin:
         out_st = status.get("output_status", "Initializing")
         bt_st = status.get("bluetooth_status", "Disconnected")
         in_sr = status.get("input_sample_rate", 16000)
-        out_sr = status.get("output_sample_rate", 48000)
-        out_ch = status.get("output_channels", 2)
-        lat_ms = int(round(float(status.get("output_latency", 0.0) or 0.0) * 1000))
+        out_sr = status.get("output_sample_rate", 24000)
         init_st = status.get("init_status", "Initializing")
         sw_st = status.get("switching_status", "Idle")
-        bt_profile = status.get("bt_profile", "Local Stereo")
-        le_ok = "Yes" if status.get("le_audio_supported") else "No"
-        protected = bool(status.get("stereo_protected", True))
-        lvl = float(status.get("input_level", 0.0) or 0.0)
 
         if hasattr(self, "_lbl_audio_mic") and self._lbl_audio_mic:
             self._lbl_audio_mic.setText(f"MIC: {in_dev}  [{in_st}]")
@@ -984,30 +965,23 @@ class WindowAudioMixin:
             self._lbl_audio_bt.setText(f"BLUETOOTH: {bt_st}")
             self._lbl_audio_bt.setStyleSheet(f"color: {bt_col}; border: none; background: transparent;")
         if hasattr(self, "_lbl_audio_rates") and self._lbl_audio_rates:
-            self._lbl_audio_rates.setText(f"RATES: IN {in_sr} Hz · OUT {out_sr} Hz ({out_ch}ch) · HEALTH: {init_st}")
-        if hasattr(self, "_lbl_audio_profile") and self._lbl_audio_profile:
-            self._lbl_audio_profile.setText(f"PROFILE: {bt_profile} · LE Audio: {le_ok} · Latency: {lat_ms} ms")
-        if hasattr(self, "_lbl_audio_level") and self._lbl_audio_level:
-            bars = int(round(min(1.0, max(0.0, lvl)) * 10))
-            meter = "#" * bars + "." * (10 - bars)
-            self._lbl_audio_level.setText(f"MIC LEVEL: [{meter}] {int(round(lvl * 100))}%")
+            self._lbl_audio_rates.setText(f"RATES: IN {in_sr} Hz · OUT {out_sr} Hz")
         if hasattr(self, "_lbl_audio_state") and self._lbl_audio_state:
             self._lbl_audio_state.setText(f"INIT: {init_st} · SWITCH: {sw_st}")
         if hasattr(self, "_lbl_audio_routing") and self._lbl_audio_routing:
-            rmode = status.get("routing_mode", "stereo_priority")
+            rmode = status.get("routing_mode", "auto_hybrid")
             role = status.get("active_input_role", "builtin")
             trans = status.get("transition_state", "idle")
+            a2dp = status.get("a2dp_restored", True)
             mode_lbl = (
-                "Stereo Priority"
-                if rmode in ("stereo_priority", "built_in_only")
-                else ("Intelligent Hybrid" if rmode in ("intelligent_hybrid", "auto_hybrid") else "Hands-Free")
+                "Hybrid" if rmode == "auto_hybrid" else ("Laptop Mic" if rmode == "built_in_only" else "OPPO Mic")
             )
-            role_lbl = "Built-in Mic" if role == "builtin" else "Bluetooth Mic"
-            stereo_lbl = "Stereo Protected" if protected else "HFP Active (Reduced Quality)"
+            role_lbl = "Laptop Mic" if role == "builtin" else "OPPO Mic"
+            stereo_lbl = "Stereo Restored" if a2dp else "HFP Active"
             trans_lbl = f" · Transition: {trans}" if trans != "idle" else ""
             self._lbl_audio_routing.setText(f"ROUTING: {mode_lbl} ({role_lbl}) · {stereo_lbl}{trans_lbl}")
             self._lbl_audio_routing.setStyleSheet(
-                f"color: {C.GREEN if protected else '#f4b942'}; border: none; background: transparent;"
+                f"color: {C.GREEN if a2dp else '#38BDF8'}; border: none; background: transparent;"
             )
         if hasattr(self, "_lbl_audio_dest") and self._lbl_audio_dest:
             try:
@@ -1018,25 +992,6 @@ class WindowAudioMixin:
                 self._lbl_audio_dest.setStyleSheet(f"color: {C.PRI if eng.lower().startswith('gemini') else '#38BDF8'}; border: none; background: transparent;")
             except Exception:
                 pass
-
-    def _on_test_stereo_clicked(self):
-        if hasattr(self, "_lbl_stereo_test") and self._lbl_stereo_test:
-            self._lbl_stereo_test.setText("Testing Left -> Right stereo...")
-
-        def _worker():
-            try:
-                from core.audio_manager import AudioManager
-
-                res = AudioManager.get_instance().test_stereo_playback()
-                msg = str(res.get("verdict") or ("Stereo test passed." if res.get("ok") else "Stereo test failed."))
-            except Exception as e:
-                msg = f"Stereo test error: {e}"
-            try:
-                self.write_log(f"SYS: {msg}")
-            except Exception:
-                pass
-
-        threading.Thread(target=_worker, daemon=True, name="stereo-test").start()
 
     def _on_routing_tab_changed(self, idx: int):
         if not hasattr(self, "_combo_routing"):
