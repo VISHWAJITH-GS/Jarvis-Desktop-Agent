@@ -231,7 +231,7 @@ class LiveAudioMixin:
         out_buf, in_buf = [], []
         confirm_handled_in_turn = False
 
-        from core.activation_gate import GateState, TurnActivationGate, matches_jarvis_prefix
+        from core.activation_gate import GateState, TurnActivationGate, matches_jarvis_prefix, strip_jarvis_prefix
 
         gate = getattr(self, "_activation_gate", None)
         if gate is None:
@@ -348,7 +348,16 @@ class LiveAudioMixin:
                                         is_self_voice = False
 
                                 prev_auth = gate.is_authorized
-                                gate.feed_input_fragment(raw_in, is_self_voice=is_self_voice)
+                                _confirm_fn = None
+                                if confirm_gate.get_pending() is not None:
+                                    _confirm_fn = lambda c: (
+                                        confirm_gate.matches_confirm(c) or confirm_gate.matches_cancel(c)
+                                    )
+                                gate.feed_input_fragment(
+                                    raw_in,
+                                    is_self_voice=is_self_voice,
+                                    confirm_check=_confirm_fn,
+                                )
                                 if not prev_auth and gate.is_authorized:
                                     _flush_gate_buffers()
 
@@ -560,7 +569,12 @@ class LiveAudioMixin:
                                     response={"result": res_text},
                                 )
                             else:
+                                _had_pending = confirm_gate.get_pending() is not None
                                 fr = await self._execute_tool(fc)
+                                if not _had_pending and confirm_gate.get_pending() is not None:
+                                    # Do not auto-confirm a newly-created pending action
+                                    # on the same turn's turn_complete.
+                                    confirm_handled_in_turn = True
                             fn_responses.append(fr)
                         await self.session.send_tool_response(function_responses=fn_responses)
                         gate.authorize_system_turn("tool_response")

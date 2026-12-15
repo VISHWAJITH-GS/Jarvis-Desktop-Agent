@@ -113,7 +113,7 @@ CANCEL_WORDS_BY_LANG: dict[str, set[str]] = {
     # English
     "en": {
         "cancel", "cancelled", "no", "nope", "stop", "don't", "dont", "abort",
-        "never mind", "negative", "reject", "decline", "discard", "halt",
+        "never mind", "negative", "reject", "decline", "discard", "halt", "drop", "drop it",
     },
     # Spanish
     "es": {
@@ -1063,17 +1063,27 @@ class ConfirmationManager:
 
         is_conf = False
         is_canc = False
+        clean_utt = utterance
+        try:
+            from core.activation_gate import strip_jarvis_prefix
+
+            stripped = strip_jarvis_prefix(utterance)
+            if stripped:
+                clean_utt = stripped
+        except Exception:
+            pass
+
         if in_spotify_disambig:
-            low_u = re.sub(r"[^\w\s]", "", str(utterance or "").strip().lower())
+            low_u = re.sub(r"[^\w\s]", "", str(clean_utt or "").strip().lower())
             if re.search(r"\b(second|2nd|two|alternative|other one|the second one)\b", low_u):
                 is_canc = True
 
         if in_draft_review:
-            is_conf = is_strict_draft_confirm(utterance)
-            is_canc = is_strict_draft_cancel(utterance)
+            is_conf = is_strict_draft_confirm(clean_utt)
+            is_canc = is_strict_draft_cancel(clean_utt)
         elif not (in_spotify_disambig and is_canc):
-            is_conf = matches_confirm(utterance)
-            is_canc = matches_cancel(utterance)
+            is_conf = matches_confirm(clean_utt)
+            is_canc = matches_cancel(clean_utt)
 
         if not (is_conf or is_canc):
             if in_draft_review:

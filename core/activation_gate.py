@@ -94,6 +94,16 @@ def matches_jarvis_prefix(text: str) -> bool:
     return bool(_JARVIS_PREFIX_RE.match(text))
 
 
+def strip_jarvis_prefix(text: str) -> str:
+    """Strip a leading Jarvis/ASR-variant prefix and punctuation, returning the remainder."""
+    if not text:
+        return ""
+    m = _JARVIS_PREFIX_RE.match(text)
+    if not m:
+        return text.strip()
+    return _LEADING_TRIM_RE.sub("", text[m.end() :]).strip()
+
+
 def _could_still_match_jarvis(text: str) -> bool:
     """Return True if *text* is a prefix of 'jarvis' (or a close ASR variant)."""
     cleaned = _LEADING_TRIM_RE.sub("", text or "").lower()
@@ -140,7 +150,12 @@ class TurnActivationGate:
             self._decision_logged = True
             self._log(f"[ActivationGate] ACCEPTED (system={reason})")
 
-    def feed_input_fragment(self, raw_text: str, is_self_voice: bool = False) -> GateState:
+    def feed_input_fragment(
+        self,
+        raw_text: str,
+        is_self_voice: bool = False,
+        confirm_check: Callable[[str], bool] | None = None,
+    ) -> GateState:
         """Accumulate an input_transcription fragment and update gate state."""
         cleaned = _strip_ctrl(raw_text)
         if not cleaned or not cleaned.strip():
@@ -160,6 +175,18 @@ class TurnActivationGate:
             return self.state
 
         full = self.transcript
+        if confirm_check is not None:
+            cand = strip_jarvis_prefix(full)
+            if cand and confirm_check(cand):
+                self.state = GateState.AUTHORIZED
+                if not self._decision_logged:
+                    self._decision_logged = True
+                    self._log(f"[ActivationGate] ACCEPTED (confirmation, chars={len(full)})")
+                return self.state
+            # Keep pending while typing/speaking a prefix of 'confirm'/'cancel'/'yes'/'no'
+            low_cand = cand.lower()
+            if low_cand and any(w.startswith(low_cand) for w in ("confirm", "cancel", "yes", "no", "drop", "okay", "proceed")):
+                return self.state
         # Check if we already have a standalone "Jarvis" followed by a boundary
         # (space or punctuation). If the text is just "Jarvis" with no trailing
         # boundary yet, wait for either a boundary or finalize_utterance().

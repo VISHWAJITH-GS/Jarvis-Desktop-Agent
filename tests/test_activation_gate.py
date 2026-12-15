@@ -310,3 +310,26 @@ def test_tool_dispatcher_blocks_when_gate_unauthorized():
     fc = SimpleNamespace(id="fc-9", name="open_app", args={"name": "Chrome"})
     res = asyncio.run(dispatcher.execute_tool(live, fc))
     assert res.response["status"] == "blocked"
+
+
+def test_strip_jarvis_prefix_for_confirmations():
+    from core.activation_gate import strip_jarvis_prefix
+    from core.confirm import matches_confirm
+
+    assert strip_jarvis_prefix("Javed confirm") == "confirm"
+    assert strip_jarvis_prefix("Jarvis, confirm") == "confirm"
+    assert matches_confirm(strip_jarvis_prefix("Javed confirm")) is True
+    assert matches_confirm("confirm") is True
+
+
+@pytest.mark.parametrize("word", ["confirm", "Confirm", "yes", "no", "drop"])
+def test_confirmation_words_accepted_without_jarvis_when_pending(word: str):
+    from core.confirm import matches_cancel, matches_confirm
+
+    gate = TurnActivationGate(log_fn=lambda _: None)
+    state = gate.feed_input_fragment(
+        word,
+        confirm_check=lambda c: matches_confirm(c) or matches_cancel(c),
+    )
+    assert state == GateState.AUTHORIZED
+    assert gate.is_authorized
