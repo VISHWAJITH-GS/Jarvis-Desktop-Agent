@@ -91,8 +91,8 @@ _chosen_api: dict = {"input": None, "output": None}
 # amount of reasoning would have produced.
 _PREFERRED_APIS = {
     "Windows": {
-        "input": ("wasapi", "directsound", "mme"),
-        "output": ("wasapi", "mme"),  # DirectSound output is a silent sink on Win11!
+        "input": ("directsound", "mme", "wasapi"),
+        "output": ("mme", "wasapi"),  # DirectSound output is a silent sink on Win11!
     },
     "Darwin": {
         "input": ("core audio",),

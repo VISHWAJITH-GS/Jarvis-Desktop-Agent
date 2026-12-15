@@ -74,6 +74,12 @@ def main():
     startup_mark("UI shown")
 
     def runner():
+        # Prefetch PortAudio device list in parallel while API key & live_session load.
+        threading.Thread(
+            target=lambda: __import__("core.audio_devices", fromlist=["list_devices"]).list_devices("input"),
+            daemon=True,
+            name="audio-prefetch",
+        ).start()
         ui.wait_for_api_key()
         startup_mark("API key ready")
         from core.live_session import JarvisLive
