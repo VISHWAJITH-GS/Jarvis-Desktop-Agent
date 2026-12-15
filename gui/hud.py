@@ -317,11 +317,23 @@ class HudCanvas(QWidget):
         self._current_accent = COLOR_STATE_LISTENING
         self._reduced_motion = False
 
-        self._last_t = time.time()
-        self._step_t = time.time()
+        self._last_t = time.perf_counter()
+        self._step_t = self._last_t
         self._drag_start = None
         self._win_start = None
         self._is_drag = False
+
+        # Precomputed static dial tick geometry (72 ticks, 0 allocations per frame)
+        self._dial_ticks = tuple(
+            (
+                k % 6 == 0,
+                math.cos(math.radians(k * 5)) * (102 if k % 6 == 0 else 106),
+                math.sin(math.radians(k * 5)) * (102 if k % 6 == 0 else 106),
+                math.cos(math.radians(k * 5)) * 112,
+                math.sin(math.radians(k * 5)) * 112,
+            )
+            for k in range(72)
+        )
 
         self._fps_interval = 16
         self._tmr = QTimer(self)
@@ -333,10 +345,14 @@ class HudCanvas(QWidget):
         is_hidden_or_min = not self.isVisible() or (w is not None and w.isMinimized())
         if is_hidden_or_min:
             target_ms = 500  # near-zero (2 FPS) when minimized or hidden
-        elif getattr(self, "_active_state", "STANDBY") in ("SPEAKING", "THINKING"):
-            target_ms = 16  # 60 FPS during speaking/thinking
-        elif getattr(self, "_active_state", "STANDBY") in ("LISTENING", "PROCESSING", "EXECUTING"):
-            target_ms = 33  # 30 FPS during listening/executing
+        elif getattr(self, "_active_state", "STANDBY") in (
+            "SPEAKING",
+            "THINKING",
+            "LISTENING",
+            "PROCESSING",
+            "EXECUTING",
+        ):
+            target_ms = 16  # smooth 60 FPS across all active states
         else:
             target_ms = 66  # 15 FPS when idle / STANDBY / SLEEPING / MUTED
 
@@ -615,6 +631,7 @@ class HudCanvas(QWidget):
                 self._update_timer_interval()
                 return
 
+            now_mono = time.perf_counter()
             now = time.time()
             # Overlay expiration tracking
             if getattr(self, "_center_mode", "reactor") == "clock":
@@ -627,9 +644,9 @@ class HudCanvas(QWidget):
                     self._center_mode = "reactor"
                     self._timer_data = None
                     self.update()
-            prev_t = getattr(self, "_step_t", now)
-            dt = min(max(0.0, now - prev_t), 0.1)
-            self._step_t = now
+            prev_t = getattr(self, "_step_t", now_mono)
+            dt = min(max(0.0, now_mono - prev_t), 0.05)
+            self._step_t = now_mono
 
             # Visemes / Peak audio
             sched = getattr(self, "_visemes", None)
@@ -1211,16 +1228,15 @@ class HudCanvas(QWidget):
                 p.drawEllipse(center, R - 2, R - 2)
                 p.setBrush(Qt.BrushStyle.NoBrush)
 
-            # Dial ticks (72 ticks, every 6th long)
+            # Dial ticks (72 ticks, every 6th long — precomputed geometry & reused pens)
             p.save()
             p.translate(center)
             p.rotate(-self.spin * 0.35)
-            for k in range(72):
-                long_tick = k % 6 == 0
-                p.setPen(QPen(rgba(accent, 215 if long_tick else 90), 2 if long_tick else 1))
-                r0 = 102 if long_tick else 106
-                a = math.radians(k * 5)
-                p.drawLine(QPointF(math.cos(a) * r0, math.sin(a) * r0), QPointF(math.cos(a) * 112, math.sin(a) * 112))
+            pen_long = QPen(rgba(accent, 215), 2)
+            pen_short = QPen(rgba(accent, 90), 1)
+            for long_tick, x0, y0, x1, y1 in self._dial_ticks:
+                p.setPen(pen_long if long_tick else pen_short)
+                p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
             p.restore()
 
             # Counter-rotating segmented arcs
