@@ -103,7 +103,7 @@ class LiveMonitorsMixin:
         task_reminder = ""
         if startup_cfg.get("task_reminder", True):
             try:
-                from plugins.productivity import ProductivityStore
+                from plugins._productivity import ProductivityStore
                 store = await asyncio.to_thread(ProductivityStore)
                 data = await asyncio.to_thread(store.load)
                 tasks = data.get("tasks", {}) if isinstance(data, dict) else {}
@@ -140,7 +140,7 @@ class LiveMonitorsMixin:
         try:
             def _sync_startup_tasks():
                 try:
-                    from plugins.productivity import get_store, list_tasks
+                    from plugins._productivity import get_store, list_tasks
                     list_tasks(get_store(), {"status": "pending"})
                 except Exception as e:
                     print(f"[JARVIS] Startup task sync error: {e}")
@@ -152,7 +152,7 @@ class LiveMonitorsMixin:
                 print("[JARVIS] Startup task & reminder sync complete.")
                 if getattr(self, "ui", None):
                     try:
-                        from plugins.productivity import get_store
+                        from plugins._productivity import get_store
                         tasks_data = get_store().load().get("tasks", {})
                         has_pending = any(t.get("status") == "pending" for t in tasks_data.values())
                         if has_pending and hasattr(self.ui, "show_tasks"):

@@ -16,7 +16,6 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from actions.antigravity_launcher import get_window_status, is_allowed_root, resolve_ide_path
 from core import outcome
 
 logger = logging.getLogger("version_control")
@@ -75,23 +74,14 @@ def _resolve_repo_dir(cwd: Optional[str] = None) -> Tuple[Optional[Path], Option
     """Determine the active git directory and verify it is a git work tree."""
     target: Optional[Path] = None
     if cwd:
-        resolved, _ = resolve_ide_path(cwd)
-        if resolved and resolved.is_dir():
-            target = resolved
+        p = Path(cwd).expanduser()
+        if not p.is_absolute():
+            p = Path.cwd() / p
+        if p.is_dir():
+            target = p.resolve()
 
     if not target:
-        st = get_window_status()
-        open_f = st.get("open_folder")
-        if open_f:
-            resolved_proj, _ = resolve_ide_path(open_f)
-            if resolved_proj and resolved_proj.is_dir():
-                target = resolved_proj
-
-    if not target:
-        target = Path.cwd()
-
-    if not is_allowed_root(target):
-        return None, f"Access denied: '{target}' is outside allowed directories."
+        target = Path.cwd().resolve()
 
     try:
         check = subprocess.run(

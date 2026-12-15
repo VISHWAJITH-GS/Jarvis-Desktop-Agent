@@ -88,13 +88,6 @@ class BrowserProviderManager:
         if "cdp" in self._providers:
             return self._providers["cdp"]
         raise RuntimeError(f"No valid browser provider registered for '{target}'.")
-        if target in self._providers:
-            return self._providers[target]
-        if "ego" in self._providers:
-            return self._providers["ego"]
-        if "cdp" in self._providers:
-            return self._providers["cdp"]
-        raise RuntimeError(f"No valid browser provider registered for '{target}'.")
 
     def get_active_provider(self) -> BrowserProvider:
         """

@@ -12,7 +12,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from actions import _chat_extractors
-from actions.page_to_file import page_to_file
 from core import confirm
 from core.speech_filter import (
     is_allowed_language,
@@ -122,75 +121,6 @@ def test_chat_export_to_file_and_verification(tmp_path):
     assert "You:\nHow do I optimize a list comprehension in Python?" in text
     assert "ChatGPT:\nHere is an example:" in text
     assert "```python" in text
-
-
-# ── 3. "Open It" Triggers Editor Launch ───────────────────────────────────────
-
-def test_page_to_file_open_file_launches_editor(tmp_path):
-    mock_mgr = MagicMock()
-    mock_mgr.check_connection.return_value = (True, "Connected")
-    mock_page = MagicMock()
-    mock_page.is_closed.return_value = False
-    mock_page.url = "https://chatgpt.com/c/active"
-    mock_mgr.active_page = mock_page
-
-    messages = [
-        {"role": "user", "author": "You", "text": "Test question"},
-        {"role": "assistant", "author": "ChatGPT", "text": "Test answer"},
-    ]
-
-    def mock_run_coro(coro, timeout=30.0):
-        if hasattr(coro, "close"):
-            coro.close()
-        return messages
-
-    mock_mgr.run_coroutine.side_effect = mock_run_coro
-
-    dest_folder = str(tmp_path / "chats")
-    with patch("actions.page_to_file.get_browser_session_manager", return_value=mock_mgr), \
-         patch("os.startfile") as mock_startfile:
-        res = page_to_file({
-            "goal": "save this chat and open it",
-            "folder": dest_folder,
-            "filename": "my_opened_chat.txt",
-        })
-
-    assert "status=done" in res
-    assert "verdict=verified" in res
-    assert mock_startfile.called
-    opened_path = str(mock_startfile.call_args[0][0])
-    assert "my_opened_chat.txt" in opened_path
-
-
-# ── 4. Empty Extraction Returns not_done and Creates No File ─────────────────
-
-def test_empty_extraction_returns_not_done_and_no_file(tmp_path):
-    mock_mgr = MagicMock()
-    mock_mgr.check_connection.return_value = (True, "Connected")
-    mock_page = MagicMock()
-    mock_page.is_closed.return_value = False
-    mock_page.url = "https://example.com/empty"
-    mock_mgr.active_page = mock_page
-
-    # Returns empty messages
-    def mock_run_coro(coro, timeout=30.0):
-        if hasattr(coro, "close"):
-            coro.close()
-        return []
-
-    mock_mgr.run_coroutine.side_effect = mock_run_coro
-
-    dest_folder = tmp_path / "empty_target"
-    with patch("actions.page_to_file.get_browser_session_manager", return_value=mock_mgr):
-        res = page_to_file({
-            "folder": str(dest_folder),
-            "filename": "should_not_exist.txt",
-        })
-
-    assert "status=failed" in res
-    assert "verdict=not_done" in res
-    # Assert target file was never created
-    assert not (dest_folder / "should_not_exist.txt").exists()
 
 
 # ── 5. Speech Noise and Foreign Language Artifact Rejection ──────────────────

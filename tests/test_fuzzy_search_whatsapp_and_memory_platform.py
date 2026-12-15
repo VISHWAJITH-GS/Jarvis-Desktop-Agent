@@ -58,40 +58,6 @@ class TestFuzzySearchAndFallback(unittest.TestCase):
             self.assertTrue("Found" in result or "similar" in result)
 
 
-class TestWhatsAppSearchBarEmptying(unittest.TestCase):
-    @patch("actions.send_message.pyautogui")
-    def test_search_in_app_empties_search_bar_before_typing(self, mock_pyautogui):
-        from actions import send_message
-
-        # Mock require_pyautogui
-        with patch.object(send_message, "_require_pyautogui", return_value=None):
-            with patch.object(send_message, "_paste_text") as mock_paste:
-                send_message._search_in_app("Mom")
-
-                # Verify hotkey was pressed to focus search
-                mock_pyautogui.hotkey.assert_any_call("ctrl", "f")
-
-                # Verify select all was executed
-                mock_pyautogui.hotkey.assert_any_call("ctrl", "a")
-
-                # Verify backspace and delete were pressed to empty the bar
-                mock_pyautogui.press.assert_any_call("backspace")
-                mock_pyautogui.press.assert_any_call("delete")
-
-                # Verify contact name was pasted after emptying
-                mock_paste.assert_called_with("Mom")
-
-    def test_whatsapp_core_clears_search_bar_before_typing(self):
-        from plugins import _whatsapp_core as wa
-
-        driver = wa.WhatsAppDriver()
-        mock_res = outcome.result_done("resolve_contact", "Found", verified=True, data={"contact": "Rahul"})
-        with patch.object(driver._web, "resolve_contact", return_value=mock_res):
-            ok, chosen, candidates = driver.resolve_contact("Rahul")
-            self.assertTrue(ok)
-            self.assertEqual(chosen, "Rahul")
-
-
 class TestMemoryAndActionsPlatform(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

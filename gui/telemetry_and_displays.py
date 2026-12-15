@@ -1260,12 +1260,6 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self._handle_mouse_release(e)
         super().mouseReleaseEvent(e)
 
-    def eventFilter(self, watched, event):
-        if watched == getattr(self, "_outer", None):
-            if self._filter_child_mouse_event(watched, event):
-                return True
-        return super().eventFilter(watched, event)
-
     def mouseDoubleClickEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton and e.position().toPoint().y() <= 38:
             self.maximize_window()

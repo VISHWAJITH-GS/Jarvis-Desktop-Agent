@@ -45,49 +45,6 @@ def gmail_search(parameters: dict, **kwargs) -> str:
     from plugins.gmail_status import fetch_gmail_status
 
     return fetch_gmail_status(query=query)
-    js_extract = """
-    () => {
-        const rows = document.querySelectorAll('tr.zA');
-        const results = [];
-        for (let i = 0; i < rows.length; i++) {
-            const r = rows[i];
-            const senderEl = r.querySelector('span[email], span.zF, span.bA');
-            const subjectEl = r.querySelector('span.bog, span[data-thread-id]');
-            const snippetEl = r.querySelector('span.y2');
-            const dateEl = r.querySelector('td.xW span');
-            const threadId = r.getAttribute('data-thread-id') || r.id || '';
-
-            results.push({
-                thread_id: threadId,
-                sender: senderEl ? (senderEl.innerText || senderEl.getAttribute('email') || '').trim() : '',
-                subject: subjectEl ? (subjectEl.innerText || '').trim() : '',
-                snippet: snippetEl ? (snippetEl.innerText || '').trim() : '',
-                date: dateEl ? (dateEl.innerText || '').trim() : '',
-            });
-        }
-        return results;
-    }
-    """
-    raw_threads = tab.evaluate(js_extract) or []
-    threads = raw_threads[:max_results]
-
-    if not threads:
-        return ToolResult.ok(
-            f"No emails found matching query '{query}'.",
-            data={"query": query, "count": 0, "threads": []},
-        ).to_action_result("gmail_search")
-
-    summary_lines = [f"Found {len(threads)} emails for '{query}':"]
-    for idx, t in enumerate(threads, 1):
-        summary_lines.append(
-            f"[{idx}] From: {t['sender']} | Subj: {t['subject']} | Date: {t['date']} (ID: {t['thread_id']})"
-        )
-
-    return ToolResult.ok(
-        "\n".join(summary_lines),
-        data={"query": query, "count": len(threads), "threads": threads},
-        verified=True,
-    ).to_action_result("gmail_search")
 
 
 # ── 2. gmail_read ─────────────────────────────────────────────────────────────
@@ -99,56 +56,6 @@ def gmail_read(parameters: dict, **kwargs) -> str:
     from plugins.gmail_status import read_gmail_message
 
     return read_gmail_message(thread_id)
-
-    tab = _get_gmail_tab()
-    logged_in, reason = SessionGuard.check_logged_in(tab)
-    if not logged_in:
-        return ToolResult.needs_login(reason).to_action_result("gmail_read")
-
-    deep_link = f"{GMAIL_BASE_URL}/#all/{thread_id}"
-    tab.goto(deep_link)
-    tab.wait_for_selector('div.a3s, div[role="listitem"]', timeout_sec=6.0)
-
-    js_extract_body = """
-    () => {
-        const bodies = document.querySelectorAll('div.a3s.aiL, div.a3s');
-        const bodyText = bodies.length > 0 ? bodies[bodies.length - 1].innerText : '';
-        const subjEl = document.querySelector('h2.hP');
-        const senderEl = document.querySelector('span.gD');
-        const attachEls = document.querySelectorAll('span.aV3, span[download_url]');
-        const attachments = [];
-        for (const a of attachEls) {
-            attachments.push((a.innerText || a.getAttribute('download_url') || '').trim());
-        }
-        return {
-            subject: subjEl ? subjEl.innerText : '',
-            sender: senderEl ? (senderEl.getAttribute('email') || senderEl.innerText) : '',
-            body: bodyText,
-            attachments: attachments
-        };
-    }
-    """
-    res = tab.evaluate(js_extract_body) or {}
-    body_text = res.get("body", "")
-    wrapped_body = wrap_untrusted(f"gmail_thread_{thread_id}", body_text)
-
-    summary = (
-        f"Email from {res.get('sender', 'Unknown')} | Subject: '{res.get('subject', '')}'\n"
-        f"Attachments: {', '.join(res.get('attachments', [])) or 'None'}\n\n"
-        f"{wrapped_body}"
-    )
-
-    return ToolResult.ok(
-        summary,
-        data={
-            "thread_id": thread_id,
-            "sender": res.get("sender"),
-            "subject": res.get("subject"),
-            "body": wrapped_body,
-            "attachments": res.get("attachments", []),
-        },
-        verified=True,
-    ).to_action_result("gmail_read")
 
 
 # ── 3. gmail_draft ────────────────────────────────────────────────────────────

@@ -445,21 +445,6 @@ def open_app(parameters=None, response=None, player=None, session_memory=None) -
         except Exception as e:
             logger.debug(f"[open_app] Ego launch error: {e}")
 
-    if clean_spoken in ("whatsapp", "whatsapp desktop", "wapp", "wp"):
-        try:
-            from plugins.whatsapp_desktop import run as _wa_desktop_run
-
-            msg = _wa_desktop_run({"action": "open_app"}, player=player)
-            _log(player, f"JARVIS: {msg}")
-            return outcome.done(
-                "open_app",
-                msg,
-                app="WhatsApp Desktop",
-                verified=True,
-            )
-        except Exception as e:
-            return outcome.failed("open_app", f"Could not open WhatsApp Web: {e}", app="WhatsApp Web")
-
     # Already open? Then there is nothing to launch and nothing to wait for,
     # and saying so is more useful than a second copy. This is also the one
     # branch that can answer `done` immediately, because the evidence is

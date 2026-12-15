@@ -670,14 +670,26 @@ def resolve_with_rate(name: str, kind: str) -> tuple[Optional[int], Optional[int
                         continue
                 yield idx, (dev.get("name") or "").strip()
 
-        list_devices(kind)
+        active_names = list_devices(kind)
+        wanted_fold = _fold(wanted)
+        # Fast-fail for disconnected/unavailable devices: only probe devices that
+        # are actually present in the active endpoint list.
+        if active_names and wanted != DEFAULT_LABEL:
+            _is_active = any(
+                (an == wanted)
+                or (an.startswith(wanted[:24]) or wanted.startswith(an[:24]))
+                or (wanted_fold and (wanted_fold in _fold(an) or _fold(an) in wanted_fold))
+                for an in active_names
+                if an != DEFAULT_LABEL
+            )
+            if not _is_active:
+                return None, None
+
         chosen = _chosen_api.get(kind)
         pref_platform = _PREFERRED_APIS.get(platform.system(), {})
         pref_raw = pref_platform.get(kind, ()) if isinstance(pref_platform, dict) else pref_platform
         preferred: tuple = tuple(pref_raw) if isinstance(pref_raw, (tuple, list)) else ()
         orders = ([chosen] if chosen is not None else []) + [a for a in preferred if a != chosen] + [None]
-
-        wanted_fold = _fold(wanted)
 
         for api_filter in orders:
             partial: Optional[tuple[int, int]] = None

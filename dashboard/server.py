@@ -1443,95 +1443,6 @@ class DashboardServer:
         # ══════════════════════════════════════════════════════════════════════
         # Skill Library & Learning Endpoints
         # ══════════════════════════════════════════════════════════════════════
-        @app.get("/api/skills")
-        async def list_skills_endpoint(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            try:
-                from core.skill_learning.skill_registry import get_default_skill_registry
-
-                reg = get_default_skill_registry()
-                reg.reload()
-                skills = [s.to_dict() for s in reg.get_all_skills(approved_only=False)]
-                return JSONResponse({"ok": True, "skills": skills})
-            except Exception as e:
-                return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-
-        @app.get("/api/skills/learning-status")
-        async def learning_status_endpoint(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            try:
-                from core.skill_learning.learning_manager import get_default_learning_manager
-
-                mgr = get_default_learning_manager()
-                session_data = mgr.current_session.to_dict() if mgr.current_session else None
-                return JSONResponse(
-                    {
-                        "ok": True,
-                        "is_active": mgr.is_learning_active(),
-                        "session": session_data,
-                    }
-                )
-            except Exception as e:
-                return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-
-        @app.get("/api/skills/{skill_id}")
-        async def get_skill_endpoint(skill_id: str, req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            try:
-                from core.skill_learning.skill_registry import get_default_skill_registry
-
-                reg = get_default_skill_registry()
-                skill = reg.get_skill(skill_id)
-                if not skill:
-                    return JSONResponse({"error": "Skill not found"}, status_code=404)
-                return JSONResponse({"ok": True, "skill": skill.to_dict()})
-            except Exception as e:
-                return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-
-        @app.post("/api/skills/{skill_id}/approve")
-        async def approve_skill_endpoint(skill_id: str, req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            try:
-                from core.skill_learning.learning_manager import get_default_learning_manager
-
-                mgr = get_default_learning_manager()
-                res = mgr.approve_skill(skill_id)
-                return JSONResponse(res.to_dict())
-            except Exception as e:
-                return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-
-        @app.post("/api/skills/{skill_id}/test")
-        async def test_skill_endpoint(skill_id: str, req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            try:
-                body = await req.json() if req.headers.get("content-type") == "application/json" else {}
-                from core.skill_learning.learning_manager import get_default_learning_manager
-
-                mgr = get_default_learning_manager()
-                res = mgr.test_skill(skill_id, test_parameters=body.get("parameters", {}))
-                return JSONResponse(res.to_dict())
-            except Exception as e:
-                return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-
-        @app.delete("/api/skills/{skill_id}")
-        async def delete_skill_endpoint(skill_id: str, req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            try:
-                from core.skill_learning.learning_manager import get_default_learning_manager
-
-                mgr = get_default_learning_manager()
-                res = mgr.delete_skill(skill_id)
-                return JSONResponse(res.to_dict())
-            except Exception as e:
-                return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-
-        # ══════════════════════════════════════════════════════════════════════
         # Desktop Perception & Emergency Stop Endpoints
         # ══════════════════════════════════════════════════════════════════════
         @app.get("/api/desktop/perception")
@@ -1748,22 +1659,7 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             try:
-                body = await req.json() if req.headers.get("content-type") == "application/json" else {}
-                url = body.get("url") or "http://localhost:3000"
-                from actions.browser_qa_agent import get_browser_qa_agent
-
-                agent = get_browser_qa_agent()
-                rep = agent.execute_test_suite(url=url, project_dir=body.get("project_dir"))
-                return JSONResponse(
-                    {
-                        "ok": True,
-                        "site_url": rep.site_url,
-                        "total_tests": rep.total_tests,
-                        "passed_tests": rep.passed_tests,
-                        "failed_tests": rep.failed_tests,
-                        "html_report": rep.report_html_path,
-                    }
-                )
+                return JSONResponse({"ok": False, "error": "browser_qa_agent has been removed."}, status_code=410)
             except Exception as e:
                 return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
@@ -1774,7 +1670,7 @@ class DashboardServer:
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             try:
                 from datetime import datetime
-                from plugins import productivity
+                from plugins import _productivity as productivity
                 store = productivity.get_store()
                 data = store.load()
                 tasks = list(data.get("tasks", {}).values())
@@ -1809,7 +1705,7 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             try:
-                from plugins import productivity
+                from plugins import _productivity as productivity
                 res = productivity.complete_task(productivity.get_store(), {"task_id": task_id})
                 return JSONResponse({"ok": "status=done" in res, "result": res})
             except Exception as e:
@@ -1820,7 +1716,7 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             try:
-                from plugins import productivity
+                from plugins import _productivity as productivity
                 res = productivity.log_habit(productivity.get_store(), {"habit_id": habit_id})
                 return JSONResponse({"ok": "status=done" in res, "result": res})
             except Exception as e:

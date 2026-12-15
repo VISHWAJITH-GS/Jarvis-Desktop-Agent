@@ -178,14 +178,6 @@ class JarvisUI:
     def unmute_mic(self) -> None:
         self.mic_muted = False
 
-    def minimize_jarvis(self) -> None:
-        """Thread-safe: minimize Jarvis HUD."""
-        try:
-            if self._is_alive():
-                self._win._jarvis_window_sig.emit("minimize")
-        except (RuntimeError, AttributeError):
-            pass
-
     def restore_jarvis(self) -> None:
         """Thread-safe: restore Jarvis HUD back to normal."""
         try:
@@ -559,28 +551,6 @@ class JarvisUI:
             if not self._is_alive():
                 return
             self._win._quiz_sig.emit(str(topic or ""), list(questions or []), grade)
-        except (RuntimeError, AttributeError):
-            pass
-
-    def show_genui(self, spec: dict) -> str:
-        """Thread-safe: emit signal to display a validated GenUI panel. Returns window_id."""
-        import uuid
-
-        window_id = f"genui_{uuid.uuid4().hex[:8]}"
-        try:
-            if not self._is_alive():
-                return ""
-            self._win._genui_sig.emit(window_id, dict(spec or {}))
-            return window_id
-        except (RuntimeError, AttributeError):
-            return ""
-
-    def update_genui(self, window_id: str, patch: dict) -> None:
-        """Thread-safe: emit signal to patch an open GenUI panel's state."""
-        try:
-            if not self._is_alive():
-                return
-            self._win._genui_update_sig.emit(str(window_id or ""), dict(patch or {}))
         except (RuntimeError, AttributeError):
             pass
 

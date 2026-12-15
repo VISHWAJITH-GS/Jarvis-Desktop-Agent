@@ -23,12 +23,8 @@ from actions.ui_tree_manager import UIElementNode, get_ui_tree_manager
 from actions.target_resolver import get_target_resolver, ResolvedTarget
 from actions.action_verifier import get_action_verifier
 from actions.computer_use_engine import get_computer_use_engine
-from actions.browser_session_manager import get_browser_session_manager
-from actions.browser_qa_agent import get_browser_qa_agent
+from actions.browser_session import get_browser_session_manager
 from core.agent_orchestrator import get_orchestrator
-from core.skill_learning.skill_storage import save_skill, load_skill, delete_skill
-from core.skill_learning.models import SkillDefinition, StepDefinition, ParameterDefinition, SkillStatus
-from core.skill_learning.skill_security import is_sensitive_control, sanitize_input_value, sanitize_text_and_credentials
 
 
 class TestDesktopAndBrowserQA(unittest.TestCase):
@@ -39,7 +35,6 @@ class TestDesktopAndBrowserQA(unittest.TestCase):
         self.verifier = get_action_verifier()
         self.computer_engine = get_computer_use_engine()
         self.browser_manager = get_browser_session_manager()
-        self.qa_agent = get_browser_qa_agent()
 
     # ── 1, 2, 3: Single & Multi-Monitor Capture & Negative Coordinates ──────
     def test_single_and_multi_monitor_and_negative_coords(self):
@@ -240,73 +235,6 @@ class TestDesktopAndBrowserQA(unittest.TestCase):
         self.assertFalse(res.verified)
         self.assertIn("failed", res.message.lower())
 
-    # ── 14: Local Website Autonomous QA Execution ────────────────────────────
-    def test_local_website_autonomous_qa(self):
-        """Run autonomous QA agent against the dedicated local multi-page test site."""
-        test_site_dir = Path(__file__).parent / "test_site"
-        self.assertTrue((test_site_dir / "index.html").exists())
-        self.assertTrue((test_site_dir / "login.html").exists())
-
-        # Start a local HTTP server in a daemon thread on a random available port
-        class QuietHandler(http.server.SimpleHTTPRequestHandler):
-            def log_message(self, format, *args):
-                pass  # suppress terminal clutter
-
-        handler = lambda *args, **kwargs: QuietHandler(*args, directory=str(test_site_dir), **kwargs)
-        with socketserver.TCPServer(("127.0.0.1", 0), handler) as httpd:
-            port = httpd.server_address[1]
-            server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-            server_thread.start()
-
-            local_url = f"http://127.0.0.1:{port}/index.html"
-
-            # Execute QA Agent on the local test website
-            report = self.qa_agent.execute_test_suite(url=local_url)
-
-            httpd.shutdown()
-
-            self.assertEqual(report.site_url, local_url)
-            self.assertGreaterEqual(report.total_tests, 1)
-            self.assertGreaterEqual(report.passed_tests, 1)
-            self.assertTrue(os.path.exists(report.report_json_path))
-            self.assertTrue(os.path.exists(report.report_html_path))
-
-    # ── 15: Skill Generation & Persistence ───────────────────────────────────
-    def test_skill_generation_and_persistence(self):
-        """Verify learned skill persistence, manifest tracking, discovery, and deletion."""
-        skill_id = "test_qa_auto_skill_42"
-        skill = SkillDefinition(
-            id=skill_id,
-            name="Automated QA Skill",
-            description="Autonomous browser test workflow",
-            category="user",
-            application="Chrome",
-            version="1.0.0",
-            status=SkillStatus.APPROVED.value,
-            steps=[
-                StepDefinition(
-                    step_id=1, thought="Open site", tool="browser_navigate", parameters={"url": "http://localhost:3000"}
-                ),
-                StepDefinition(step_id=2, thought="Click login", tool="browser_click", parameters={"name": "Login"}),
-            ],
-            parameters=[ParameterDefinition(name="url", type="url", default="http://localhost:3000")],
-        )
-
-        # 1. Save
-        saved_path = save_skill(skill)
-        self.assertTrue(saved_path.exists())
-
-        # 2. Load
-        loaded = load_skill(skill_id)
-        self.assertIsNotNone(loaded)
-        self.assertEqual(loaded.name, "Automated QA Skill")
-        self.assertEqual(len(loaded.steps), 2)
-
-        # 3. Delete
-        del_ok = delete_skill(skill_id)
-        self.assertTrue(del_ok)
-        self.assertIsNone(load_skill(skill_id))
-
     # ── 16: Emergency Stop ───────────────────────────────────────────────────
     def test_emergency_stop_halts_orchestrator(self):
         """Verify emergency stop halts agent execution immediately."""
@@ -324,22 +252,6 @@ class TestDesktopAndBrowserQA(unittest.TestCase):
         self.assertIn("emergency stop", msg.lower())
 
         orch.reset_emergency_stop()
-
-    # ── 17: Sensitive-Input Sanitization ─────────────────────────────────────
-    def test_sensitive_input_sanitization(self):
-        """Verify password fields and sensitive inputs are identified and sanitized."""
-        self.assertTrue(is_sensitive_control({"name": "user_password", "control_type": "Edit"}))
-        self.assertTrue(is_sensitive_control({"automation_id": "txtPasscode"}))
-        self.assertTrue(is_sensitive_control({"class_name": "PasswordBox"}))
-        self.assertFalse(is_sensitive_control({"name": "search_query", "control_type": "Edit"}))
-
-        # Input value sanitization
-        masked = sanitize_input_value({"control_type": "Edit", "name": "Password"}, "MySecretP@ssword123")
-        self.assertEqual(masked, "[REDACTED_SENSITIVE_CREDENTIAL]")
-
-        # General credential text sanitization
-        scrubbed = sanitize_text_and_credentials("user password is supersecret123 on system")
-        self.assertNotIn("supersecret123", scrubbed)
 
 
 if __name__ == "__main__":

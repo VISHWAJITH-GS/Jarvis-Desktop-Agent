@@ -405,9 +405,9 @@ class AudioManager:
             self._preferred_input = (preferred_input if preferred_input is not None else conv_mic).strip()
             self._preferred_output = (preferred_output if preferred_output is not None else get_output_device()).strip()
 
-            # Single discovery pass at startup
-            audio_devices.list_devices("input")
-            audio_devices.list_devices("output")
+            # Single discovery pass at startup (active/connected endpoints only)
+            active_inputs = [d for d in audio_devices.list_devices("input") if d != audio_devices.DEFAULT_LABEL]
+            active_outputs = [d for d in audio_devices.list_devices("output") if d != audio_devices.DEFAULT_LABEL]
 
             self._refresh_endpoint_baseline()
             self._update_bluetooth_presence()
@@ -420,19 +420,32 @@ class AudioManager:
                 or self._preferred_input
             )
 
-            # Determine initial startup microphone based on routing mode:
-            # When preferred_input is not explicitly given, auto_hybrid / built_in_only
-            # starts on laptop built-in mic so Bluetooth earbuds stay in high-quality
-            # A2DP stereo music playback while JARVIS is sleeping.
+            # Determine initial startup microphone based on routing mode & active endpoints:
+            # Never force-open a disconnected Bluetooth headset; use active built-in/default.
             if preferred_input is None and self._routing_mode in ("auto_hybrid", "built_in_only"):
+                target_in = self._builtin_mic_name or audio_devices.DEFAULT_LABEL
+                self._active_input_role = "builtin"
+            elif (
+                self._preferred_input
+                and audio_devices.is_bluetooth_device(self._preferred_input)
+                and not self._bluetooth_present
+            ):
                 target_in = self._builtin_mic_name or audio_devices.DEFAULT_LABEL
                 self._active_input_role = "builtin"
             else:
                 target_in = self._preferred_input
-                self._active_input_role = "bluetooth" if audio_devices.is_bluetooth_device(target_in) else "builtin"
+                if target_in and target_in not in active_inputs:
+                    target_in = self._builtin_mic_name or audio_devices.DEFAULT_LABEL
+                    self._active_input_role = "builtin"
+                else:
+                    self._active_input_role = "bluetooth" if audio_devices.is_bluetooth_device(target_in) else "builtin"
+
+            target_out = self._preferred_output
+            if target_out and target_out != audio_devices.DEFAULT_LABEL and target_out not in active_outputs:
+                target_out = audio_devices.DEFAULT_LABEL
 
             # Initialize output first (so input routing knows if output is Bluetooth)
-            out_ok = self._open_output_locked(self._preferred_output, reason="startup")
+            out_ok = self._open_output_locked(target_out, reason="startup")
             in_ok = self._open_input_locked(target_in, reason="startup")
 
             with self._state_lock:

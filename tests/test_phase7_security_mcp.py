@@ -14,16 +14,6 @@ from actions.security_privacy import (
     security_processes,
 )
 from core import outcome
-from plugins.mcp_client import (
-    PLUGIN as MCP_PLUGIN,
-)
-from plugins.mcp_client import (
-    mcp_catalogue,
-    mcp_status,
-)
-from plugins.mcp_client import (
-    run as mcp_run,
-)
 
 
 def _parse_res(raw: str) -> dict:
@@ -89,23 +79,3 @@ def test_security_privacy_operations():
         res_pwned = credential_check_reuse("password")
         assert _parse_res(res_pwned)["status"] == "done"
         assert "pwned=true" in res_pwned
-
-
-def test_mcp_client_operations():
-    assert MCP_PLUGIN["name"] == "mcp_client"
-    props = MCP_PLUGIN["parameters"]["properties"]
-    assert "action" in props
-
-    # Catalogue listing
-    res_cat = mcp_catalogue()
-    assert _parse_res(res_cat)["status"] == "done"
-    assert "fetch" in res_cat
-    assert "sqlite" in res_cat
-
-    # Status check
-    res_stat = mcp_status()
-    assert _parse_res(res_stat)["status"] == "done"
-
-    # Dispatcher call
-    res_disp = mcp_run({"action": "mcp_catalogue"})
-    assert _parse_res(res_disp)["status"] == "done"

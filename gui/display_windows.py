@@ -2027,7 +2027,7 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
                 item.widget().deleteLater()
 
         from datetime import datetime
-        from plugins.productivity import get_store
+        from plugins._productivity import get_store
         from gui._todo_widgets import TODO_THEME
 
         store = get_store()
@@ -2231,7 +2231,7 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
 
     def _on_complete(self, task_id: str, task_title: str):
         """Mark task completed via productivity plugin."""
-        from plugins.productivity import get_store, complete_task
+        from plugins._productivity import get_store, complete_task
         store = get_store()
         complete_task(store, {"task_id": task_id, "title": task_title})
         if self._main_win and hasattr(self._main_win, "write_log"):
@@ -2240,7 +2240,7 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
 
     def _on_reopen(self, task_id: str, task_title: str):
         """Reopen a completed task to pending status."""
-        from plugins.productivity import get_store
+        from plugins._productivity import get_store
         store = get_store()
         data = store.load()
         tasks = data.get("tasks", {})
@@ -2280,7 +2280,7 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self._pending_delete_title = ""
         self._toast.setVisible(False)
 
-        from plugins.productivity import get_store, delete_task
+        from plugins._productivity import get_store, delete_task
         store = get_store()
         delete_task(store, {"task_id": task_id, "title": task_title})
         if self._main_win and hasattr(self._main_win, "write_log"):
@@ -2296,7 +2296,7 @@ class TasksDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         due = self._in_due.text().strip() or None
         priority = self._selected_priority
 
-        from plugins.productivity import get_store, add_task
+        from plugins._productivity import get_store, add_task
         store = get_store()
         add_task(store, {
             "title": title,

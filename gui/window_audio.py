@@ -507,7 +507,7 @@ class WindowAudioMixin:
                 widget.deleteLater()
 
         try:
-            from plugins.productivity import get_store
+            from plugins._productivity import get_store
             from datetime import datetime as _dt
             store = get_store()
             data = store.load()
@@ -648,7 +648,7 @@ class WindowAudioMixin:
 
     def _ui_enable_productivity(self) -> None:
         try:
-            import plugins.productivity
+            import plugins._productivity
             self._refresh_tasks_tab()
             if hasattr(self, "write_log"):
                 self.write_log("SYS: Productivity plugin refreshed.")
@@ -658,7 +658,7 @@ class WindowAudioMixin:
 
     def _ui_complete_task(self, task_id: str) -> None:
         try:
-            from plugins.productivity import complete_task, get_store
+            from plugins._productivity import complete_task, get_store
             complete_task(get_store(), {"task_id": task_id})
             self._refresh_tasks_tab()
         except Exception as e:
@@ -666,7 +666,7 @@ class WindowAudioMixin:
 
     def _ui_log_habit(self, habit_id: str) -> None:
         try:
-            from plugins.productivity import log_habit, get_store
+            from plugins._productivity import log_habit, get_store
             log_habit(get_store(), {"habit_id": habit_id})
             self._refresh_tasks_tab()
         except Exception as e:

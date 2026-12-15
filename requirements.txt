@@ -59,11 +59,7 @@ qrcode[pil]>=7,<9
 # disables exactly one plugin and never touches the rest of the app.
 google-api-python-client     # gmail_control, calendar_control — OAuth
 google-auth-oauthlib         # gmail_control, calendar_control — OAuth
-tinytuya                     # home_assistant — Tuya / Smart Life bulbs
-paho-mqtt                    # printer_control — MQTT printers
-openpyxl                     # excel_writer — spreadsheet output
 youtube-transcript-api       # youtube_video — transcript fetch for summaries
-pygetwindow                  # game_updater, chat_takeover — window geometry
 
 # ── Windows-only (pip skips these automatically on macOS / Linux) ─────────────
 comtypes;   sys_platform == "win32"
@@ -82,7 +78,8 @@ winrt-Windows.UI.Notifications; sys_platform == "win32"
 winrt-Windows.ApplicationModel; sys_platform == "win32"
 watchdog>=4.0.0
 rapidfuzz>=3.0.0
-mediapipe>=0.10.0
+# Optional extras (install manually if needed):
+# mediapipe>=0.10.0  # gesture_control — hand gesture tracking
 
 # ── Documents, media & hardware readouts ──────────────────────────────────────
 # Also try/except-guarded at the point of use. They are declared because a

@@ -207,29 +207,6 @@ class TestBrowserProfileLaunch(unittest.TestCase):
             # bring_to_front MUST NOT have been called in background mode!
             mock_page_1.bring_to_front.assert_not_called()
 
-    def test_09_signed_out_detection(self):
-        """Verify accurate signed-out state detection across web services."""
-        from actions.signed_out_detector import check_signed_out_status
-
-        # Gmail
-        gmail_out = check_signed_out_status("https://accounts.google.com/signin/v2/identifier", "Sign in - Google Accounts")
-        self.assertIsNotNone(gmail_out)
-        self.assertIn("Gmail login expired", gmail_out)
-
-        # WhatsApp Web
-        wa_out = check_signed_out_status("https://web.whatsapp.com", html_text="To use WhatsApp on your computer, open WhatsApp")
-        self.assertIsNotNone(wa_out)
-        self.assertIn("WhatsApp Web session expired or unlinked", wa_out)
-
-        # Spotify
-        spotify_out = check_signed_out_status("https://open.spotify.com/login", "Log in to Spotify")
-        self.assertIsNotNone(spotify_out)
-        self.assertIn("Spotify Web login expired", spotify_out)
-
-        # Logged in page should return None
-        logged_in = check_signed_out_status("https://mail.google.com/mail/u/0/#inbox", "Inbox (12) - test@gmail.com")
-        self.assertIsNone(logged_in)
-
     def test_10_failure_recovery_classification(self):
         """Verify browser failure classifier provides specific cause and next steps."""
         from actions.browser_session import classify_browser_failure

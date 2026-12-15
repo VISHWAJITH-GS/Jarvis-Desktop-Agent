@@ -85,8 +85,6 @@ class MainWindow(
     _confirm_hide_sig = pyqtSignal()
     _wake_dl_sig = pyqtSignal(bool, str)  # wake-word install finished (ok, message)
     _quiz_sig = pyqtSignal(str, object, object)  # (topic, questions, grader)
-    _genui_sig = pyqtSignal(str, object)  # (window_id, spec)
-    _genui_update_sig = pyqtSignal(str, object)  # (window_id, patch)
     _quiz_hide_sig = pyqtSignal()
     _review_sig = pyqtSignal(str, str, object, object)  # document review payload
     _open_display_sig = pyqtSignal(str, str, str)  # (content_type, source, encoded_title)
@@ -340,9 +338,6 @@ class MainWindow(
         self._clipboard_sig.connect(self._show_clipboard_panel)
         self._wake_dl_sig.connect(self._on_wake_install_done)
         self._quiz_sig.connect(self._show_quiz)
-        self._genui_windows = {}
-        self._genui_sig.connect(self._show_genui_slot)
-        self._genui_update_sig.connect(self._genui_update_slot)
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
         self._stream_user_sig.connect(self._on_stream_user)
@@ -1735,35 +1730,3 @@ class MainWindow(
             except Exception:
                 pass
             self._place_drawer(self._ctrl_drawer, left)
-
-    def _show_genui_slot(self, window_id: str, spec: dict):
-        """Create and show a GenUIWindow on the Qt main thread (cap 4 concurrent)."""
-        from gui.genui import GenUIWindow
-
-        if not hasattr(self, "_genui_windows"):
-            self._genui_windows = {}
-        while len(self._genui_windows) >= 4:
-            oldest_id = next(iter(self._genui_windows))
-            old_win = self._genui_windows.pop(oldest_id, None)
-            if old_win is not None:
-                old_win.close()
-
-        win = GenUIWindow(spec, window_id=window_id)
-        win.setWindowTitle(str(spec.get("title", "JARVIS Panel")))
-        win.resize(460, 420)
-        win.close_requested.connect(lambda wid=window_id: self._close_genui_slot(wid))
-        win.destroyed.connect(lambda _=None, wid=window_id: self._genui_windows.pop(wid, None))
-        self._genui_windows[window_id] = win
-        win.show()
-        win.raise_()
-        win.activateWindow()
-
-    def _close_genui_slot(self, window_id: str):
-        win = getattr(self, "_genui_windows", {}).pop(window_id, None)
-        if win is not None:
-            win.close()
-
-    def _genui_update_slot(self, window_id: str, patch: dict):
-        win = getattr(self, "_genui_windows", {}).get(window_id)
-        if win is not None:
-            win.apply_patch(patch)

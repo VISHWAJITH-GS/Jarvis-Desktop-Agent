@@ -325,17 +325,5 @@ def _load_system_prompt() -> str:
             "Never simulate or guess results — always call the appropriate tool."
         )
 
-    # Check for active mode overlay (e.g. English Placement Practice Mode)
-    try:
-        from memory import config_manager
-        active_mode = config_manager.get_active_mode()
-        if active_mode == "english_practice":
-            from plugins import _english_mode
-            overlay = _english_mode.get_prompt_overlay()
-            if overlay:
-                base = base.rstrip() + "\n\n" + overlay
-    except Exception:
-        pass
-
     return base
 

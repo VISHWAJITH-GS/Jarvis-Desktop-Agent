@@ -107,7 +107,7 @@ class ProactiveEngine:
         # Optional: productivity & habit coaching context (lazy import, quiet-hours aware)
         prod_ctx = ""
         try:
-            from plugins.productivity import get_productivity_prompt_context
+            from plugins._productivity import get_productivity_prompt_context
             p_text = get_productivity_prompt_context()
             if p_text:
                 prod_ctx = f"\nHabits and tasks:\n{p_text}"

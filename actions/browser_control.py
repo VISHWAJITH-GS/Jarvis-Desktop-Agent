@@ -365,8 +365,7 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
 
         # ── Setup / First-Run Sign-In ─────────────────────────────────────────
         if action in ("setup", "setup_browser", "first_run", "signin"):
-            from actions.setup_browser import setup_browser
-            return setup_browser(parameters=params, player=kwargs.get("player"))
+            return outcome.unsupported("browser_control", "Browser setup helper has been removed.")
 
         # ── Helper for outcome formatting with switch notices ─────────────────
         def _fmt_done(action_name: str, msg: str, **extra: Any) -> str:
@@ -383,11 +382,6 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
             if not url:
                 return outcome.failed("browser_control", "A 'url' parameter is required for navigate action.")
             msg = provider.navigate(url)
-            from actions.signed_out_detector import check_signed_out_status
-            title = provider.active_page_title or ""
-            signed_out_msg = check_signed_out_status(url, title)
-            if signed_out_msg:
-                return _fmt_done("navigate", f"{msg} Notice: {signed_out_msg}", url=url, warning=signed_out_msg)
             return _fmt_done("navigate", msg, url=url)
 
         # ── Observation / Perception ──────────────────────────────────────────
