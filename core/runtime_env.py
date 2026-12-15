@@ -9,8 +9,17 @@ import platform as _platform
 import re
 import subprocess as _subprocess
 import sys
+import time
 from pathlib import Path
 import numpy as np
+
+_STARTUP_T0 = time.perf_counter()
+
+
+def startup_mark(label: str) -> None:
+    """Print a monotonic elapsed timestamp from process launch."""
+    elapsed = time.perf_counter() - _STARTUP_T0
+    print(f"[T+{elapsed:.2f}s] {label}")
 
 # ── Windows subprocess creation flag patch ────────────────────────────────────
 if _platform.system() == "Windows":

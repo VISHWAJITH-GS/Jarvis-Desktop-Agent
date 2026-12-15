@@ -1,24 +1,59 @@
 # gui/__init__.py — Jarvis Desktop Agent GUI package.
 from __future__ import annotations
 
+import importlib
+
 from gui.theme import *
 from gui.base import *
-from gui.hud import *
-from gui.widgets import *
-from gui.overlays import *
-from gui.providers_panel import *
-from gui.providers_panel import _ScrollSafeCombo
-from gui.settings_overlays import *
-from gui.docks import *
-from gui.display_windows import *
-from gui.telemetry_and_displays import *
-from gui.window_media import *
-from gui.window_audio import *
-from gui.window_panels import *
-from gui.window_controls import *
-from gui.window import *
-from gui.facade import *
-from gui.icons_manager import get_uicon
+from gui.facade import JarvisUI
+from gui.window import MainWindow
+
+_LAZY_SUBMODULES = {
+    "HudCanvas": "gui.hud",
+    "HudConversationWidget": "gui.hud",
+    "BottomChatDock": "gui.docks",
+    "LeftSearchDock": "gui.docks",
+    "ScreenGlowOverlay": "gui.overlays",
+    "SlideDownAlert": "gui.overlays",
+    "SetupOverlay": "gui.overlays",
+    "CustomizeOverlay": "gui.overlays",
+    "PluginManagerOverlay": "gui.overlays",
+    "ConfirmBanner": "gui.overlays",
+    "AudioDeviceOverlay": "gui.overlays",
+    "MemoryOverlay": "gui.overlays",
+    "ClipboardPanel": "gui.overlays",
+    "ProvidersOverlay": "gui.providers_panel",
+    "_ScrollSafeCombo": "gui.providers_panel",
+    "PluginSettingsOverlay": "gui.settings_overlays",
+    "PermissionsDrawerOverlay": "gui.settings_overlays",
+    "PermissionsDrawer": "gui.settings_overlays",
+    "RemoteKeyOverlay": "gui.settings_overlays",
+    "format_visual_content_html": "gui.display_windows",
+    "RemindersDisplayWindow": "gui.display_windows",
+    "MemoryActionsDisplayWindow": "gui.display_windows",
+    "TasksDisplayWindow": "gui.display_windows",
+    "TodoListDisplayWindow": "gui.display_windows",
+    "TelemetryDisplayWindow": "gui.telemetry_and_displays",
+    "MasterTelemetryPanel": "gui.telemetry_and_displays",
+    "ArmouryCrateTelemetryWidget": "gui.telemetry_and_displays",
+    "MinimizedDisplayPill": "gui.telemetry_and_displays",
+    "MinimizedDisplaysDock": "gui.telemetry_and_displays",
+    "JarvisDisplayWindow": "gui.telemetry_and_displays",
+    "MetricBar": "gui.widgets",
+    "LogWidget": "gui.widgets",
+    "FileDropZone": "gui.widgets",
+    "get_uicon": "gui.icons_manager",
+}
+
+
+def __getattr__(name: str):
+    mod_path = _LAZY_SUBMODULES.get(name)
+    if mod_path:
+        mod = importlib.import_module(mod_path)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "C",

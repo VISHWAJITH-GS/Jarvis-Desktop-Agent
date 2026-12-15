@@ -708,22 +708,10 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         )
         set_trim_notifier(self.ui.write_log)
 
-        # Centralized single-pass audio discovery, validation, stream init,
-        # and background Bluetooth/Windows endpoint hot-switch monitor.
-        await asyncio.to_thread(self.audio_manager.initialize)
-
-        # ── Initialize and start 3-Key Dispatcher & Event Watchers ────────────
-        try:
-            from core.dispatcher import BackgroundWorkflowDispatcher
-            from core.watchers import WatcherManager
-
-            self._dispatcher = BackgroundWorkflowDispatcher.get_instance(player=self.ui, live_session=self)
-            self._dispatcher.start(loop=self._loop)
-
-            self._watcher_service = WatcherManager.get_instance(player=self.ui, live_session=self)
-            self._watcher_service.start()
-        except Exception as e:
-            print(f"[JARVIS] Background dispatcher / watcher start note: {e}")
+        # Start audio discovery/initialization concurrently with Gemini Live
+        # config build & WebSocket handshake (Step 1).
+        audio_init_task = asyncio.create_task(asyncio.to_thread(self.audio_manager.initialize))
+        _bg_services_started = False
 
         # Dashboard server starts on-demand when Remote Control is opened,
         # conserving ~50 MB of FastAPI/uvicorn dependencies until requested.
@@ -750,6 +738,8 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
                 # below behaves any differently.
                 self._engine_caps = self._resolve_engine_caps()
                 config = self._build_config()
+                from core.runtime_env import startup_mark
+                startup_mark("config built")
 
                 # The conversation itself. `_open_session` gives back a Gemini
                 # Live session or a local pipeline wearing the same interface —
@@ -760,6 +750,11 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
                     self._open_session(live_model, config) as session,
                     asyncio.TaskGroup() as tg,
                 ):
+                    startup_mark("Gemini Live connected")
+                    if audio_init_task is not None:
+                        await audio_init_task
+                        audio_init_task = None
+                        startup_mark("audio_manager initialized")
                     # Every user turn arms the stall watchdog. Wrapping the
                     # session once covers all eleven send sites — and every one
                     # added later — where instrumenting them by hand would work
@@ -843,6 +838,35 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
                     tg.create_task(self._listen_audio())
                     tg.create_task(self._receive_audio())
                     tg.create_task(self._play_audio())
+                    startup_mark("Mic + Output active")
+
+                    if not _bg_services_started:
+                        _bg_services_started = True
+
+                        async def _start_background_services():
+                            try:
+                                import main as _main_mod
+                                if hasattr(_main_mod, "_register_runtime_hooks"):
+                                    await asyncio.to_thread(_main_mod._register_runtime_hooks)
+                            except Exception:
+                                pass
+                            try:
+                                from core.dispatcher import BackgroundWorkflowDispatcher
+                                from core.watchers import WatcherManager
+
+                                self._dispatcher = BackgroundWorkflowDispatcher.get_instance(
+                                    player=self.ui, live_session=self
+                                )
+                                self._dispatcher.start(loop=self._loop)
+
+                                self._watcher_service = WatcherManager.get_instance(
+                                    player=self.ui, live_session=self
+                                )
+                                self._watcher_service.start()
+                            except Exception as e:
+                                print(f"[JARVIS] Background dispatcher / watcher start note: {e}")
+
+                        tg.create_task(_start_background_services())
                     tg.create_task(self._run_system_monitor())
                     tg.create_task(self._run_background_monitor())
                     tg.create_task(self._run_reminder_monitor())
