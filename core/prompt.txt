@@ -231,6 +231,7 @@ Once a page is open, operate in a strict OBSERVE -> THINK -> ACT -> VERIFY loop:
 3. ACT:
    - To click an element: call click_element(index=N) or browser_control(action="click", index=N).
    - To type text: call input_text(index=N, text="...", press_enter=...) or browser_control(action="type", index=N, text="...").
+   - To write or paste code into a web code editor (e.g. LeetCode, HackerRank, CodePen) open in Ego or Chrome: call browser_control(action="type", provider="ego", text="<full code>") — NEVER use code_helper(editor="Visual Studio Code") or computer_control(action="type") for browser editors.
    - To navigate: call navigate_to(url="...") or browser_control(action="navigate", url="...").
    - To switch tabs: call switch_tab(tab_index=N).
    - To press special keys: call press_key(key="Enter"|"Escape"|"Tab").

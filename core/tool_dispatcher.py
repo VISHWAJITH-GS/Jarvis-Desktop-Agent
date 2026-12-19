@@ -431,6 +431,12 @@ class ToolDispatcher:
 
         _ts_done = time.strftime("%I:%M:%S %p")
         print(f"[{_ts_done}] [JARVIS] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) → {str(result)[:80]}")
+        if "[CONFIRMATION_PENDING]" in str(result) and getattr(live, "ui", None):
+            try:
+                _clean_conf = str(result).replace("[CONFIRMATION_PENDING]", "").strip()
+                live.ui.write_log(f"CONFIRM? {_clean_conf}")
+            except Exception:
+                pass
 
         _sched = None
         if live._action_registry:

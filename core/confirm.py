@@ -766,17 +766,29 @@ class ConfirmationManager:
                 f"[CONFIRMATION_PENDING] Shall I proceed with {title}? "
                 f"Note: {detail}. Say confirm AND click CONFIRM on screen to execute, or say no to cancel."
             )
-        elif detail and any(k in action.lower() or k in title.lower() for k in ("message", "whatsapp", "email", "mail", "chat", "send", "prompt", "reply")):
+        elif detail and any(k in action.lower() or k in title.lower() for k in ("send", "reply", "email", "mail", "prompt", "whatsapp_send", "send_message", "wa_send")):
             msg_body = detail
             if msg_body.lower().startswith("send message "):
                 msg_body = msg_body[13:].strip()
             if msg_body.lower().startswith("message: "):
                 msg_body = msg_body[9:].strip()
-            return f"[CONFIRMATION_PENDING] Shall I {title.lower() if title.lower().startswith('send') else f'send to {title}'}: {msg_body}? Say confirm to send, or no to cancel."
+            return (
+                f"[CONFIRMATION_PENDING] Shall I {title.lower() if title.lower().startswith('send') else f'send to {title}'}: "
+                f"{msg_body}? Say confirm to send, or no to cancel. "
+                f"(Ask the user out loud now — NOT sent yet.)"
+            )
         elif detail:
-            return f"[CONFIRMATION_PENDING] Shall I proceed with {title}: {detail}? Say confirm to execute, or no to cancel."
+            return (
+                f"[CONFIRMATION_PENDING] Shall I proceed with {title}: {detail}? "
+                f"Say confirm to execute, or no to cancel. "
+                f"(Ask the user out loud now — NOT executed yet.)"
+            )
         else:
-            return f"[CONFIRMATION_PENDING] Shall I proceed with {title}? Say confirm to execute, or no to cancel."
+            return (
+                f"[CONFIRMATION_PENDING] Shall I proceed with {title}? "
+                f"Say confirm to execute, or no to cancel. "
+                f"(Ask the user out loud now — NOT executed yet.)"
+            )
 
 
     @classmethod

@@ -565,7 +565,7 @@ Be specific and actionable. If you see an error message, quote it exactly."""
 
 
 def _insert_code_action(description: str, language: str, code_str: str, editor: str, player=None) -> str:
-    """Generate or take code and insert it directly into the target editor via clipboard."""
+    """Generate or take code and insert it directly into the target editor (browser web editor or desktop)."""
     from actions.computer_control import _insert_code
 
     code_to_insert = code_str
@@ -574,6 +574,21 @@ def _insert_code_action(description: str, language: str, code_str: str, editor: 
             return "Please provide code or a description of the code to generate and insert."
         # Generate code with Gemini
         code_to_insert, _ = _write(description, language, "", player=player)
+
+    ed_low = str(editor or "").strip().lower()
+    web_hints = ("ego", "chrome", "browser", "leetcode", "hackerrank", "codepen", "replit", "colab", "web")
+    coding_sites = ("leetcode.com", "hackerrank.com", "codepen.io", "replit.com", "codesandbox.io", "colab.research.google.com", "codeforces.com", "codechef.com", "neetcode.io")
+    try:
+        from actions.browser import get_browser_provider_manager
+        prov = get_browser_provider_manager().get_active_provider()
+        active_url = (getattr(prov, "active_page_url", None) or "").lower()
+        is_web_target = any(h in ed_low for h in web_hints) or (
+            ed_low in ("", "notepad") and any(site in active_url for site in coding_sites)
+        )
+        if is_web_target and prov is not None:
+            return prov.type_text(code_to_insert)
+    except Exception:
+        pass
 
     return _insert_code(code=code_to_insert, editor_title=editor, language=language)
 
@@ -600,7 +615,7 @@ def code_helper(parameters: dict, response=None, player=None, session_memory=Non
     output_path = p.get("output_path", "").strip()
     file_path = p.get("file_path", "").strip()
     code = p.get("code", "").strip()
-    editor = p.get("editor") or p.get("target") or "Notepad"
+    editor = (p.get("editor") or p.get("target") or "").strip()
     args = p.get("args", [])
     timeout = int(p.get("timeout", 30))
 
@@ -641,7 +656,7 @@ def code_helper(parameters: dict, response=None, player=None, session_memory=Non
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "code_helper",
-    "description": "Writes, edits, explains, runs, builds, or inserts code into editors.",
+    "description": "Writes, edits, explains, runs, builds, or inserts code into desktop files/editors (for web code editors like LeetCode in Ego/Chrome, prefer browser_control action='type').",
     "parameters": {
         "type": "OBJECT",
         "properties": {

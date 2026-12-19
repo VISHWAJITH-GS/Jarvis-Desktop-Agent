@@ -797,7 +797,24 @@ console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: outLabel, title
 {self._build_space_preamble()}
 let usedTarget = {target_repr};
 if ({paste_mode}) {{
-    if (usedTarget !== ":focus") {{
+    if (usedTarget === ":focus") {{
+        const editorSelectors = [
+            "css=.monaco-editor .view-lines",
+            "css=.monaco-editor textarea.inputarea",
+            "css=.cm-content",
+            "css=.CodeMirror-code",
+            "css=.ace_editor .ace_content",
+            "css=[contenteditable='true']",
+            "css=textarea",
+        ];
+        for (const edSel of editorSelectors) {{
+            try {{
+                await page.click(edSel, {{ timeout: 1500, label: "focus code editor" }});
+                break;
+            }} catch (_) {{}}
+        }}
+        await page.waitForTimeout(80);
+    }} else {{
         try {{
             await page.click(usedTarget, {{ timeout: 6000, label: "focus editor" }});
         }} catch (primaryErr) {{

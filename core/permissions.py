@@ -198,7 +198,7 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "sandboxed_shell": SENSITIVE,
     "home_assistant": NORMAL,
     "workflow_recorder": SENSITIVE,
-    "deep_research": SENSITIVE,
+    "deep_research": READ_ONLY,
     "security_privacy": SENSITIVE,
     "mcp_client": NORMAL,
     "phone_link": SENSITIVE,
@@ -1558,6 +1558,11 @@ class ActionPermissionManager:
                     if any(w in text_param for w in irreversible_gmail) or sub_act in ("send", "delete"):
                         return ActionRiskLevel.CONFIRMATION_REQUIRED
 
+            if act == "whatsapp_mcp":
+                if sub_act in ("wa_status", "wa_find_contact", "wa_read_messages", "wa_list_chats", "wa_mark_read"):
+                    return ActionRiskLevel.IMMEDIATE
+                return ActionRiskLevel.CONFIRMATION_REQUIRED
+
             if act in ("whatsapp_send", "whatsapp"):
                 return ActionRiskLevel.CONFIRMATION_REQUIRED
 
@@ -1580,7 +1585,21 @@ class ActionPermissionManager:
                 "get_active_window",
                 "observe",
                 "click",
+                "double_click",
+                "right_click",
+                "move",
+                "drag",
                 "type",
+                "smart_type",
+                "insert_code",
+                "type_code",
+                "paste",
+                "copy",
+                "clear_field",
+                "focus_window",
+                "hotkey",
+                "key_combination",
+                "shortcut",
                 "navigate",
                 "scroll",
                 "press",
@@ -1702,6 +1721,18 @@ class ActionPermissionManager:
         # Productivity actions (to-do list, tasks, habits) execute immediately without confirmation
         if act == "productivity":
             return ActionRiskLevel.IMMEDIATE
+
+        # Check risk_tiers alignment for tools not explicitly matched above
+        try:
+            from core.risk_tiers import RiskTier, get_action_tier
+
+            rt = get_action_tier(act, params, context=context)
+            if rt == RiskTier.LOW:
+                return ActionRiskLevel.IMMEDIATE
+            if rt == RiskTier.HIGH:
+                return ActionRiskLevel.HIGH_IMPACT
+        except Exception:
+            pass
 
         # Check generic table fallback
         if act in ACTION_PERMISSIONS:
