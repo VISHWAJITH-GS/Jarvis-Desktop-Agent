@@ -9,8 +9,10 @@
 config/api_keys.json
 # Dashboard's TLS private key and certificate
 config/certs/
-# Linked WhatsApp session
+# Linked WhatsApp session & local MCP store
 config/whatsapp_web/
+store/
+config/contacts.json
 # Dedicated browser profiles (Chrome & Edge)
 **/JarvisProfile*
 **/Chrome/JarvisProfile*

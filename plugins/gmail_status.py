@@ -36,14 +36,16 @@ PLUGIN = {
 
 
 def _is_browser_gmail_enabled() -> bool:
-    """Return True only if check_gmail is enabled and vishwajithgs006@gmail.com is selected."""
+    """Return True only if check_gmail is enabled and a browser-access Gmail account is selected."""
     try:
-        from memory.config_manager import get_startup_actions_config
+        from memory.config_manager import get_google_accounts_metadata, get_startup_actions_config
+
         cfg = get_startup_actions_config()
         if not cfg.get("check_gmail", True):
             return False
         accounts = [str(a).strip().lower() for a in (cfg.get("gmail_accounts") or [])]
-        return "vishwajithgs006@gmail.com" in accounts
+        meta = {str(k).strip().lower(): v for k, v in get_google_accounts_metadata().items()}
+        return any(meta.get(a, {}).get("access") == "browser" for a in accounts)
     except Exception:
         return False
 
@@ -51,7 +53,7 @@ def _is_browser_gmail_enabled() -> bool:
 def fetch_gmail_status(query: str = "in:inbox is:unread") -> str:
     """Fetch Gmail status in the background using headless Ego browser automation."""
     if not _is_browser_gmail_enabled():
-        return "Browser email checking is disabled because vishwajithgs006@gmail.com is not selected in startup actions."
+        return "Browser email checking is disabled because no browser Gmail account is selected in startup actions."
     try:
         from actions.browser import get_browser_provider_manager, get_ego_space_manager
 
@@ -99,7 +101,7 @@ console.log("===GMAIL_END===");
 def read_gmail_message(target: str = "") -> str:
     """Open and read a Gmail message in Ego by 1-based index or subject/sender keyword."""
     if not _is_browser_gmail_enabled():
-        return "Browser email checking is disabled because vishwajithgs006@gmail.com is not selected in startup actions."
+        return "Browser email checking is disabled because no browser Gmail account is selected in startup actions."
     try:
         from actions.browser import get_browser_provider_manager, get_ego_space_manager
 

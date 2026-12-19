@@ -2330,15 +2330,33 @@ _STARTUP_ACTION_DEFAULTS = {
     "task_reminder": True,
     "classroom_assessments": True,
     "check_gmail": True,
-    "gmail_accounts": ["vishwajithgs006@gmail.com", "vishwajithgs@student.tce.edu", "vishwajiithofficial@gmail.com"],
+    "gmail_accounts": [],
     "order": ["greeting", "task_reminder", "classroom_assessments", "check_gmail", "news"],
 }
 
-GOOGLE_ACCOUNTS_METADATA = {
-    "vishwajithgs006@gmail.com": {"role": "personal", "access": "browser"},
-    "vishwajithgs@student.tce.edu": {"role": "student", "access": "apis"},
-    "vishwajiithofficial@gmail.com": {"role": "professional", "access": "apis"},
-}
+GOOGLE_ACCOUNTS_METADATA: dict[str, dict[str, str]] = {}
+
+
+def get_google_accounts_metadata() -> dict[str, dict[str, str]]:
+    """Return configured Google account metadata from local config without hardcoded emails."""
+    raw = get_plugin_setting("startup_actions", "google_accounts_metadata", None)
+    if isinstance(raw, dict) and raw:
+        out: dict[str, dict[str, str]] = {}
+        for k, v in raw.items():
+            email = str(k or "").strip()
+            if email and isinstance(v, dict):
+                out[email] = {
+                    "role": str(v.get("role") or "account"),
+                    "access": str(v.get("access") or "apis"),
+                }
+        if out:
+            return out
+    selected = get_plugin_setting("startup_actions", "gmail_accounts", []) or []
+    return {
+        str(e).strip(): {"role": "account", "access": "apis"}
+        for e in selected
+        if str(e).strip()
+    }
 
 
 def get_startup_actions_config() -> dict[str, Any]:
@@ -2369,7 +2387,7 @@ def save_startup_actions_config(values: dict[str, Any]) -> None:
 
 _STARTUP_BRIEFING_DEFAULTS = {
     "enabled": True,
-    "accounts": ["personal", "vishwajithgs@student.tce.edu"],
+    "accounts": ["personal"],
     "lms_url": "https://classroom.google.com",
     "sections": ["assessments", "events", "mail", "news"],
     "timeout_s": 12.0,

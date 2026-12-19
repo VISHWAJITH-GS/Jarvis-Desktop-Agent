@@ -1337,7 +1337,7 @@ class WindowAudioMixin:
         lay.addWidget(gmail_lbl)
         selected_gmails = set(cfg.get("gmail_accounts") or [])
         gmail_cbs: dict[str, QCheckBox] = {}
-        for email, meta in config_manager.GOOGLE_ACCOUNTS_METADATA.items():
+        for email, meta in config_manager.get_google_accounts_metadata().items():
             gcb = QCheckBox(f"  {email} ({meta['role']} — {meta['access']})")
             gcb.setChecked(email in selected_gmails)
             lay.addWidget(gcb)

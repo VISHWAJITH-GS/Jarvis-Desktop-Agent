@@ -165,7 +165,10 @@ class LiveMonitorsMixin:
 
         if startup_cfg.get("check_gmail", True) and getattr(self, "ui", None):
             try:
+                from memory.config_manager import get_google_accounts_metadata
+
                 selected_accounts = [str(a).strip().lower() for a in (startup_cfg.get("gmail_accounts") or [])]
+                acct_meta = {str(k).strip().lower(): v for k, v in get_google_accounts_metadata().items()}
 
                 def _show_latest_emails():
                     from core.domain.display import DisplayPayload, EmailItem
@@ -174,7 +177,7 @@ class LiveMonitorsMixin:
                     email_items: list[EmailItem] = []
                     api_accounts = [
                         a for a in selected_accounts
-                        if a in ("vishwajithgs@student.tce.edu", "vishwajithgs@studentt.tce.edu", "vishwajiithofficial@gmail.com")
+                        if (acct_meta.get(a, {}).get("access", "apis") != "browser")
                     ]
                     for acct in api_accounts:
                         try:
@@ -201,7 +204,11 @@ class LiveMonitorsMixin:
                         except Exception as e:
                             print(f"[JARVIS] Startup Gmail API ({acct}) error: {e}")
 
-                    if "vishwajithgs006@gmail.com" in selected_accounts:
+                    browser_accounts = [
+                        a for a in selected_accounts
+                        if acct_meta.get(a, {}).get("access") == "browser"
+                    ]
+                    if browser_accounts:
                         try:
                             from plugins.gmail_status import fetch_gmail_status
                             ego_res = fetch_gmail_status("in:inbox")
@@ -209,7 +216,7 @@ class LiveMonitorsMixin:
                                 for ln in [x.strip() for x in ego_res.splitlines() if x.strip()][:5]:
                                     email_items.append(
                                         EmailItem(
-                                            account="vishwajithgs006@gmail.com",
+                                            account=browser_accounts[0],
                                             sender_name="Gmail (Ego)",
                                             subject=ln,
                                         )
