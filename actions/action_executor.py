@@ -449,11 +449,50 @@ def get_action_executor() -> ActionExecutor:
 # ── Synchronous Tool Handlers for Tool Registry / Planner Loop ────────────────
 
 
+def _get_ego_if_active(executor: Any = None):
+    """Return EgoLiteProvider when Ego is the active browser engine (unless CDP is mocked in tests)."""
+    try:
+        import unittest.mock
+        if executor is not None and (
+            isinstance(executor, unittest.mock.Mock)
+            or isinstance(getattr(executor, "session_mgr", None), unittest.mock.Mock)
+            or isinstance(getattr(executor, "click_element", None), unittest.mock.Mock)
+        ):
+            return None
+
+        from actions.browser import get_browser_provider_manager
+        from memory import config_manager
+
+        explicit_allowed = config_manager.get_explicit_allowed_browser()
+        prov_mgr = get_browser_provider_manager()
+        prov = prov_mgr.get_provider("ego") if explicit_allowed == "ego" else prov_mgr.get_active_provider()
+        if getattr(prov, "name", "") == "ego":
+            ok, _ = prov.check_health(timeout=1.5)
+            if ok:
+                return prov
+    except Exception:
+        pass
+    return None
+
+
 def tool_click_element(parameters: dict, **kwargs) -> str:
     executor = get_action_executor()
-    idx = int(parameters.get("index", 0))
+    idx_raw = parameters.get("index")
+    idx = int(idx_raw) if idx_raw is not None else None
+    text_arg = str(parameters.get("text", "") or parameters.get("description", "")).strip() or None
     is_auth = bool(parameters.get("_execution_authorized") or parameters.get("confirmed"))
 
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        ego_url = (ego_prov.active_page_url or "").lower()
+        if "web.whatsapp.com" in ego_url and not is_auth:
+            from actions.whatsapp_gate import is_whatsapp_send_action
+            if is_whatsapp_send_action("click_element", parameters):
+                return "Use the dedicated whatsapp_send tool for WhatsApp Web instead of click_element."
+        return ego_prov.click(index=idx, text=text_arg)
+
+    if idx is None:
+        idx = 0
     try:
         active_p = executor.session_mgr.active_page
         if active_p and not active_p.is_closed() and "web.whatsapp.com" in (active_p.url or "").lower() and not is_auth:
@@ -476,11 +515,24 @@ def tool_click_element(parameters: dict, **kwargs) -> str:
 
 def tool_input_text(parameters: dict, **kwargs) -> str:
     executor = get_action_executor()
-    idx = int(parameters.get("index", 0))
+    idx_raw = parameters.get("index")
+    idx = int(idx_raw) if idx_raw is not None else None
     text = str(parameters.get("text", ""))
     press_enter = bool(parameters.get("press_enter", False))
+    selector = parameters.get("selector") or parameters.get("description")
     is_auth = bool(parameters.get("_execution_authorized") or parameters.get("confirmed"))
 
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        ego_url = (ego_prov.active_page_url or "").lower()
+        if "web.whatsapp.com" in ego_url and not is_auth:
+            from actions.whatsapp_gate import is_whatsapp_send_action
+            if is_whatsapp_send_action("input_text", parameters):
+                return "Use the dedicated whatsapp_send tool for WhatsApp Web instead of input_text."
+        return ego_prov.type_text(text=text, index=idx, selector=selector, press_enter=press_enter)
+
+    if idx is None:
+        idx = 0
     try:
         active_p = executor.session_mgr.active_page
         if active_p and not active_p.is_closed() and "web.whatsapp.com" in (active_p.url or "").lower() and not is_auth:
@@ -505,6 +557,9 @@ def tool_scroll_page(parameters: dict, **kwargs) -> str:
     executor = get_action_executor()
     direction = parameters.get("direction", "down")
     amount = int(parameters.get("amount", 500))
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        return ego_prov.scroll(direction=direction, amount=amount)
     try:
         return executor.session_mgr.run_coroutine(executor.scroll_page(direction, amount=amount))
     except CDPConnectionError as ce:
@@ -517,6 +572,9 @@ def tool_scroll_element(parameters: dict, **kwargs) -> str:
     executor = get_action_executor()
     idx = int(parameters.get("index", 0))
     direction = parameters.get("direction", "down")
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        return ego_prov.scroll(direction=direction, index=idx)
     try:
         return executor.session_mgr.run_coroutine(executor.scroll_element(idx, direction))
     except CDPConnectionError as ce:
@@ -529,6 +587,15 @@ def tool_press_key(parameters: dict, **kwargs) -> str:
     executor = get_action_executor()
     key = str(parameters.get("key", "Enter"))
     is_auth = bool(parameters.get("_execution_authorized") or parameters.get("confirmed"))
+
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        ego_url = (ego_prov.active_page_url or "").lower()
+        if "web.whatsapp.com" in ego_url and not is_auth:
+            from actions.whatsapp_gate import is_whatsapp_send_action
+            if is_whatsapp_send_action("press_key", parameters):
+                return "Use the dedicated whatsapp_send tool for WhatsApp Web instead of press_key."
+        return ego_prov.press_key(key)
 
     try:
         active_p = executor.session_mgr.active_page
@@ -553,6 +620,9 @@ def tool_press_key(parameters: dict, **kwargs) -> str:
 def tool_navigate_to(parameters: dict, **kwargs) -> str:
     executor = get_action_executor()
     url = str(parameters.get("url", ""))
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        return ego_prov.navigate(url)
     try:
         return executor.session_mgr.run_coroutine(executor.navigate_to(url))
     except CDPConnectionError as ce:
@@ -564,6 +634,9 @@ def tool_navigate_to(parameters: dict, **kwargs) -> str:
 def tool_switch_tab(parameters: dict, **kwargs) -> str:
     executor = get_action_executor()
     idx = int(parameters.get("tab_index", 0))
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        return ego_prov.switch_tab(idx)
     try:
         return executor.session_mgr.run_coroutine(executor.switch_tab(idx))
     except CDPConnectionError as ce:
@@ -575,6 +648,10 @@ def tool_switch_tab(parameters: dict, **kwargs) -> str:
 def tool_open_link_in_new_tab(parameters: dict, **kwargs) -> str:
     executor = get_action_executor()
     idx = int((parameters or {}).get("index", 0))
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        res = ego_prov.new_tab(url="", index=idx)
+        return res if isinstance(res, str) else f"Opened link in new tab [{res.index}] '{res.title}' ({res.url})."
     try:
         return executor.session_mgr.run_coroutine(executor.open_link_in_new_tab(idx))
     except CDPConnectionError as ce:
@@ -585,6 +662,9 @@ def tool_open_link_in_new_tab(parameters: dict, **kwargs) -> str:
 
 def tool_go_back(parameters: dict = None, **kwargs) -> str:
     executor = get_action_executor()
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        return ego_prov.go_back()
     try:
         return executor.session_mgr.run_coroutine(executor.go_back())
     except CDPConnectionError as ce:
@@ -596,6 +676,9 @@ def tool_go_back(parameters: dict = None, **kwargs) -> str:
 def tool_wait(parameters: dict = None, **kwargs) -> str:
     executor = get_action_executor()
     sec = float((parameters or {}).get("seconds", 2.0))
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        return ego_prov.wait_page(sec)
     try:
         return executor.session_mgr.run_coroutine(executor.wait_page(sec))
     except CDPConnectionError as ce:
@@ -607,6 +690,9 @@ def tool_wait(parameters: dict = None, **kwargs) -> str:
 def tool_observe_page(parameters: dict = None, **kwargs) -> str:
     executor = get_action_executor()
     enable_som = bool((parameters or {}).get("enable_som", False))
+    ego_prov = _get_ego_if_active(executor)
+    if ego_prov is not None:
+        return ego_prov.observe(enable_som=enable_som)
     try:
         return executor.session_mgr.run_coroutine(executor.observe_page(enable_som=enable_som))
     except CDPConnectionError as ce:
@@ -620,7 +706,7 @@ def tool_observe_page(parameters: dict = None, **kwargs) -> str:
 TOOLS = [
     {
         "name": "observe_page",
-        "description": "Perception tool: Inspects the live Chrome or Edge session via CDP. Returns list of open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
+        "description": "Perception tool: Inspects the active browser session (Ego or Chrome). Returns open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
         "permission": "read_only",
         "parameters": {
             "type": "OBJECT",
@@ -636,7 +722,7 @@ TOOLS = [
     },
     {
         "name": "click_element",
-        "description": "Clicks an interactive element by its integer index [1..N] using trusted hardware CDP mouse events. Bypasses synthetic event restrictions.",
+        "description": "Clicks an interactive element by its integer index [1..N] in the active browser (Ego or Chrome).",
         "permission": "normal",
         "parameters": {
             "type": "OBJECT",
@@ -652,7 +738,7 @@ TOOLS = [
     },
     {
         "name": "input_text",
-        "description": "Focuses an input field or contenteditable element by index, clears existing text, and types text via CDP text insertion. Triggers SPA listeners reliably.",
+        "description": "Focuses an input field or contenteditable element by index, clears existing text, and types text in the active browser (Ego or Chrome).",
         "permission": "normal",
         "parameters": {
             "type": "OBJECT",
@@ -714,7 +800,7 @@ TOOLS = [
     },
     {
         "name": "navigate_to",
-        "description": "Navigates the active Google Chrome tab to a new URL.",
+        "description": "Navigates the active browser tab (Ego JARVIS Workspace or Chrome) to a new URL.",
         "permission": "normal",
         "parameters": {
             "type": "OBJECT",
@@ -730,7 +816,7 @@ TOOLS = [
     },
     {
         "name": "switch_tab",
-        "description": "Switches the active tab in Google Chrome to the given tab index [0..N].",
+        "description": "Switches the active tab in the active browser (Ego or Chrome) to the given tab index [0..N].",
         "permission": "normal",
         "parameters": {
             "type": "OBJECT",

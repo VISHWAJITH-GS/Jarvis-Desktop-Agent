@@ -128,10 +128,10 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
         provider = prov_mgr.get_provider("ego")
 
     if getattr(provider, "name", "") == "ego":
-        if hasattr(provider, "is_foreground"):
+        if hasattr(provider, "_is_foreground"):
+            provider._is_foreground = foreground
+        elif hasattr(provider, "is_foreground"):
             provider.is_foreground = foreground
-        if foreground and hasattr(provider, "bring_to_foreground"):
-            provider.bring_to_foreground(url=params.get("url"))
 
     session_mgr = getattr(provider, "session_mgr", None) or get_browser_session_manager()
     executor = getattr(provider, "executor", None) or get_action_executor()
@@ -159,9 +159,8 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
                     if fb_ok:
                         provider = fallback_prov
                         ok = True
-            elif foreground and hasattr(provider, "open_browser"):
-                if provider.open_browser(headed=True):
-                    ok, _ = provider.check_health(timeout=2.0)
+            elif foreground and hasattr(provider, "bring_to_foreground"):
+                provider.bring_to_foreground()
 
         if not ok:
             return outcome.failed("browser_control", err_msg)
@@ -382,12 +381,16 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
             if not url:
                 return outcome.failed("browser_control", "A 'url' parameter is required for navigate action.")
             msg = provider.navigate(url)
+            if "[Ego Error]" in msg or "[Error]" in msg:
+                return _fmt_failed(msg)
             return _fmt_done("navigate", msg, url=url)
 
         # ── Observation / Perception ──────────────────────────────────────────
         elif action in ("observe", "get_elements", "get_text", "read", "inspect"):
             enable_som = bool(params.get("enable_som", False))
             msg = provider.observe(enable_som=enable_som)
+            if "[Ego Error]" in msg or "[Error]" in msg:
+                return _fmt_failed(msg)
             return _fmt_done("observe", msg)
 
         # ── Click Element ─────────────────────────────────────────────────────
@@ -396,7 +399,7 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
             target_text = str(params.get("text", "") or params.get("description", "")).strip()
             selector = params.get("selector")
             msg = provider.click(index=int(idx) if idx is not None else None, text=target_text, selector=selector)
-            if "[Error]" in msg:
+            if "[Error]" in msg or "[Ego Error]" in msg:
                 return _fmt_failed(msg)
             return _fmt_done("click", msg, index=idx)
 
@@ -412,7 +415,7 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
                 selector=selector,
                 press_enter=press_enter,
             )
-            if "[Error]" in msg:
+            if "[Error]" in msg or "[Ego Error]" in msg:
                 return _fmt_failed(msg)
             return _fmt_done("type", msg, index=idx)
 
@@ -422,12 +425,16 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
             amount = int(params.get("amount", 500))
             idx = params.get("index")
             msg = provider.scroll(direction=direction, amount=amount, index=int(idx) if idx is not None else None)
+            if "[Error]" in msg or "[Ego Error]" in msg:
+                return _fmt_failed(msg)
             return _fmt_done("scroll", msg, direction=direction)
 
         # ── Key Press ─────────────────────────────────────────────────────────
         elif action in ("press", "press_key"):
             key = str(params.get("key", "Enter"))
             msg = provider.press_key(key)
+            if "[Error]" in msg or "[Ego Error]" in msg:
+                return _fmt_failed(msg)
             return _fmt_done("press", msg, key=key)
 
         # ── Tab Management ────────────────────────────────────────────────────
@@ -457,6 +464,8 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
         elif action in ("switch", "switch_tab"):
             idx = int(params.get("tab_index", params.get("index", 0)))
             msg = provider.switch_tab(idx)
+            if "[Error]" in msg or "[Ego Error]" in msg:
+                return _fmt_failed(msg)
             return _fmt_done("switch_tab", msg, tab_index=idx)
 
         elif action in ("close_tab", "close"):
@@ -534,12 +543,12 @@ TOOL = {
         "3. If Ego is mentioned, execute the task in the foreground in Ego (provider='ego', foreground=True). "
         "Operates in a strict Observe -> Think -> Act loop: "
         "Use action='observe' to view open tabs and indexed interactive elements ([1], [2], [3]...). "
-        "Use action='click' with index=N to click an element. "
+        "Use action='click' with index=N (or text='...') to click an element. "
         "Use action='type' with index=N and text='...' to type into an input. "
-        "Use action='navigate' with url='...' to open pages. "
+        "Use action='navigate' with url='...' to open pages in the active tab, or action='new_tab' with url='...' for a new tab. "
+        "Use action='switch_tab' with tab_index=N or action='list_tabs' to manage tabs inside JARVIS Workspace. "
         "Use action='scroll' with direction='up'|'down' to reveal content. "
         "Use action='status' to view the active engine and connection state. "
-        "Use action='create_space' / 'switch_space' / 'close_space' for isolated tasks. "
         "Use action='switch_provider' with provider='ego'|'chrome'|'auto' to choose engines."
     ),
     "brief": "Unified browser control (Ego Lite & Google Chrome): observe, click, type, navigate, spaces, status.",

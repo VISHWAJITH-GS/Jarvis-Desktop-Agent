@@ -9,6 +9,7 @@ every turn boundary so authorization never leaks across turns.
 
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 import enum
 import logging
 import os
@@ -63,6 +64,31 @@ _JARVIS_PREFIX_RE = re.compile(
 )
 _LEADING_TRIM_RE = re.compile(r"^[\s\"'.,!?;:\-–—]+")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f]")
+_GREETING_PREFIXES = ("hey", "ok", "okay", "hi", "yo", "hello")
+_GREETING_PREFIX_RE = re.compile(
+    r"^[\s\"'.,!?;:\-–—]*(?:" + "|".join(_GREETING_PREFIXES) + r")(?=$|[\s.,!?;:\-–—\"'])[\s\"'.,!?;:\-–—]*",
+    re.IGNORECASE,
+)
+_FIRST_WORD_RE = re.compile(r"^([^\s.,!?;:\-–—\"']+)(.*)$", re.DOTALL)
+
+
+def _get_wake_threshold() -> float:
+    try:
+        return max(0.5, min(1.0, float(os.environ.get("JARVIS_WAKE_THRESHOLD", "0.55"))))
+    except ValueError:
+        return 0.55
+
+
+def wake_similarity_score(word: str) -> float:
+    """Return similarity score (0.0-1.0) of *word* against 'jarvis' and known variants."""
+    w = (word or "").strip().lower()
+    if not w:
+        return 0.0
+    if w in _JARVIS_VARIANTS:
+        return 1.0
+    if len(w) < 4:
+        return 0.0
+    return max(SequenceMatcher(None, w, v).ratio() for v in _JARVIS_VARIANTS)
 
 
 class GateState(enum.Enum):
@@ -87,29 +113,63 @@ def combine_fragments(fragments: list[str]) -> str:
     return raw
 
 
+def _strip_optional_greeting(text: str) -> str:
+    """Strip one leading greeting word (e.g. 'Hey', 'Okay') if followed by more text."""
+    cleaned = _LEADING_TRIM_RE.sub("", text or "")
+    m = _GREETING_PREFIX_RE.match(cleaned)
+    if m and m.end() < len(cleaned):
+        return cleaned[m.end() :]
+    return cleaned
+
+
 def matches_jarvis_prefix(text: str) -> bool:
-    """Return True iff *text* begins with the standalone word 'Jarvis' (case-insensitive)."""
+    """Return True iff *text* begins with 'Jarvis' (optionally after a short greeting) or a close fuzzy match."""
     if not text:
         return False
-    return bool(_JARVIS_PREFIX_RE.match(text))
+    candidate = _strip_optional_greeting(text)
+    if _JARVIS_PREFIX_RE.match(candidate):
+        return True
+    m = _FIRST_WORD_RE.match(candidate)
+    if not m:
+        return False
+    return wake_similarity_score(m.group(1)) >= _get_wake_threshold()
 
 
 def strip_jarvis_prefix(text: str) -> str:
-    """Strip a leading Jarvis/ASR-variant prefix and punctuation, returning the remainder."""
+    """Strip a leading greeting + Jarvis/ASR-variant prefix and punctuation, returning the remainder."""
     if not text:
         return ""
-    m = _JARVIS_PREFIX_RE.match(text)
-    if not m:
-        return text.strip()
-    return _LEADING_TRIM_RE.sub("", text[m.end() :]).strip()
+    candidate = _strip_optional_greeting(text)
+    m = _JARVIS_PREFIX_RE.match(candidate)
+    if m:
+        return _LEADING_TRIM_RE.sub("", candidate[m.end() :]).strip()
+    wm = _FIRST_WORD_RE.match(candidate)
+    if wm and wake_similarity_score(wm.group(1)) >= _get_wake_threshold():
+        return _LEADING_TRIM_RE.sub("", wm.group(2)).strip()
+    return text.strip()
 
 
 def _could_still_match_jarvis(text: str) -> bool:
-    """Return True if *text* is a prefix of 'jarvis' (or a close ASR variant)."""
+    """Return True if *text* could still become a valid greeting + 'Jarvis' prefix."""
     cleaned = _LEADING_TRIM_RE.sub("", text or "").lower()
     if not cleaned:
         return True
-    return any(v.startswith(cleaned) for v in _JARVIS_VARIANTS)
+    # If still inside the first word (no whitespace/punctuation boundary yet)
+    if not re.search(r"[\s.,!?;:\-–—\"']", cleaned):
+        if any(g.startswith(cleaned) for g in _GREETING_PREFIXES):
+            return True
+        if any(v.startswith(cleaned) for v in _JARVIS_VARIANTS):
+            return True
+        # Allow short in-progress words to finish before fuzzy scoring
+        return len(cleaned) <= 7
+    # If first word was a greeting, check the second word
+    after_greeting = _strip_optional_greeting(cleaned)
+    if after_greeting != cleaned:
+        if not after_greeting:
+            return True
+        if not re.search(r"[\s.,!?;:\-–—\"']", after_greeting):
+            return len(after_greeting) <= 7 or any(v.startswith(after_greeting) for v in _JARVIS_VARIANTS)
+    return matches_jarvis_prefix(cleaned)
 
 
 class TurnActivationGate:

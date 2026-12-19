@@ -1,13 +1,13 @@
 {
   "files": {
     "actions/action_executor.py": {
-      "mtime": 1796654505.5262153,
-      "size": 32846,
+      "mtime": 1797658189.7284238,
+      "size": 36779,
       "tools": [
         {
           "behavior": null,
           "brief": null,
-          "description": "Perception tool: Inspects the live Chrome or Edge session via CDP. Returns list of open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
+          "description": "Perception tool: Inspects the active browser session (Ego or Chrome). Returns open tabs and indexed interactive elements ([1], [2], [3]...) currently visible in the active tab viewport.",
           "file": "action_executor.py",
           "handler_name": "tool_observe_page",
           "name": "observe_page",
@@ -28,7 +28,7 @@
         {
           "behavior": null,
           "brief": null,
-          "description": "Clicks an interactive element by its integer index [1..N] using trusted hardware CDP mouse events. Bypasses synthetic event restrictions.",
+          "description": "Clicks an interactive element by its integer index [1..N] in the active browser (Ego or Chrome).",
           "file": "action_executor.py",
           "handler_name": "tool_click_element",
           "name": "click_element",
@@ -51,7 +51,7 @@
         {
           "behavior": null,
           "brief": null,
-          "description": "Focuses an input field or contenteditable element by index, clears existing text, and types text via CDP text insertion. Triggers SPA listeners reliably.",
+          "description": "Focuses an input field or contenteditable element by index, clears existing text, and types text in the active browser (Ego or Chrome).",
           "file": "action_executor.py",
           "handler_name": "tool_input_text",
           "name": "input_text",
@@ -160,7 +160,7 @@
         {
           "behavior": null,
           "brief": null,
-          "description": "Navigates the active Google Chrome tab to a new URL.",
+          "description": "Navigates the active browser tab (Ego JARVIS Workspace or Chrome) to a new URL.",
           "file": "action_executor.py",
           "handler_name": "tool_navigate_to",
           "name": "navigate_to",
@@ -183,7 +183,7 @@
         {
           "behavior": null,
           "brief": null,
-          "description": "Switches the active tab in Google Chrome to the given tab index [0..N].",
+          "description": "Switches the active tab in the active browser (Ego or Chrome) to the given tab index [0..N].",
           "file": "action_executor.py",
           "handler_name": "tool_switch_tab",
           "name": "switch_tab",
@@ -314,13 +314,13 @@
       "tools": []
     },
     "actions/browser_control.py": {
-      "mtime": 1797346368.0839736,
-      "size": 30951,
+      "mtime": 1797658200.507816,
+      "size": 31495,
       "tools": [
         {
           "behavior": null,
           "brief": "Unified browser control (Ego Lite & Google Chrome): observe, click, type, navigate, spaces, status.",
-          "description": "Controls browser automation using Ego Lite or Google Chrome. Microsoft Edge is NOT supported. BROWSER USAGE RULES: 1. If Chrome is specified, open and execute the task in Chrome (provider='chrome'). 2. If nothing is specified, execute the task in the background in Ego (provider='ego', foreground=False). 3. If Ego is mentioned, execute the task in the foreground in Ego (provider='ego', foreground=True). Operates in a strict Observe -> Think -> Act loop: Use action='observe' to view open tabs and indexed interactive elements ([1], [2], [3]...). Use action='click' with index=N to click an element. Use action='type' with index=N and text='...' to type into an input. Use action='navigate' with url='...' to open pages. Use action='scroll' with direction='up'|'down' to reveal content. Use action='status' to view the active engine and connection state. Use action='create_space' / 'switch_space' / 'close_space' for isolated tasks. Use action='switch_provider' with provider='ego'|'chrome'|'auto' to choose engines.",
+          "description": "Controls browser automation using Ego Lite or Google Chrome. Microsoft Edge is NOT supported. BROWSER USAGE RULES: 1. If Chrome is specified, open and execute the task in Chrome (provider='chrome'). 2. If nothing is specified, execute the task in the background in Ego (provider='ego', foreground=False). 3. If Ego is mentioned, execute the task in the foreground in Ego (provider='ego', foreground=True). Operates in a strict Observe -> Think -> Act loop: Use action='observe' to view open tabs and indexed interactive elements ([1], [2], [3]...). Use action='click' with index=N (or text='...') to click an element. Use action='type' with index=N and text='...' to type into an input. Use action='navigate' with url='...' to open pages in the active tab, or action='new_tab' with url='...' for a new tab. Use action='switch_tab' with tab_index=N or action='list_tabs' to manage tabs inside JARVIS Workspace. Use action='scroll' with direction='up'|'down' to reveal content. Use action='status' to view the active engine and connection state. Use action='switch_provider' with provider='ego'|'chrome'|'auto' to choose engines.",
           "file": "browser_control.py",
           "handler_name": "browser_control",
           "name": "browser_control",

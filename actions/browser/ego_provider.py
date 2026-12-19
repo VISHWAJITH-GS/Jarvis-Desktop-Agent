@@ -104,7 +104,7 @@ class EgoLiteProvider(BrowserProvider):
         self._is_foreground: bool = False
         self._active_space_id: Optional[int | str] = None
         self._active_space_name: str = "JARVIS Workspace"
-        self._active_page_label: str = "p1"
+        self._active_page_label: str = ""
         self._last_url: str = ""
         self._last_title: str = ""
         self._last_raw_snapshot: str = ""
@@ -131,8 +131,6 @@ class EgoLiteProvider(BrowserProvider):
     @is_foreground.setter
     def is_foreground(self, val: bool) -> None:
         self._is_foreground = bool(val)
-        if self._is_foreground:
-            self.bring_to_foreground()
 
     @property
     def is_connected(self) -> bool:
@@ -202,41 +200,63 @@ class EgoLiteProvider(BrowserProvider):
                 self._health_cache = None
                 return -1, "", err
 
-    def _build_space_preamble(self) -> str:
-        """Construct standard JavaScript preamble to bind active task space and page."""
+    def _build_space_preamble(self, page_label: Optional[str] = None) -> str:
+        """Construct standard JavaScript preamble to bind JARVIS's task space and active page."""
         space_repr = json.dumps(self._active_space_id) if self._active_space_id is not None else "null"
         name_repr = json.dumps(self._active_space_name)
+        label_repr = json.dumps(page_label if page_label is not None else self._active_page_label)
         return f"""
 const TARGET_SPACE_ID = {space_repr};
 const TARGET_SPACE_NAME = {name_repr};
+const TARGET_PAGE_LABEL = {label_repr};
 const allSpaces = await listTaskSpaces();
 let task = null;
+
+async function _bindSpace(entry) {{
+    if (!entry) return null;
+    if (entry.ownership === "user") {{
+        return await claimTaskSpace(entry.id);
+    }}
+    if (entry.ownership === "agentDelegatedToUser") {{
+        return await takeOverTaskSpace(entry.id);
+    }}
+    return await useTaskSpace(entry.id);
+}}
 
 if (TARGET_SPACE_ID !== null) {{
     const existing = allSpaces.find(s => s.id === TARGET_SPACE_ID);
     if (existing) {{
-        if (existing.ownership === "user") {{
-            task = await claimTaskSpace(TARGET_SPACE_ID);
-        }} else if (existing.ownership === "agentDelegatedToUser") {{
-            task = await takeOverTaskSpace(TARGET_SPACE_ID);
-        }} else {{
-            task = await taskSpace(TARGET_SPACE_ID);
-        }}
+        task = await _bindSpace(existing);
     }}
 }}
 
 if (!task) {{
-    const agentSpace = allSpaces.find(s => s.ownership === "agent" && s.name === TARGET_SPACE_NAME);
-    if (agentSpace) {{
-        task = await taskSpace(agentSpace.id);
+    const byName = allSpaces.find(s => s.ownership === "agent" && s.name === TARGET_SPACE_NAME)
+        || allSpaces.find(s => s.name === TARGET_SPACE_NAME);
+    if (byName) {{
+        task = await _bindSpace(byName);
     }} else {{
-        task = await taskSpace(TARGET_SPACE_NAME);
+        task = await createTaskSpace(TARGET_SPACE_NAME);
     }}
 }}
 
 const activeSpaceId = task.spaceId;
-const pages = await task.pages();
-const page = pages[0] ?? (await task.tabs())[0]?.page ?? await task.newPage();
+const allTabs = await task.tabs();
+let targetTab = null;
+if (TARGET_PAGE_LABEL) {{
+    targetTab = allTabs.find(t => t.label === TARGET_PAGE_LABEL);
+}}
+if (!targetTab) {{
+    targetTab = allTabs.find(t => t.active && t.label) || allTabs.find(t => t.label) || allTabs[0];
+}}
+let page = targetTab
+    ? (targetTab.page || (targetTab.label ? task.page(targetTab.label) : null))
+    : null;
+if (!page) {{
+    const pages = await task.pages();
+    page = pages[0] ?? await task.newPage();
+}}
+const activePageLabel = page.label || (targetTab && targetTab.label) || "p1";
 """
 
     # ── Health & Status ───────────────────────────────────────────────────────
@@ -289,46 +309,59 @@ try {
         return False, fail_msg
 
     def get_status(self) -> BrowserStatus:
-        script = """
-try {
+        name_repr = json.dumps(self._active_space_name)
+        space_repr = json.dumps(self._active_space_id) if self._active_space_id is not None else "null"
+        script = f"""
+try {{
     const spaces = await listTaskSpaces();
     let currentTabs = [];
     let curTitle = "";
     let curUrl = "";
     let curSpaceId = null;
 
-    if (spaces.length > 0) {
-        const agentS = spaces.find(s => s.ownership === "agent") || spaces[0];
+    if (spaces.length > 0) {{
+        const targetId = {space_repr};
+        const targetName = {name_repr};
+        const agentS = (targetId !== null && spaces.find(s => s.id === targetId))
+            || spaces.find(s => s.name === targetName)
+            || spaces.find(s => s.ownership === "agent")
+            || spaces[0];
         curSpaceId = agentS.id;
-        try {
-            const t = await taskSpace(agentS.id);
+        try {{
+            const t = agentS.ownership === "user"
+                ? await claimTaskSpace(agentS.id)
+                : agentS.ownership === "agentDelegatedToUser"
+                    ? await takeOverTaskSpace(agentS.id)
+                    : await useTaskSpace(agentS.id);
             const tb = await t.tabs();
-            currentTabs = tb.map((tab, idx) => ({
+            currentTabs = tb.map((tab, idx) => ({{
                 index: idx,
+                label: tab.label || "",
                 title: tab.title || "Tab",
                 url: tab.url || "",
                 targetId: tab.targetId || "",
-                isActive: idx === 0
-            }));
-            const p = (await t.pages())[0];
-            if (p) {
+                isActive: Boolean(tab.active)
+            }}));
+            const activeTab = tb.find(tab => tab.active && tab.label) || tb.find(tab => tab.label) || tb[0];
+            const p = activeTab ? (activeTab.page || t.page(activeTab.label)) : (await t.pages())[0];
+            if (p) {{
                 curTitle = await p.title();
-                curUrl = await p.evaluate("window.location.href");
-            }
-        } catch (_) {}
-    }
+                curUrl = await p.url();
+            }}
+        }} catch (_) {{}}
+    }}
 
-    console.log(JSON.stringify({
+    console.log(JSON.stringify({{
         ok: true,
         spaces,
         activeSpaceId: curSpaceId,
         activeTitle: curTitle,
         activeUrl: curUrl,
         tabs: currentTabs
-    }));
-} catch (err) {
-    console.log(JSON.stringify({ ok: false, error: String(err) }));
-}
+    }}));
+}} catch (err) {{
+    console.log(JSON.stringify({{ ok: false, error: String(err) }}));
+}}
 """
         code, out, err = self._run_script(script, timeout=6.0)
         combined = (out + "\n" + err).strip()
@@ -395,45 +428,119 @@ try {
     def _parse_snapshot(self, raw_snap: str) -> List[ElementRef]:
         """
         Parse Ego Lite snapshot text into indexed ElementRef items.
-        Ego snapshot lines with references look like:
-          anchor [ref=1, loc=href:..., url=...] text "Learn more"
-          button [ref=2, loc=...] text "Submit"
-          textbox [ref=3, loc=...] placeholder "Search"
-          input [ref=4, loc=...] value "foo"
+        Handles both Ego v2.3+ trees:
+          anchor "LeetCode" [ref=1, url=https://leetcode.com/]
+          button [ref=5, loc=role:button[name="Interview"]]
+            text "Interview"
+        and legacy single-line formats:
+          anchor [ref=1, loc=href:https://example.com] text "Click Here"
         """
         elements: List[ElementRef] = []
         if not raw_snap:
             return elements
 
-        # Regex to capture role/tag, ref ID, optional loc/attributes, and optional text
-        pattern = re.compile(
-            r'^\s*([a-zA-Z0-9_\-]+)\s+\[ref=(\d+)(?:,\s*([^\]]*))?\](?:\s+text\s+"([^"]*)")?',
-            re.MULTILINE,
+        lines = raw_snap.splitlines()
+        head_re = re.compile(
+            r'^(\s*)([a-zA-Z0-9_\-]+)(?:\s+"([^"]*)")?\s+\[ref=(\d+)(.*)$'
         )
+        child_text_re = re.compile(r'^(\s*)text\s+"([^"]+)"\s*$')
+        trailing_text_re = re.compile(r'\btext\s+"([^"]*)"')
+        loc_name_re = re.compile(r'loc=role:[^,\[\]]+\[name\*?="([^"]*)"\]')
 
-        for match in pattern.finditer(raw_snap):
-            role_tag = match.group(1).strip()
-            ref_id = int(match.group(2))
-            meta_str = match.group(3) or ""
-            text_val = match.group(4) or ""
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            m = head_re.match(line)
+            if not m:
+                i += 1
+                continue
+
+            indent = len(m.group(1))
+            role_tag = m.group(2).strip()
+            inline_label = (m.group(3) or "").strip()
+            ref_id = int(m.group(4))
+            rest = m.group(5)
+
+            # Balanced bracket scan for the closing ']' of [ref=...]
+            depth = 1
+            close_pos = -1
+            for pos, ch in enumerate(rest):
+                if ch == "[":
+                    depth += 1
+                elif ch == "]":
+                    depth -= 1
+                    if depth == 0:
+                        close_pos = pos
+                        break
+
+            if close_pos >= 0:
+                meta_str = rest[:close_pos].lstrip(", ").strip()
+                trailing = rest[close_pos + 1 :]
+            else:
+                meta_str = rest.lstrip(", ").strip()
+                trailing = ""
+
+            trailing_text = ""
+            tm = trailing_text_re.search(trailing)
+            if tm:
+                trailing_text = tm.group(1).strip()
 
             placeholder = ""
             aria_label = ""
             name_val = ""
             val = ""
+            loc_val = ""
 
-            for part in meta_str.split(","):
-                part = part.strip()
-                if part.startswith("loc="):
-                    pass
-                elif part.startswith("placeholder="):
-                    placeholder = part.split("=", 1)[1].strip('"\'')
-                elif part.startswith("aria-label="):
-                    aria_label = part.split("=", 1)[1].strip('"\'')
-                elif part.startswith("name="):
-                    name_val = part.split("=", 1)[1].strip('"\'')
-                elif part.startswith("value="):
-                    val = part.split("=", 1)[1].strip('"\'')
+            # Extract loc=... preserving nested brackets
+            loc_match = re.search(r'(?:^|,\s*)(loc=(?:role:[^,\[\]]+(?:\[[^\]]*\])?|[^,]+))', meta_str)
+            if loc_match:
+                loc_val = loc_match.group(1).strip()
+
+            ln_m = loc_name_re.search(meta_str)
+            loc_name = ln_m.group(1).strip() if ln_m else ""
+
+            for key, attr in (
+                ("placeholder", "placeholder"),
+                ("aria-label", "aria_label"),
+                ("name", "name_val"),
+                ("value", "val"),
+            ):
+                kv_m = re.search(rf'(?:^|,\s*){key}=(?:"([^"]*)"|\'([^\']*)\'|([^,]+))', meta_str)
+                if kv_m:
+                    extracted = (kv_m.group(1) or kv_m.group(2) or kv_m.group(3) or "").strip()
+                    if attr == "placeholder":
+                        placeholder = extracted
+                    elif attr == "aria_label":
+                        aria_label = extracted
+                    elif attr == "name_val":
+                        name_val = extracted
+                    elif attr == "val":
+                        val = extracted
+
+            # Collect indented child text "..." lines if no inline/trailing text was on this line
+            child_texts: List[str] = []
+            if not inline_label and not trailing_text:
+                j = i + 1
+                while j < len(lines):
+                    nxt = lines[j]
+                    if not nxt.strip():
+                        j += 1
+                        continue
+                    nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                    if nxt_indent <= indent:
+                        break
+                    if head_re.match(nxt):
+                        break
+                    cm = child_text_re.match(nxt)
+                    if cm:
+                        child_texts.append(cm.group(2).strip())
+                        if len(child_texts) >= 2:
+                            break
+                    j += 1
+
+            text_val = trailing_text or inline_label or " ".join(child_texts) or loc_name
+            if not aria_label and loc_name:
+                aria_label = loc_name
 
             elem = ElementRef(
                 index=ref_id,
@@ -444,22 +551,52 @@ try {
                 aria_label=aria_label,
                 placeholder=placeholder,
                 value=val,
+                loc=loc_val,
                 raw_ref=f"@{ref_id}",
             )
             elements.append(elem)
+            i += 1
 
         return elements
+
+    def _format_observation(self, data: Dict[str, Any]) -> str:
+        """Update cached Ego page state from a parsed JSON observation payload and format prompt text."""
+        if data.get("spaceId") is not None:
+            self._active_space_id = data.get("spaceId")
+        if data.get("pageLabel"):
+            self._active_page_label = data.get("pageLabel")
+        if data.get("title") is not None:
+            self._last_title = data.get("title", "")
+        if data.get("url") is not None:
+            self._last_url = data.get("url", "")
+        raw_snap = data.get("snap", "")
+        self._last_raw_snapshot = raw_snap
+
+        elements = self._parse_snapshot(raw_snap)
+        self._element_map = {e.index: e for e in elements}
+
+        lines = [e.to_prompt_line() for e in elements]
+        elements_block = "\n".join(lines) if lines else "(No interactive elements identified in viewport)"
+        snap_preview = raw_snap if len(raw_snap) <= 6000 else (raw_snap[:6000] + "\n... (snapshot truncated)")
+
+        return (
+            f"Page: '{self._last_title}' ({self._last_url}) [Tab {self._active_page_label}]\n"
+            f"Interactive Elements (Ego Space #{self._active_space_id}):\n"
+            f"{elements_block}\n\n"
+            f"Semantic Page Structure:\n{snap_preview}"
+        )
 
     def observe(self, enable_som: bool = False) -> str:
         script = f"""
 {self._build_space_preamble()}
 const snap = await page.snapshot({{ scope: "only_within_viewport", includeActionMarks: true, includeStableLocator: true }});
 const title = await page.title();
-const url = await page.evaluate("window.location.href");
+const url = await page.url();
 
 console.log("===EGO_OBS_START===");
 console.log(JSON.stringify({{
     spaceId: activeSpaceId,
+    pageLabel: activePageLabel,
     title,
     url,
     snap
@@ -475,24 +612,7 @@ console.log("===EGO_OBS_END===");
             block = combined[start:end].strip()
             try:
                 data = json.loads(block)
-                self._active_space_id = data.get("spaceId")
-                self._last_title = data.get("title", "")
-                self._last_url = data.get("url", "")
-                raw_snap = data.get("snap", "")
-                self._last_raw_snapshot = raw_snap
-
-                elements = self._parse_snapshot(raw_snap)
-                self._element_map = {e.index: e for e in elements}
-
-                lines = [e.to_prompt_line() for e in elements]
-                elements_block = "\n".join(lines) if lines else "(No interactive elements identified in viewport)"
-
-                return (
-                    f"Page: '{self._last_title}' ({self._last_url})\n"
-                    f"Interactive Elements (Ego Space #{self._active_space_id}):\n"
-                    f"{elements_block}\n\n"
-                    f"Semantic Page Structure:\n{raw_snap}"
-                )
+                return self._format_observation(data)
             except Exception as e:
                 logger.debug(f"Error parsing observation JSON: {e}")
 
@@ -507,29 +627,31 @@ console.log("===EGO_OBS_END===");
         if not url_clean.startswith(("http://", "https://", "about:", "file://")):
             url_clean = f"https://{url_clean}"
 
-        if self._is_foreground:
-            self.bring_to_foreground(url=url_clean)
-
         url_repr = json.dumps(url_clean)
         script = f"""
 {self._build_space_preamble()}
 await page.goto({url_repr}, {{ waitUntil: "domcontentloaded", timeout: 15000 }});
 const title = await page.title();
-const curUrl = await page.evaluate("window.location.href");
+const curUrl = await page.url();
+const snap = await page.snapshot({{ scope: "only_within_viewport", includeActionMarks: true, includeStableLocator: true }});
 console.log("===NAV_RESULT===");
-console.log(JSON.stringify({{ spaceId: activeSpaceId, title, url: curUrl }}));
+console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: activePageLabel, title, url: curUrl, snap }}));
 """
-        code, out, err = self._run_script(script, timeout=20.0)
+        code, out, err = self._run_script(script, timeout=22.0)
         combined = out + "\n" + err
 
         if "===NAV_RESULT===" in combined:
             try:
                 line = combined.split("===NAV_RESULT===")[1].strip().splitlines()[0]
                 data = json.loads(line)
-                self._active_space_id = data.get("spaceId")
-                self._last_title = data.get("title", "")
-                self._last_url = data.get("url", "")
-                return f"Navigated to '{self._last_url}' (Title: '{self._last_title}') [Ego Space #{self._active_space_id}]."
+                obs = self._format_observation(data) if data.get("snap") else ""
+                if not data.get("snap"):
+                    self._active_space_id = data.get("spaceId") or self._active_space_id
+                    self._active_page_label = data.get("pageLabel") or self._active_page_label
+                    self._last_title = data.get("title", "")
+                    self._last_url = data.get("url", "")
+                base_msg = f"Navigated to '{self._last_url}' (Title: '{self._last_title}') [Ego Space #{self._active_space_id}]."
+                return f"{base_msg}\n{obs}" if obs else base_msg
             except Exception:
                 pass
 
@@ -544,48 +666,87 @@ console.log(JSON.stringify({{ spaceId: activeSpaceId, title, url: curUrl }}));
         text: Optional[str] = None,
         selector: Optional[str] = None,
     ) -> str:
-        # Determine click target selector / ref
         target = ""
+        fallback_loc = ""
+        action_label = "click element"
         if index is not None:
             target = f"@{index}"
+            elem = self._element_map.get(index)
+            if elem:
+                fallback_loc = elem.loc or ""
+                lbl = (elem.text or elem.aria_label or elem.name or "").strip()
+                if lbl:
+                    action_label = f"click {lbl[:30]}"
         elif text:
             clean_text = text.strip().lower()
-            # Try to match in element map
             matched_ref = None
             for idx, elem in self._element_map.items():
-                if clean_text in (elem.text.lower(), elem.aria_label.lower(), elem.name.lower()):
+                haystack = " ".join([elem.text, elem.aria_label, elem.name, elem.placeholder]).lower()
+                if clean_text in (elem.text.lower(), elem.aria_label.lower(), elem.name.lower()) or (
+                    clean_text and clean_text in haystack
+                ):
                     matched_ref = idx
+                    fallback_loc = elem.loc or ""
                     break
             if matched_ref is not None:
                 target = f"@{matched_ref}"
             else:
                 target = f"text={text.strip()}"
+            action_label = f"click {text.strip()[:30]}"
         elif selector:
             target = selector.strip()
         else:
             return "[Error] Provide 'index' or 'text' for click action."
 
         target_repr = json.dumps(target)
+        fallback_repr = json.dumps(fallback_loc)
+        label_repr = json.dumps(action_label)
         script = f"""
 {self._build_space_preamble()}
-await page.click({target_repr}, {{ timeout: 8000 }});
-await new Promise(r => setTimeout(r, 400));
-const title = await page.title();
-const url = await page.evaluate("window.location.href");
+let receipt = null;
+try {{
+    receipt = await page.click({target_repr}, {{ timeout: 6000, label: {label_repr} }});
+}} catch (primaryErr) {{
+    const fb = {fallback_repr};
+    if (fb) {{
+        receipt = await page.click(fb, {{ timeout: 6000, label: {label_repr} }});
+    }} else {{
+        throw primaryErr;
+    }}
+}}
+let targetPage = page;
+let outLabel = activePageLabel;
+if (receipt && Array.isArray(receipt.popups) && receipt.popups.length > 0 && receipt.popups[0].label) {{
+    outLabel = receipt.popups[0].label;
+    targetPage = task.page(outLabel);
+    await targetPage.waitForLoadState("domcontentloaded", {{ timeout: 5000 }}).catch(() => {{}});
+}} else {{
+    await targetPage.waitForLoadState("domcontentloaded", {{ timeout: 2500 }}).catch(() => {{}});
+    await targetPage.waitForTimeout(300);
+}}
+const title = await targetPage.title();
+const url = await targetPage.url();
+const snap = await targetPage.snapshot({{ scope: "only_within_viewport", includeActionMarks: true, includeStableLocator: true }});
 console.log("===CLICK_RESULT===");
-console.log(JSON.stringify({{ spaceId: activeSpaceId, title, url }}));
+console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: outLabel, title, url, snap, dialog: receipt?.dialog || null }}));
 """
-        code, out, err = self._run_script(script, timeout=15.0)
+        code, out, err = self._run_script(script, timeout=18.0)
         combined = out + "\n" + err
 
         if "===CLICK_RESULT===" in combined:
             try:
                 line = combined.split("===CLICK_RESULT===")[1].strip().splitlines()[0]
                 data = json.loads(line)
-                self._last_title = data.get("title", "")
-                self._last_url = data.get("url", "")
-                obs = self.observe()
-                return f"Clicked {target}.\n{obs}"
+                if data.get("snap"):
+                    obs = self._format_observation(data)
+                else:
+                    if data.get("title") is not None:
+                        self._last_title = data.get("title", "")
+                    if data.get("url") is not None:
+                        self._last_url = data.get("url", "")
+                    obs = self.observe()
+                dialog_note = f" (Dialog: {data['dialog']})" if data.get("dialog") else ""
+                return f"Clicked {target}.{dialog_note}\n{obs}"
             except Exception:
                 pass
 
@@ -602,40 +763,70 @@ console.log(JSON.stringify({{ spaceId: activeSpaceId, title, url }}));
         press_enter: bool = False,
     ) -> str:
         target = ""
+        fallback_loc = ""
         if index is not None:
             target = f"@{index}"
+            elem = self._element_map.get(index)
+            if elem:
+                fallback_loc = elem.loc or ""
         elif selector:
-            target = selector.strip()
+            clean_sel = selector.strip()
+            matched_ref = None
+            for idx, elem in self._element_map.items():
+                haystack = " ".join([elem.text, elem.aria_label, elem.name, elem.placeholder]).lower()
+                if clean_sel.lower() in haystack:
+                    matched_ref = idx
+                    fallback_loc = elem.loc or ""
+                    break
+            target = f"@{matched_ref}" if matched_ref is not None else clean_sel
         else:
-            # Fallback to active focused element
             target = ":focus"
 
         target_repr = json.dumps(target)
+        fallback_repr = json.dumps(fallback_loc)
         text_repr = json.dumps(text)
         press_repr = "true" if press_enter else "false"
 
         script = f"""
 {self._build_space_preamble()}
-await page.fill({target_repr}, {text_repr}, {{ clearFirst: true, timeout: 8000 }});
-if ({press_repr}) {{
-    await page.press({target_repr}, "Enter");
+let usedTarget = {target_repr};
+try {{
+    await page.fill(usedTarget, {text_repr}, {{ clearFirst: true, timeout: 6000 }});
+}} catch (primaryErr) {{
+    const fb = {fallback_repr};
+    if (fb) {{
+        usedTarget = fb;
+        await page.fill(usedTarget, {text_repr}, {{ clearFirst: true, timeout: 6000 }});
+    }} else {{
+        throw primaryErr;
+    }}
 }}
-await new Promise(r => setTimeout(r, 400));
+if ({press_repr}) {{
+    await page.press(usedTarget, "Enter");
+    await page.waitForLoadState("domcontentloaded", {{ timeout: 3500 }}).catch(() => {{}});
+}}
+await page.waitForTimeout(350);
 const title = await page.title();
-const url = await page.evaluate("window.location.href");
+const url = await page.url();
+const snap = await page.snapshot({{ scope: "only_within_viewport", includeActionMarks: true, includeStableLocator: true }});
 console.log("===TYPE_RESULT===");
-console.log(JSON.stringify({{ spaceId: activeSpaceId, title, url }}));
+console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: activePageLabel, title, url, snap }}));
 """
-        code, out, err = self._run_script(script, timeout=15.0)
+        code, out, err = self._run_script(script, timeout=18.0)
         combined = out + "\n" + err
 
         if "===TYPE_RESULT===" in combined:
             try:
                 line = combined.split("===TYPE_RESULT===")[1].strip().splitlines()[0]
                 data = json.loads(line)
-                self._last_title = data.get("title", "")
-                self._last_url = data.get("url", "")
-                obs = self.observe()
+                if data.get("snap"):
+                    obs = self._format_observation(data)
+                else:
+                    if data.get("title") is not None:
+                        self._last_title = data.get("title", "")
+                    if data.get("url") is not None:
+                        self._last_url = data.get("url", "")
+                    obs = self.observe()
                 return f"Typed '{text}' into {target}" + (" with Enter.\n" if press_enter else ".\n") + obs
             except Exception:
                 pass
@@ -651,7 +842,7 @@ console.log(JSON.stringify({{ spaceId: activeSpaceId, title, url }}));
         script = f"""
 {self._build_space_preamble()}
 await page.keyboard.press({key_repr});
-await new Promise(r => setTimeout(r, 300));
+await page.waitForTimeout(300);
 console.log("KEY_PRESSED");
 """
         code, out, err = self._run_script(script, timeout=8.0)
@@ -666,14 +857,37 @@ console.log("KEY_PRESSED");
         index: Optional[int] = None,
     ) -> str:
         delta = -amount if direction.lower() == "up" else amount
+        target_repr = json.dumps(f"@{index}") if index is not None else "null"
         script = f"""
 {self._build_space_preamble()}
-await page.mouse.wheel(0, {delta});
-await new Promise(r => setTimeout(r, 300));
-console.log("SCROLLED");
+const targetRef = {target_repr};
+if (targetRef) {{
+    await page.hover(targetRef, {{ timeout: 3000 }}).catch(() => {{}});
+}} else {{
+    const info = await page.info().catch(() => null);
+    const vx = Math.floor((info?.viewport?.width || 1200) / 2);
+    const vy = Math.floor((info?.viewport?.height || 800) / 2);
+    await page.mouse.move(vx, vy);
+}}
+await page.mouse.wheel(0, {delta}, {{ label: "scroll {direction.lower()}" }});
+await page.waitForTimeout(300);
+const title = await page.title();
+const url = await page.url();
+const snap = await page.snapshot({{ scope: "only_within_viewport", includeActionMarks: true, includeStableLocator: true }});
+console.log("===SCROLL_RESULT===");
+console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: activePageLabel, title, url, snap }}));
 """
-        code, out, err = self._run_script(script, timeout=8.0)
-        if code == 0 or "SCROLLED" in (out + err):
+        code, out, err = self._run_script(script, timeout=12.0)
+        combined = out + "\n" + err
+        if "===SCROLL_RESULT===" in combined:
+            try:
+                line = combined.split("===SCROLL_RESULT===")[1].strip().splitlines()[0]
+                data = json.loads(line)
+                obs = self._format_observation(data)
+                return f"Scrolled {direction} by {amount}px.\n{obs}"
+            except Exception:
+                pass
+        if code == 0 or "SCROLL_RESULT" in combined:
             return f"Scrolled page {direction} by {amount}px [Ego Space #{self._active_space_id}]."
         return f"[Ego Error] Scroll failed: {err.strip() or out.strip()}"
 
@@ -691,55 +905,121 @@ console.log("SCREENSHOT_OK");
         return f"[Ego Error] Screenshot failed: {err.strip() or out.strip()}"
 
     def new_tab(self, url: str = "https://google.com", index: Optional[int] = None) -> TabInfo | str:
-        url_clean = url.strip() if url else "https://google.com"
-        url_repr = json.dumps(url_clean)
-        script = f"""
+        url_clean = url.strip() if url else ""
+        if not url_clean and index is not None:
+            elem = self._element_map.get(index)
+            target_ref = json.dumps(f"@{index}")
+            fallback_loc = json.dumps(elem.loc if elem else "")
+            script = f"""
 {self._build_space_preamble()}
-const newPage = await task.newPage();
-if ({url_repr}) {{
-    await newPage.goto({url_repr}, {{ waitUntil: "domcontentloaded", timeout: 12000 }});
+const popupPromise = page.waitForEvent("popup", {{ timeout: 5000 }}).catch(() => null);
+try {{
+    await page.click({target_ref}, {{ button: "middle", timeout: 5000, label: "open link in new tab" }});
+}} catch (e) {{
+    const fb = {fallback_loc};
+    if (fb) {{
+        await page.click(fb, {{ button: "middle", timeout: 5000, label: "open link in new tab" }});
+    }} else {{
+        throw e;
+    }}
+}}
+const popupPage = await popupPromise;
+if (popupPage) {{
+    await popupPage.waitForLoadState("domcontentloaded", {{ timeout: 8000 }}).catch(() => {{}});
+    await task.cdp("Target.activateTarget", {{ targetId: popupPage.targetId }}).catch(() => {{}});
 }}
 const tabs = await task.tabs();
-const title = await newPage.title();
-const curUrl = await newPage.evaluate("window.location.href");
+const activeTab = popupPage ? tabs.find(t => t.label === popupPage.label) : tabs.find(t => t.active);
+const p = popupPage || page;
+const title = await p.title();
+const curUrl = await p.url();
 console.log("===NEW_TAB_RESULT===");
 console.log(JSON.stringify({{
-    index: tabs.length - 1,
+    index: Math.max(0, tabs.findIndex(t => t.label === p.label)),
+    label: p.label || "",
+    targetId: p.targetId || "",
     title,
     url: curUrl,
     spaceId: activeSpaceId
 }}));
 """
-        code, out, err = self._run_script(script, timeout=18.0)
+        else:
+            if not url_clean:
+                url_clean = "https://google.com"
+            elif not url_clean.startswith(("http://", "https://", "about:", "file://")):
+                url_clean = f"https://{url_clean}"
+            url_repr = json.dumps(url_clean)
+            script = f"""
+{self._build_space_preamble()}
+const newPage = await task.newPage();
+if ({url_repr}) {{
+    await newPage.goto({url_repr}, {{ waitUntil: "domcontentloaded", timeout: 15000 }});
+}}
+await task.cdp("Target.activateTarget", {{ targetId: newPage.targetId }}).catch(() => {{}});
+const tabs = await task.tabs();
+const title = await newPage.title();
+const curUrl = await newPage.url();
+const idx = tabs.findIndex(t => t.label === newPage.label);
+console.log("===NEW_TAB_RESULT===");
+console.log(JSON.stringify({{
+    index: idx >= 0 ? idx : tabs.length - 1,
+    label: newPage.label || "",
+    targetId: newPage.targetId || "",
+    title,
+    url: curUrl,
+    spaceId: activeSpaceId
+}}));
+"""
+        code, out, err = self._run_script(script, timeout=22.0)
         combined = out + "\n" + err
 
         if "===NEW_TAB_RESULT===" in combined:
             try:
                 line = combined.split("===NEW_TAB_RESULT===")[1].strip().splitlines()[0]
                 data = json.loads(line)
+                if data.get("spaceId") is not None:
+                    self._active_space_id = data.get("spaceId")
+                if data.get("label"):
+                    self._active_page_label = data.get("label")
+                self._last_title = data.get("title", "New Tab")
+                self._last_url = data.get("url", url_clean)
+                self._element_map = {}
                 return TabInfo(
                     index=data.get("index", 0),
-                    title=data.get("title", "New Tab"),
-                    url=data.get("url", url_clean),
+                    title=self._last_title,
+                    url=self._last_url,
+                    target_id=data.get("targetId", ""),
                     is_active=True,
                 )
             except Exception:
                 pass
 
         if code == 0:
-            return TabInfo(index=0, title="New Tab", url=url_clean, is_active=True)
+            self._element_map = {}
+            return TabInfo(index=0, title="New Tab", url=url_clean or "", is_active=True)
         return f"[Ego Error] New tab creation failed: {err.strip() or combined.strip()}"
 
     def switch_tab(self, tab_index: int) -> str:
         script = f"""
 {self._build_space_preamble()}
-const allTabs = await task.tabs();
+const allTabsNow = await task.tabs();
 const targetIdx = {int(tab_index)};
-if (targetIdx >= 0 && targetIdx < allTabs.length) {{
-    const targetTab = allTabs[targetIdx];
-    const p = task.page(targetTab.label || "p1");
-    await p.focus?.().catch(() => {{}});
-    console.log(JSON.stringify({{ ok: true, title: targetTab.title, url: targetTab.url }}));
+if (targetIdx >= 0 && targetIdx < allTabsNow.length) {{
+    const chosen = allTabsNow[targetIdx];
+    if (chosen.targetId) {{
+        await task.cdp("Target.activateTarget", {{ targetId: chosen.targetId }}).catch(() => {{}});
+    }}
+    const p = chosen.page || (chosen.label ? task.page(chosen.label) : null);
+    const title = p ? await p.title().catch(() => chosen.title || "") : (chosen.title || "");
+    const url = p ? await p.url().catch(() => chosen.url || "") : (chosen.url || "");
+    console.log(JSON.stringify({{
+        ok: true,
+        spaceId: activeSpaceId,
+        label: chosen.label || "",
+        targetId: chosen.targetId || "",
+        title,
+        url
+    }}));
 }} else {{
     console.log(JSON.stringify({{ ok: false, error: "Tab index out of range" }}));
 }}
@@ -751,7 +1031,17 @@ if (targetIdx >= 0 && targetIdx < allTabs.length) {{
                 try:
                     data = json.loads(line)
                     if data.get("ok"):
-                        return f"Switched to tab [{tab_index}] '{data.get('title')}' in Ego Space #{self._active_space_id}."
+                        if data.get("spaceId") is not None:
+                            self._active_space_id = data.get("spaceId")
+                        if data.get("label"):
+                            self._active_page_label = data.get("label")
+                        self._last_title = data.get("title", "")
+                        self._last_url = data.get("url", "")
+                        self._element_map = {}
+                        return (
+                            f"Switched to tab [{tab_index}] '{self._last_title}' ({self._last_url}) "
+                            f"in Ego Space #{self._active_space_id}."
+                        )
                     return f"[Error] {data.get('error')}"
                 except Exception:
                     pass
@@ -800,10 +1090,11 @@ const tb = await task.tabs();
 console.log("===TABS_LIST===");
 console.log(JSON.stringify(tb.map((t, idx) => ({{
     index: idx,
+    label: t.label || "",
     title: t.title || "Tab",
     url: t.url || "",
     targetId: t.targetId || "",
-    isActive: idx === 0
+    isActive: Boolean(t.active)
 }}))));
 """
         code, out, err = self._run_script(script, timeout=8.0)
@@ -821,7 +1112,7 @@ console.log(JSON.stringify(tb.map((t, idx) => ({{
                             title=t.get("title", ""),
                             url=t.get("url", ""),
                             target_id=t.get("targetId", ""),
-                            is_active=t.get("isActive", False),
+                            is_active=bool(t.get("isActive", False)),
                         )
                     )
                 return tabs
@@ -833,40 +1124,73 @@ console.log(JSON.stringify(tb.map((t, idx) => ({{
         script = f"""
 {self._build_space_preamble()}
 await page.evaluate("window.history.back()");
-await new Promise(r => setTimeout(r, 400));
+await page.waitForLoadState("domcontentloaded", {{ timeout: 4000 }}).catch(() => {{}});
+await page.waitForTimeout(350);
 const title = await page.title();
-const url = await page.evaluate("window.location.href");
-console.log(JSON.stringify({{ title, url }}));
+const url = await page.url();
+const snap = await page.snapshot({{ scope: "only_within_viewport", includeActionMarks: true, includeStableLocator: true }});
+console.log("===BACK_RESULT===");
+console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: activePageLabel, title, url, snap }}));
 """
-        code, out, err = self._run_script(script, timeout=8.0)
+        code, out, err = self._run_script(script, timeout=12.0)
+        combined = out + "\n" + err
+        if "===BACK_RESULT===" in combined:
+            try:
+                line = combined.split("===BACK_RESULT===")[1].strip().splitlines()[0]
+                data = json.loads(line)
+                obs = self._format_observation(data)
+                return f"Navigated back.\n{obs}"
+            except Exception:
+                pass
         return f"Navigated back in Ego Space #{self._active_space_id}."
 
     def wait_page(self, seconds: float = 2.0) -> str:
         sec = max(0.1, min(float(seconds), 30.0))
         script = f"""
 {self._build_space_preamble()}
-await new Promise(r => setTimeout(r, {int(sec * 1000)}));
-console.log("WAITED");
+await page.waitForTimeout({int(sec * 1000)});
+const title = await page.title();
+const url = await page.url();
+const snap = await page.snapshot({{ scope: "only_within_viewport", includeActionMarks: true, includeStableLocator: true }});
+console.log("===WAIT_RESULT===");
+console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: activePageLabel, title, url, snap }}));
 """
-        self._run_script(script, timeout=sec + 5.0)
+        code, out, err = self._run_script(script, timeout=sec + 8.0)
+        combined = out + "\n" + err
+        if "===WAIT_RESULT===" in combined:
+            try:
+                line = combined.split("===WAIT_RESULT===")[1].strip().splitlines()[0]
+                data = json.loads(line)
+                obs = self._format_observation(data)
+                return f"Waited {sec:.1f}s.\n{obs}"
+            except Exception:
+                pass
         return f"Waited {sec:.1f}s in Ego Space #{self._active_space_id}."
 
     def bring_to_foreground(self, url: Optional[str] = None) -> bool:
-        """Launch or bring the Ego Lite browser GUI window to the foreground."""
+        """Bring the existing Ego Lite GUI window to the foreground (never launches a URL into a user space)."""
         self._is_foreground = True
         if not self._gui_exe:
             self._gui_exe = locate_ego_gui_executable()
 
-        # Try bringing existing Ego window to front if available
+        # Find existing visible Ego GUI window by process name (window title is the active webpage, not "Ego")
         try:
-            import win32gui, win32con
-            found_hwnds = []
+            import psutil
+            import win32con
+            import win32gui
+            import win32process
+
+            found_hwnds: List[int] = []
 
             def _enum_cb(hwnd, _):
-                if win32gui.IsWindowVisible(hwnd):
-                    text = win32gui.GetWindowText(hwnd).lower()
-                    if "ego" in text or "citro" in text:
-                        found_hwnds.append(hwnd)
+                try:
+                    if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd):
+                        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                        pname = psutil.Process(pid).name().lower()
+                        if pname in ("ego.exe", "ego-browser.exe") or "ego" in pname:
+                            found_hwnds.append(hwnd)
+                except Exception:
+                    pass
                 return True
 
             win32gui.EnumWindows(_enum_cb, None)
@@ -878,18 +1202,15 @@ console.log("WAITED");
         except Exception as e:
             logger.debug(f"Could not focus existing Ego window: {e}")
 
-        # If not already running as visible window, launch GUI
+        # If no visible Ego GUI window exists yet, launch Ego GUI WITHOUT passing any URL
+        # so Ego never creates a duplicate user Space alongside JARVIS Workspace.
         if self._gui_exe and Path(self._gui_exe).is_file():
             try:
-                cmd = [self._gui_exe]
-                if url:
-                    cmd.append(url)
-                subprocess.Popen(cmd, shell=False)
+                subprocess.Popen([self._gui_exe], shell=False)
                 return True
             except Exception as e:
                 logger.error(f"Failed to launch Ego GUI executable: {e}")
 
-        # Fallback to waking background app if GUI not directly found
         return self.open_browser(headed=False)
 
     def open_browser(self, headed: bool = True, timeout: Optional[float] = None) -> bool:
@@ -928,10 +1249,23 @@ console.log("WAITED");
     # ── Task Spaces Management ────────────────────────────────────────────────
 
     def create_space(self, name: str) -> SpaceInfo | str:
-        clean_name = name.strip() or "JARVIS Space"
+        clean_name = name.strip() or "JARVIS Workspace"
         name_repr = json.dumps(clean_name)
         script = f"""
-const task = await taskSpace({name_repr});
+const allSpaces = await listTaskSpaces();
+const existing = allSpaces.find(s => s.name === {name_repr});
+let task = null;
+if (existing) {{
+    if (existing.ownership === "user") {{
+        task = await claimTaskSpace(existing.id);
+    }} else if (existing.ownership === "agentDelegatedToUser") {{
+        task = await takeOverTaskSpace(existing.id);
+    }} else {{
+        task = await useTaskSpace(existing.id);
+    }}
+}} else {{
+    task = await createTaskSpace({name_repr});
+}}
 console.log("===SPACE_CREATED===");
 console.log(JSON.stringify({{
     id: task.spaceId,
