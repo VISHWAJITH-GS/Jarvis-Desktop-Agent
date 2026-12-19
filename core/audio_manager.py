@@ -428,7 +428,7 @@ class AudioManager:
             elif (
                 self._preferred_input
                 and audio_devices.is_bluetooth_device(self._preferred_input)
-                and not self._bluetooth_present
+                and self._preferred_input not in active_inputs
             ):
                 target_in = self._builtin_mic_name or audio_devices.DEFAULT_LABEL
                 self._active_input_role = "builtin"
