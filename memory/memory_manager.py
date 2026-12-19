@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from threading import Lock
 from pathlib import Path
 import sys
+from typing import Any
 
 SCHEMA_VERSION = 2
 
@@ -18,7 +19,49 @@ def get_base_dir() -> Path:
 BASE_DIR = get_base_dir()
 MEMORY_PATH = BASE_DIR / "memory" / "long_term.json"
 _lock = Lock()
+_fts_lock = Lock()
+_fts_stores: dict[Path, Any] = {}
 MAX_VALUE_LENGTH = 380
+
+
+def _get_fts_store(memory: dict | None = None):
+    """Return cached FTS5MemoryStore paired with the active MEMORY_PATH, lazy-syncing once."""
+    from memory.fts_store import FTS5MemoryStore
+
+    db_path = (MEMORY_PATH.parent / f"{MEMORY_PATH.stem}_fts.db").resolve()
+    with _fts_lock:
+        store = _fts_stores.get(db_path)
+        if store is None:
+            store = FTS5MemoryStore(db_path)
+            _fts_stores[db_path] = store
+            if memory is None and MEMORY_PATH.exists():
+                try:
+                    memory = load_memory()
+                except Exception:
+                    memory = None
+            if isinstance(memory, dict):
+                try:
+                    store.sync_from_memory_dict(memory)
+                except Exception as exc:
+                    print(f"[Memory] ⚠️ FTS backfill skipped: {exc}")
+        return store
+
+
+def _sync_fts_updates(store, updates: dict, memory: dict) -> None:
+    """Sync updated category/key facts into the SQLite FTS5 store."""
+    if not isinstance(updates, dict) or not isinstance(memory, dict):
+        return
+    for cat, items in updates.items():
+        if not isinstance(items, dict):
+            continue
+        bucket = memory.get(cat, {})
+        if not isinstance(bucket, dict):
+            continue
+        for key in items:
+            entry = bucket.get(key)
+            val = _entry_value(entry) if entry is not None else ""
+            if val:
+                store.upsert_fact(f"{cat}/{key}", val)
 
 # ── Why there are two very different numbers here ────────────────────────────
 #
@@ -245,10 +288,15 @@ def _recursive_update(target: dict, updates: dict) -> bool:
                 changed = True
         else:
             raw_v = str(value["value"] if isinstance(value, dict) else value)
+            from memory.fts_store import is_injection_quarantined, redact_secrets as _fts_redact
+
+            if is_injection_quarantined(raw_v):
+                print(f"[Memory] 🛡️ Quarantined unsafe memory content for '{key}'")
+                continue
             # Security: redact secrets or API keys from being stored into long-term memory
             from memory.config_manager import redact_secret
 
-            clean_val = redact_secret(raw_v)
+            clean_val = _fts_redact(redact_secret(raw_v))
             new_val = _truncate_value(clean_val)
             entry = {"value": new_val, "updated": datetime.now().strftime("%Y-%m-%d")}
             existing = target.get(key, {})
@@ -264,6 +312,11 @@ def update_memory(memory_update: dict) -> dict:
     memory = load_memory()
     if _recursive_update(memory, memory_update):
         save_memory(memory)
+        try:
+            store = _get_fts_store(memory)
+            _sync_fts_updates(store, memory_update, memory)
+        except Exception as exc:
+            print(f"[Memory] ⚠️ FTS update skipped: {exc}")
         print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
     return memory
 
@@ -453,30 +506,77 @@ def _score(query_words: list[str], cat: str, key: str, value: str) -> int:
 def search_memory(query: str, limit: int = 8) -> str:
     """Find stored facts matching `query`. Backs the recall_memory tool.
 
-    An empty query is treated as "show me everything you know", capped - the
-    model asks that when the user says "what do you remember about me?"."""
-    memory = load_memory()
-    words = [w for w in re.split(r"[^\w]+", (query or "").lower()) if len(w) > 1]
+    Combines fast in-memory lexical scoring with SQLite FTS5 Porter-stemmed BM25
+    and RRF fusion, plus session episode recall. An empty query returns all facts."""
+    from memory.fts_store import is_injection_quarantined, redact_secrets, rrf_fuse
 
-    rows: list[tuple[int, str, str, str]] = []
+    memory = load_memory()
+    q_str = (query or "").strip()
+    words = [w for w in re.split(r"[^\w]+", q_str.lower()) if len(w) > 1]
+
+    facts_by_id: dict[str, tuple[str, str, str]] = {}
+    lexical_ranked: list[tuple[int, str]] = []
     for cat, items in memory.items():
         if not isinstance(items, dict):
             continue  # skip 'sessions', which is a list
         for key, entry in items.items():
             val = _entry_value(entry)
-            if not val:
+            if not val or is_injection_quarantined(val):
                 continue
+            full_key = f"{cat}/{key}"
+            facts_by_id[full_key] = (cat, key, redact_secrets(val))
             s = _score(words, cat, key, val) if words else 1
             if s > 0:
-                rows.append((s, cat, key, val))
+                lexical_ranked.append((s, full_key))
 
-    if not rows:
+    lexical_ranked.sort(key=lambda r: (-r[0], r[1]))
+    ordered_keys: list[str] = []
+    episodes: list[dict] = []
+
+    if not q_str:
+        ordered_keys = [fk for _s, fk in lexical_ranked]
+    else:
+        fts_keys: list[str] = []
+        try:
+            store = _get_fts_store(memory)
+            for row in store.search_facts(q_str, limit=max(10, limit * 2)):
+                fk = str(row.get("key", ""))
+                if fk in facts_by_id and fk not in fts_keys:
+                    fts_keys.append(fk)
+            episodes = store.search_episodes(q_str, limit=2)
+        except Exception as exc:
+            print(f"[Memory] ⚠️ FTS search fallback to lexical: {exc}")
+
+        lex_keys = [fk for _s, fk in lexical_ranked]
+        if fts_keys or lex_keys:
+            pool_keys = list(dict.fromkeys([*fts_keys, *lex_keys]))
+            key_to_idx = {fk: idx for idx, fk in enumerate(pool_keys)}
+            fused_idx = rrf_fuse(
+                [key_to_idx[fk] for fk in fts_keys],
+                [key_to_idx[fk] for fk in lex_keys],
+            )
+            ordered_keys = [pool_keys[idx] for idx in fused_idx]
+
+    if not ordered_keys and not episodes:
         return f"Nothing stored about '{query}'." if query else "I have not stored anything about this person yet."
 
-    rows.sort(key=lambda r: (-r[0], r[2]))
-    lines = [f"{cat}/{_pretty(key)}: {val}" for _s, cat, key, val in rows[: max(1, limit)]]
+    max_items = max(1, limit)
+    shown_keys = ordered_keys[:max_items]
+    lines = [
+        f"{facts_by_id[fk][0]}/{_pretty(facts_by_id[fk][1])}: {facts_by_id[fk][2]}"
+        for fk in shown_keys
+    ]
+    if episodes:
+        ep_lines = [f"- {redact_secrets(str(ep.get('summary', '')))}" for ep in episodes if ep.get("summary")]
+        if ep_lines:
+            lines.append("Past sessions:\n" + "\n".join(ep_lines))
+
     head = f"Stored facts matching '{query}':" if query else "Everything currently stored:"
-    more = f"\n(+{len(rows) - len(lines)} more — search with a narrower keyword)" if len(rows) > len(lines) else ""
+    more = (
+        f"\n(+{len(ordered_keys) - len(shown_keys)} more — search with a narrower keyword)"
+        if len(ordered_keys) > len(shown_keys)
+        else ""
+    )
     return head + "\n" + "\n".join(lines) + more
 
 
@@ -519,6 +619,10 @@ def forget(key: str, category: str = "notes") -> str:
         del cat[key]
         memory[category] = cat
         save_memory(memory)
+        try:
+            _get_fts_store(memory).delete_fact(f"{category}/{key}")
+        except Exception:
+            pass
         return f"Forgotten: {category}/{key}"
     return f"Not found: {category}/{key}"
 
@@ -554,6 +658,10 @@ def save_session_summary(summary: str, language: str = "") -> None:
             json.dumps(memory, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+    try:
+        _get_fts_store(memory).add_episode(f"[{entry['date']}] {entry['summary']}")
+    except Exception:
+        pass
     print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
 
 
@@ -592,9 +700,14 @@ def record_fact(
 ) -> dict:
     """Store or update a structured fact, versioning contradictions instead of silently overwriting."""
     from memory.config_manager import redact_secret
+    from memory.fts_store import is_injection_quarantined, redact_secrets as _fts_redact
+
+    raw_val = str(value or "").strip()
+    if is_injection_quarantined(raw_val):
+        return {"changed": False, "key": str(key or "").strip(), "value": "", "quarantined": True, "superseded": None}
 
     clean_key = str(key or "").strip()
-    clean_val = _truncate_value(redact_secret(str(value or "").strip()))
+    clean_val = _truncate_value(_fts_redact(redact_secret(raw_val)))
     cat = category if category in ("identity", "preferences", "projects", "relationships", "wishes", "notes") else "notes"
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -635,6 +748,10 @@ def record_fact(
         "approved": bool(approved),
     }
     save_memory(mem)
+    try:
+        _get_fts_store(mem).upsert_fact(f"{cat}/{clean_key}", clean_val)
+    except Exception:
+        pass
     return {
         "changed": True,
         "key": clean_key,
@@ -748,4 +865,8 @@ def consolidate_facts(stale_days: int = 90) -> dict:
                     pass
 
     save_memory(mem)
+    try:
+        _get_fts_store(mem).upsert_fact(f"{cat}/{clean_key}", clean_val)
+    except Exception:
+        pass
     return {"merged": merged_count, "decayed": decayed_count, "stale": stale_count}

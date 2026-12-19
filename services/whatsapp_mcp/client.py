@@ -79,6 +79,29 @@ class WhatsAppMCPClient:
         self._initialized = False
         self._reader_thread = threading.Thread(target=self._reader_loop, daemon=True, name="wa-mcp-reader")
         self._reader_thread.start()
+        self._stderr_thread = threading.Thread(target=self._stderr_loop, daemon=True, name="wa-mcp-stderr")
+        self._stderr_thread.start()
+
+    def _stderr_loop(self) -> None:
+        """Drain stderr continuously so the child process never blocks on a full OS pipe buffer."""
+        proc = self._proc
+        if not proc or not proc.stderr:
+            return
+        try:
+            for line in proc.stderr:
+                clean = line.strip()
+                if clean:
+                    logger.debug("[wa-mcp stderr] %s", clean[:300])
+        except Exception:
+            pass
+
+    def _fail_all_pending(self, reason: str) -> None:
+        with self._lock:
+            pending = list(self._pending.items())
+            self._pending.clear()
+        for _req_id, (ev, box) in pending:
+            box.setdefault("msg", {"error": reason})
+            ev.set()
 
     def _reader_loop(self) -> None:
         proc = self._proc
@@ -103,6 +126,9 @@ class WhatsAppMCPClient:
                             ev.set()
         except Exception:
             pass
+        finally:
+            # Wake waiting callers immediately instead of letting them stall until call_timeout
+            self._fail_all_pending("MCP server stdout closed")
 
     def _send_rpc(self, method: str, params: dict[str, Any], timeout: Optional[float] = None) -> dict[str, Any]:
         req_id = self._next_id()
@@ -178,6 +204,7 @@ class WhatsAppMCPClient:
             raise
 
     def close(self) -> None:
+        self._fail_all_pending("MCP client closed")
         with self._lock:
             if self._proc is not None:
                 try:
@@ -190,3 +217,5 @@ class WhatsAppMCPClient:
                         pass
             self._proc = None
             self._initialized = False
+            self._tools_cache.clear()
+            self._tools_cached_at = 0.0

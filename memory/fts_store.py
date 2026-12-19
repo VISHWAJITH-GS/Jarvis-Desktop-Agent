@@ -92,11 +92,23 @@ class FTS5MemoryStore:
             )
             conn.commit()
 
+    @staticmethod
+    def _fts_query(query: str) -> str:
+        tokens = [re.sub(r"[^a-zA-Z0-9_]", "", t) for t in (query or "").split()]
+        return " OR ".join(t for t in tokens if t)
+
     def upsert_fact(self, key: str, value: str) -> int:
         quarantined = 1 if is_injection_quarantined(value) else 0
         clean_val = redact_secrets(value)
         now = time.time()
         with sqlite3.connect(self.db_path) as conn:
+            existing = conn.execute(
+                "SELECT id, value, quarantined FROM facts WHERE key = ? AND superseded_by IS NULL ORDER BY id DESC LIMIT 1",
+                (key,),
+            ).fetchone()
+            if existing and existing[1] == clean_val and existing[2] == quarantined:
+                return int(existing[0])
+
             cur = conn.execute(
                 "INSERT INTO facts (key, value, superseded_by, quarantined, created_ts) VALUES (?, ?, NULL, ?, ?)",
                 (key, clean_val, quarantined, now),
@@ -108,19 +120,36 @@ class FTS5MemoryStore:
             conn.commit()
             return new_id
 
+    def delete_fact(self, key: str) -> int:
+        """Retire active facts for `key` so forgotten items no longer appear in FTS recall."""
+        with sqlite3.connect(self.db_path) as conn:
+            cur = conn.execute(
+                "UPDATE facts SET superseded_by = -1 WHERE key = ? AND superseded_by IS NULL",
+                (key,),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
+
     def add_episode(self, summary: str) -> None:
         if is_injection_quarantined(summary):
             return
-        clean = redact_secrets(summary)
+        clean = redact_secrets(summary).strip()
+        if not clean:
+            return
         with sqlite3.connect(self.db_path) as conn:
+            dup = conn.execute(
+                "SELECT 1 FROM episodes_fts WHERE summary = ? LIMIT 1",
+                (clean,),
+            ).fetchone()
+            if dup:
+                return
             conn.execute("INSERT INTO episodes_fts (summary) VALUES (?)", (clean,))
             conn.commit()
 
     def search_facts(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
         if not should_retrieve(query):
             return []
-        tokens = [re.sub(r"[^a-zA-Z0-9_]", "", t) for t in query.split()]
-        fts_q = " OR ".join(t for t in tokens if t)
+        fts_q = self._fts_query(query)
         if not fts_q:
             return []
         with sqlite3.connect(self.db_path) as conn:
@@ -137,3 +166,50 @@ class FTS5MemoryStore:
                 (fts_q, limit),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def search_episodes(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Search indexed session summaries via Porter-stemmed FTS5 BM25."""
+        if not should_retrieve(query):
+            return []
+        fts_q = self._fts_query(query)
+        if not fts_q:
+            return []
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT rowid AS id, summary
+                FROM episodes_fts
+                WHERE episodes_fts MATCH ?
+                ORDER BY bm25(episodes_fts)
+                LIMIT ?
+                """,
+                (fts_q, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def sync_from_memory_dict(self, memory: dict[str, Any]) -> int:
+        """Idempotently sync a long_term.json-style dict into facts and episodes."""
+        if not isinstance(memory, dict):
+            return 0
+        synced = 0
+        for cat, items in memory.items():
+            if not isinstance(items, dict):
+                continue
+            for key, entry in items.items():
+                val = entry.get("value") if isinstance(entry, dict) else entry
+                if val is None:
+                    continue
+                val_str = str(val).strip()
+                if not val_str:
+                    continue
+                self.upsert_fact(f"{cat}/{key}", val_str)
+                synced += 1
+        sessions = memory.get("sessions", [])
+        if isinstance(sessions, list):
+            for s in sessions:
+                if isinstance(s, dict) and s.get("summary"):
+                    date = s.get("date", "")
+                    text = f"[{date}] {s['summary']}" if date else str(s["summary"])
+                    self.add_episode(text)
+        return synced

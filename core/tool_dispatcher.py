@@ -18,6 +18,19 @@ from core import outcome
 from core import platform_hooks
 
 
+_TOOL_TRACER = None
+
+
+def _get_tool_tracer():
+    global _TOOL_TRACER
+    if _TOOL_TRACER is None:
+        from services.tracing.tracer import LocalTracer
+
+        base_dir = Path(__file__).resolve().parent.parent
+        _TOOL_TRACER = LocalTracer(base_dir / "logs" / "turn_traces.jsonl")
+    return _TOOL_TRACER
+
+
 class ToolDispatcher:
     """Dispatches tool calls during a live voice/assistant turn."""
 
@@ -412,7 +425,8 @@ class ToolDispatcher:
                 pass
 
         _dur_ms = (time.monotonic() - _t_tool) * 1000
-        if not str(result).startswith(f"Tool '{name}' failed"):
+        _failed = str(result).startswith(f"Tool '{name}' failed")
+        if not _failed:
             try:
                 from core.telemetry_service import get_event_bus
                 get_event_bus().emit_event("TOOL", f"{name} ok · {int(_dur_ms)}ms", level="success")
@@ -426,6 +440,27 @@ class ToolDispatcher:
                 get_event_bus().emit_action(label=f"{name}: {str(args)[:50]}", category=_cat, duration_ms=_dur_ms, success=True)
             except Exception:
                 pass
+        try:
+            from services.tracing.tracer import TurnTrace
+
+            _get_tool_tracer().record(
+                TurnTrace(
+                    turn_id=str(getattr(fc, "id", "") or f"tool-{int(time.time() * 1000)}"),
+                    engine="live_tool",
+                    model_rung=str(getattr(live, "live_model", "") or ""),
+                    latency_ms=round(_dur_ms, 2),
+                    payload_chars=len(str(result or "")),
+                    tool_calls=[
+                        {
+                            "tool": name,
+                            "status": "error" if _failed else "ok",
+                            "latency_ms": round(_dur_ms, 2),
+                        }
+                    ],
+                )
+            )
+        except Exception:
+            pass
 
         _restore_listening()
 

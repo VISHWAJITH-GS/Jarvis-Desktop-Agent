@@ -508,13 +508,13 @@
       ]
     },
     "actions/code_helper.py": {
-      "mtime": 1795929006.383561,
-      "size": 22133,
+      "mtime": 1797661353.5983236,
+      "size": 23107,
       "tools": [
         {
           "behavior": null,
           "brief": null,
-          "description": "Writes, edits, explains, runs, builds, or inserts code into editors.",
+          "description": "Writes, edits, explains, runs, builds, or inserts code into desktop files/editors (for web code editors like LeetCode in Ego/Chrome, prefer browser_control action='type').",
           "file": "code_helper.py",
           "handler_name": "code_helper",
           "name": "code_helper",

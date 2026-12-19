@@ -90,6 +90,11 @@ class TurnTimerStore:
 
     def mark(self, turn_id: str, stage: str, ts_ns: Optional[int] = None) -> TurnTimingRecord:
         with self._lock:
+            if len(self._active) > 128:
+                cutoff = time.time() - 120.0
+                stale = [k for k, v in self._active.items() if v.created_wall_ts < cutoff]
+                for k in stale:
+                    self._active.pop(k, None)
             rec = self._active.get(turn_id)
             if rec is None:
                 rec = TurnTimingRecord(turn_id=turn_id)

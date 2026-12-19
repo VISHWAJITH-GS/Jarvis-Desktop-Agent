@@ -17,6 +17,23 @@ _COMPLEX_HINTS = ("analyze", "refactor", "compare", "debug", "explain", "archite
 _FAST_HINTS = ("time", "date", "volume", "mute", "open ", "close ", "pause", "play")
 
 
+def _rank_tools(utterance: str, available_tools: Sequence[str]) -> tuple[str, ...]:
+    """Order available tools by lexical overlap with utterance, preserving order on ties."""
+    words = {w for w in utterance.lower().replace("_", " ").split() if len(w) > 2}
+    if not words or not available_tools:
+        return tuple(available_tools)
+
+    def _score(idx_name: tuple[int, str]) -> tuple[int, int]:
+        idx, name = idx_name
+        parts = set(name.lower().replace("_", " ").split())
+        hits = len(words & parts)
+        if hits == 0:
+            hits = sum(1 for w in words if w in name.lower())
+        return (-hits, idx)
+
+    return tuple(name for _idx, name in sorted(enumerate(available_tools), key=_score))
+
+
 def route_utterance(
     utterance: str,
     available_tools: Sequence[str] = (),
@@ -24,7 +41,8 @@ def route_utterance(
     max_tools: int = 12,
 ) -> RouteDecision:
     text = (utterance or "").strip().lower()
-    shortlist = tuple(available_tools[:max_tools])
+    ranked = _rank_tools(text, available_tools)
+    shortlist = tuple(ranked[:max_tools])
     if any(h in text for h in _COMPLEX_HINTS) or len(text.split()) > 20:
         return RouteDecision(tier="smart", reason="complex_or_long", tool_shortlist=shortlist)
     if any(text.startswith(h) or h in text for h in _FAST_HINTS) and len(text.split()) <= 8:
