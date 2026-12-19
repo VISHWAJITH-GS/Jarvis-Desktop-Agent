@@ -60,3 +60,25 @@ def test_table_payload_renders_visible_rows():
     assert tbl.columnCount() == 3
     assert tbl.item(0, 0).text() == "React"
     assert tbl.item(2, 0).text() == "Svelte"
+
+
+def test_prose_and_display_window_fill_maximized_width():
+    app = _app()
+    from PyQt6.QtGui import QTextLength, QTextTable
+    from gui.telemetry_and_displays import JarvisDisplayWindow
+
+    md_table = "| Day | P1 (09:00 AM) | P2 (09:50 AM) | P3 (11:00 AM) |\n|---|---|---|---|\n| Mon | IEA (24AMPE0) | HAI (24AM630) | DLCV (24AM620) |"
+    win = JarvisDisplayWindow(1, "DISPLAY 1", "text", md_table, title="TIMETABLE")
+    win.resize(1600, 900)
+    win.show()
+    app.processEvents()
+
+    browsers = win.findChildren(QTextBrowser)
+    assert len(browsers) == 1
+    assert browsers[0].maximumWidth() > 1600
+    assert browsers[0].width() > 1400
+    tables = [f for f in browsers[0].document().rootFrame().childFrames() if isinstance(f, QTextTable)]
+    assert len(tables) == 1
+    assert tables[0].format().width().type() == QTextLength.Type.PercentageLength
+    assert tables[0].format().width().rawValue() == 100.0
+    win.close()

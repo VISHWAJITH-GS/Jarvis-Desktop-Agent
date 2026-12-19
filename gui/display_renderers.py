@@ -12,11 +12,23 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from PyQt6.QtCore import QRect, QSize, Qt, QTimer, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QPainter, QPixmap, QTextFormat
+from PyQt6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QFont,
+    QFontMetrics,
+    QGuiApplication,
+    QPainter,
+    QPixmap,
+    QTextFormat,
+    QTextLength,
+    QTextTable,
+)
 from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QPlainTextEdit,
     QPushButton,
@@ -427,6 +439,7 @@ def render_table(payload: DisplayPayload, parent: QWidget | None = None) -> QWid
             table.setItem(r_idx, c_idx, _NumericTableItem(val))
 
     table.resizeColumnsToContents()
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     table.setSortingEnabled(True)
     lay.addWidget(table)
     return w
@@ -497,8 +510,9 @@ def _auto_structure_prose(text: str) -> str:
 
 
 def _build_prose_widget(text: str, raw_for_copy: str, parent: QWidget | None = None) -> QWidget:
-    """Render a readable, centered (max 680px) markdown prose block with word count and Copy."""
+    """Render a full-width markdown prose/table block with word count and Copy."""
     outer = QWidget(parent)
+    outer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     outer_lay = QVBoxLayout(outer)
     outer_lay.setContentsMargins(0, 0, 0, 0)
     outer_lay.setSpacing(6)
@@ -507,7 +521,6 @@ def _build_prose_widget(text: str, raw_for_copy: str, parent: QWidget | None = N
     browser = QTextBrowser()
     browser.setReadOnly(True)
     browser.setOpenExternalLinks(True)
-    browser.setMaximumWidth(680)
     browser.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     font = QFont("Montserrat")
     font.setPixelSize(14)
@@ -518,6 +531,8 @@ def _build_prose_widget(text: str, raw_for_copy: str, parent: QWidget | None = N
         body {{ color: {C.TEXT}; line-height: 155%; }}
         h1, h2, h3, h4 {{ color: {C.PRI}; margin-top: 12px; margin-bottom: 6px; }}
         p {{ margin-bottom: 10px; }}
+        table {{ width: 100%; border-collapse: collapse; margin-top: 6px; margin-bottom: 10px; }}
+        th, td {{ padding: 6px 10px; }}
         blockquote {{ color: {C.TEXT_DIM}; border-left: 2px solid {C.PRI}; padding-left: 10px; }}
         code {{ font-family: 'Cascadia Code', Consolas, monospace; background: {C.PANEL2}; padding: 1px 4px; }}
         a {{ color: {C.PRI}; }}
@@ -538,11 +553,17 @@ def _build_prose_widget(text: str, raw_for_copy: str, parent: QWidget | None = N
     """)
     browser.setMarkdown(display_md)
 
-    center_row = QHBoxLayout()
-    center_row.addStretch()
-    center_row.addWidget(browser, 1)
-    center_row.addStretch()
-    outer_lay.addLayout(center_row, 1)
+    def _stretch_tables(frame) -> None:
+        for child in frame.childFrames():
+            if isinstance(child, QTextTable):
+                fmt = child.format()
+                fmt.setWidth(QTextLength(QTextLength.Type.PercentageLength, 100))
+                child.setFormat(fmt)
+            _stretch_tables(child)
+
+    _stretch_tables(browser.document().rootFrame())
+
+    outer_lay.addWidget(browser, 1)
 
     word_count = len((raw_for_copy or text).split())
     read_mins = max(1, round(word_count / 200))

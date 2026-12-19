@@ -1056,7 +1056,7 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
 
             payload = sniff(str(raw_text or ""), title=getattr(self, "display_title", ""))
             widget = build_content_widget(payload, self)
-            lay.addWidget(widget)
+            lay.addWidget(widget, 1)
             return
         except Exception:
             pass
@@ -1248,7 +1248,7 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if hasattr(self, "_original_pixmap"):
-            self._update_scaled_image()
+            QTimer.singleShot(0, self._update_scaled_image)
         if hasattr(self, "_view") and hasattr(self, "_vid_item"):
             w = self._view.width()
             h = self._view.height()
@@ -1284,7 +1284,8 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
 
     def maximize_window(self):
         """Maximize display to fill available screen workspace or restore to previous normal geometry."""
-        screen = QApplication.primaryScreen().availableGeometry()
+        scr = self.screen() or QApplication.primaryScreen()
+        screen = scr.availableGeometry()
         if not getattr(self, "_is_maximized_disp", False):
             self._normal_geom = self.geometry()
             self._is_maximized_disp = True
@@ -1304,6 +1305,8 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
+        if hasattr(self, "_original_pixmap"):
+            QTimer.singleShot(0, self._update_scaled_image)
 
     def minimize_to_dock(self):
         """Minimize display into the left-edge dock."""
