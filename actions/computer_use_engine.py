@@ -303,14 +303,27 @@ class ComputerUseEngine:
         try:
             import pyautogui
             import pyperclip
+            from actions._text_utils import normalize_code_text
 
-            pyperclip.copy(text)
+            clean_text = normalize_code_text(text) if ("\n" in text or "\r" in text or "```" in text) else text
+            prev_clip = None
+            try:
+                prev_clip = pyperclip.paste()
+            except Exception:
+                prev_clip = None
+            pyperclip.copy(clean_text)
+            time.sleep(0.06)
             pyautogui.hotkey("ctrl", "v")
-            time.sleep(0.1)
+            time.sleep(0.08)
+            if prev_clip is not None:
+                try:
+                    pyperclip.copy(prev_clip)
+                except Exception:
+                    pass
             if press_enter:
                 pyautogui.press("enter")
 
-            ver = self.verifier.verify_text_input(expected_text=text, target_node=target_node)
+            ver = self.verifier.verify_text_input(expected_text=clean_text, target_node=target_node)
             return outcome.ActionResult(
                 status=outcome.STATUS_DONE,
                 action="type_text",

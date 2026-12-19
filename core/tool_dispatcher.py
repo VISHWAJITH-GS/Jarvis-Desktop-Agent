@@ -52,11 +52,32 @@ class ToolDispatcher:
         except Exception:
             pass
 
+        def _restore_listening():
+            try:
+                if (
+                    hasattr(live, "voice_state")
+                    and not live.voice_state.is_disabled
+                    and not live.voice_state.is_sleeping
+                ):
+                    if not live.voice_state.is_speaking:
+                        live.voice_state.return_to_listening()
+                elif (
+                    live.ui
+                    and not live.ui.muted
+                    and not (
+                        hasattr(live, "voice_state") and (live.voice_state.is_disabled or live.voice_state.is_sleeping)
+                    )
+                ):
+                    live.ui.set_state("LISTENING")
+            except Exception:
+                pass
+
         # Deterministic activation gate (defense-in-depth)
         _gate = getattr(live, "_activation_gate", None)
         if _gate is not None and not _gate.is_authorized:
             msg = f"Action '{name}' blocked: utterance did not start with Jarvis."
             print(f"[ActivationGate] BLOCKED tool '{name}' in ToolDispatcher")
+            _restore_listening()
             return types.FunctionResponse(
                 id=fc.id,
                 name=name,
@@ -71,6 +92,7 @@ class ToolDispatcher:
             if pol == POLICY_DENY:
                 msg = f"Action '{name}' is denied by permission settings."
                 log_permission_decision(p_id, name, "DENIED", msg)
+                _restore_listening()
                 return types.FunctionResponse(
                     id=fc.id,
                     name=name,
@@ -156,6 +178,8 @@ class ToolDispatcher:
             elif name == "dispatch_background_workflow":
                 from core.dispatcher import BackgroundWorkflowDispatcher
                 dispatcher = BackgroundWorkflowDispatcher.get_instance(player=live.ui, live_session=live)
+                if getattr(live, "_loop", None):
+                    dispatcher.start(loop=live._loop)
                 goal = str(args.get("goal") or "").strip()
                 steps = args.get("steps") or []
                 res = dispatcher.dispatch_background_workflow(goal=goal, steps=steps)
@@ -403,17 +427,7 @@ class ToolDispatcher:
             except Exception:
                 pass
 
-        try:
-            if (
-                live.ui
-                and not live.ui.muted
-                and not (
-                    hasattr(live, "voice_state") and (live.voice_state.is_disabled or live.voice_state.is_sleeping)
-                )
-            ):
-                live.ui.set_state("LISTENING")
-        except Exception:
-            pass
+        _restore_listening()
 
         _ts_done = time.strftime("%I:%M:%S %p")
         print(f"[{_ts_done}] [JARVIS] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) → {str(result)[:80]}")

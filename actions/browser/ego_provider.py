@@ -762,6 +762,11 @@ console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: outLabel, title
         selector: Optional[str] = None,
         press_enter: bool = False,
     ) -> str:
+        from actions._text_utils import is_code_or_multiline, normalize_code_text
+
+        use_paste = is_code_or_multiline(text)
+        clean_text = normalize_code_text(text) if ("\n" in text or "\r" in text or "```" in text) else text
+
         target = ""
         fallback_loc = ""
         if index is not None:
@@ -784,25 +789,52 @@ console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: outLabel, title
 
         target_repr = json.dumps(target)
         fallback_repr = json.dumps(fallback_loc)
-        text_repr = json.dumps(text)
+        text_repr = json.dumps(clean_text)
         press_repr = "true" if press_enter else "false"
+        paste_mode = "true" if use_paste else "false"
 
         script = f"""
 {self._build_space_preamble()}
 let usedTarget = {target_repr};
-try {{
-    await page.fill(usedTarget, {text_repr}, {{ clearFirst: true, timeout: 6000 }});
-}} catch (primaryErr) {{
-    const fb = {fallback_repr};
-    if (fb) {{
-        usedTarget = fb;
+if ({paste_mode}) {{
+    if (usedTarget !== ":focus") {{
+        try {{
+            await page.click(usedTarget, {{ timeout: 6000, label: "focus editor" }});
+        }} catch (primaryErr) {{
+            const fb = {fallback_repr};
+            if (fb) {{
+                usedTarget = fb;
+                await page.click(usedTarget, {{ timeout: 6000, label: "focus editor" }});
+            }} else {{
+                throw primaryErr;
+            }}
+        }}
+        await page.waitForTimeout(60);
+    }}
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.waitForTimeout(40);
+    await page.keyboard.press("Backspace");
+    await page.waitForTimeout(40);
+    await page.keyboard.paste({text_repr});
+}} else {{
+    try {{
         await page.fill(usedTarget, {text_repr}, {{ clearFirst: true, timeout: 6000 }});
-    }} else {{
-        throw primaryErr;
+    }} catch (primaryErr) {{
+        const fb = {fallback_repr};
+        if (fb) {{
+            usedTarget = fb;
+            await page.fill(usedTarget, {text_repr}, {{ clearFirst: true, timeout: 6000 }});
+        }} else {{
+            throw primaryErr;
+        }}
     }}
 }}
 if ({press_repr}) {{
-    await page.press(usedTarget, "Enter");
+    if ({paste_mode}) {{
+        await page.keyboard.press("Enter");
+    }} else {{
+        await page.press(usedTarget, "Enter");
+    }}
     await page.waitForLoadState("domcontentloaded", {{ timeout: 3500 }}).catch(() => {{}});
 }}
 await page.waitForTimeout(350);

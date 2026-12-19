@@ -670,12 +670,26 @@ def press_key(key: str):
 def type_text(text: str, press_enter_after: bool = False, use_clipboard: bool = False):
     if not text:
         return
+    from actions._text_utils import is_code_or_multiline, normalize_code_text
+
     text_str = str(text)
     # Automatically use clipboard paste for multi-line text or code to preserve formatting
-    if (use_clipboard or "\n" in text_str or "\r" in text_str) and _PYPERCLIP:
-        pyperclip.copy(text_str)
-        time.sleep(0.15)
+    if (use_clipboard or is_code_or_multiline(text_str)) and _PYPERCLIP:
+        clean = normalize_code_text(text_str) if ("\n" in text_str or "\r" in text_str or "```" in text_str) else text_str
+        prev_clip = None
+        try:
+            prev_clip = pyperclip.paste()
+        except Exception:
+            prev_clip = None
+        pyperclip.copy(clean)
+        time.sleep(0.1)
         paste()
+        time.sleep(0.08)
+        if prev_clip is not None:
+            try:
+                pyperclip.copy(prev_clip)
+            except Exception:
+                pass
     else:
         pyautogui.write(text_str, interval=0.008)
     if press_enter_after:

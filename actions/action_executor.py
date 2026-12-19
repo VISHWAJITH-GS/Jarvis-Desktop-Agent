@@ -205,8 +205,50 @@ class ActionExecutor:
         )
         await asyncio.sleep(0.05)
 
-        # 3. Insert text via CDP Input.insertText (triggers real onInput/onChange events)
-        await cdp.send("Input.insertText", {"text": text})
+        # 3. Insert text: for multiline/code use atomic clipboard paste (prevents editor auto-indent staircase)
+        from actions._text_utils import is_code_or_multiline, normalize_code_text
+
+        insert_val = normalize_code_text(text) if ("\n" in text or "\r" in text or "```" in text) else text
+        pasted = False
+        if is_code_or_multiline(text):
+            try:
+                import pyperclip
+
+                prev_clip = None
+                try:
+                    prev_clip = pyperclip.paste()
+                except Exception:
+                    prev_clip = None
+                pyperclip.copy(insert_val)
+                await asyncio.sleep(0.05)
+                await cdp.send(
+                    "Input.dispatchKeyEvent",
+                    {"type": "rawKeyDown", "windowsVirtualKeyCode": 17, "code": "ControlLeft", "key": "Control", "modifiers": 2},
+                )
+                await cdp.send(
+                    "Input.dispatchKeyEvent",
+                    {"type": "rawKeyDown", "windowsVirtualKeyCode": 86, "code": "KeyV", "key": "v", "modifiers": 2},
+                )
+                await cdp.send(
+                    "Input.dispatchKeyEvent",
+                    {"type": "keyUp", "windowsVirtualKeyCode": 86, "code": "KeyV", "key": "v", "modifiers": 0},
+                )
+                await cdp.send(
+                    "Input.dispatchKeyEvent",
+                    {"type": "keyUp", "windowsVirtualKeyCode": 17, "code": "ControlLeft", "key": "Control", "modifiers": 0},
+                )
+                await asyncio.sleep(0.08)
+                if prev_clip is not None:
+                    try:
+                        pyperclip.copy(prev_clip)
+                    except Exception:
+                        pass
+                pasted = True
+            except Exception:
+                pasted = False
+
+        if not pasted:
+            await cdp.send("Input.insertText", {"text": insert_val})
 
         # 4. Optional Enter key press
         if press_enter:

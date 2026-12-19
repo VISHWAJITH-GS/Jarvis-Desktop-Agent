@@ -531,61 +531,191 @@ class BackgroundWorkflowDispatcher:
         # Inject accumulated context
         params["_context"] = task.accumulated_context
 
-        # 1. Background Browser Tasks
+        # 1. Background Browser Tasks (with Ego / web_search fallback)
         if action in ("read_gmail", "draft_gmail", "search_whatsapp", "web_research", "navigate_and_read"):
-            from actions.background_browser import BackgroundBrowserManager
-            bm = BackgroundBrowserManager.get_instance()
-            return await bm.execute_task(action, params)
+            from memory import config_manager as _cm
+            prefer_ego = _cm.get_allowed_browser() == "ego"
+            if action in ("web_research", "navigate_and_read") and prefer_ego:
+                return await self._run_ego_or_search_step(worker_name, task, step, action, params)
+            try:
+                from actions.background_browser import BackgroundBrowserManager
+                bm = BackgroundBrowserManager.get_instance()
+                res = await bm.execute_task(action, params)
+                if isinstance(res, dict) and res.get("status") == "failed" and action in ("web_research", "navigate_and_read"):
+                    return await self._run_ego_or_search_step(worker_name, task, step, action, params)
+                return res
+            except Exception as bb_err:
+                if action in ("web_research", "navigate_and_read"):
+                    return await self._run_ego_or_search_step(worker_name, task, step, action, params)
+                raise bb_err
 
-        # 2. Gemini Analysis/Drafting/Generic Step via Dedicated Worker Quota Pool
-        if action in ("analyze_text", "synthesize_report", "draft_reply", "reasoning_step", "generic_step") or not action:
-            model_name = "gemini-3.5-flash-lite"
+        # 2. Explicit ActionRegistry / PluginRegistry tool
+        if action and action not in ("analyze_text", "synthesize_report", "draft_reply", "reasoning_step", "generic_step"):
+            res = await self._execute_registry_tool(action, params)
+            if res is not None:
+                return res
+
+        # 3. Smart Worker Step: Tool Selection or Reasoning via Dedicated Worker Quota Pool
+        if action == "generic_step":
+            planned = await self._plan_worker_step(worker_name, task, step, params)
+            if isinstance(planned, dict):
+                if planned.get("mode") == "tool" and planned.get("tool"):
+                    chosen_tool = str(planned["tool"]).strip()
+                    chosen_params = dict(planned.get("parameters") or {})
+                    if self._is_step_sensitive(chosen_tool, step.title, chosen_params) and not step.sensitive:
+                        step.sensitive = True
+                        task.status = STATE_WAITING_APPROVAL
+                        step.status = STATE_WAITING_APPROVAL
+                        task.approval_event = asyncio.Event()
+                        task.approved = None
+                        self._update_ui_task(task)
+                        prompt_txt = self._build_approval_prompt(step.title, chosen_tool, chosen_params)
+                        self._emit_spoken_alert(f"{worker_name} requires confirmation. {prompt_txt}")
+                        await asyncio.wait_for(task.approval_event.wait(), timeout=APPROVAL_TIMEOUT_S)
+                        if not task.approved:
+                            raise RuntimeError("Sensitive planned step rejected by user.")
+                        step.status = STATE_RUNNING
+                        task.status = STATE_RUNNING
+                        self._update_ui_task(task)
+                    res = await self._execute_registry_tool(chosen_tool, chosen_params)
+                    if res is not None:
+                        return res
+                if planned.get("result") is not None:
+                    return {"text": str(planned["result"]), "status": "generated"}
+
+        # 4. Pure Gemini Analysis / Drafting / Reasoning Step via Dedicated Worker Pool
+        prompt = (
+            f"Goal: {task.goal}\n"
+            f"Step: {step.title}\n"
+            f"Prior Context: {self._format_context_for_prompt(task.accumulated_context)}\n"
+            f"Parameters: {params}\n"
+            "Perform the required reasoning/drafting and return the concise result."
+        )
+        text = await self._worker_generate_text(worker_name, prompt)
+        if text is not None:
+            return {"text": text, "status": "generated"}
+        raise RuntimeError(f"Worker '{worker_name}' could not complete step '{step.title}' (no healthy model response).")
+
+    @staticmethod
+    def _format_context_for_prompt(ctx: Dict[str, Any], max_chars: int = 3000) -> str:
+        if not ctx:
+            return "{}"
+        try:
+            import json as _json
+            raw = _json.dumps(ctx, default=str)
+        except Exception:
+            raw = str(ctx)
+        return raw if len(raw) <= max_chars else (raw[:max_chars] + "... [truncated]")
+
+    async def _worker_generate_text(self, worker_name: str, prompt: str) -> Optional[str]:
+        """Run text generation on the worker's dedicated Gemini key pool with healthy fallbacks."""
+        from core import gemini as _gemini
+        from core.key_pool import get_key_pool
+
+        pool = get_key_pool()
+        candidate_models = ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest")
+
+        for model_name in candidate_models:
             key_idx, client = self.pool.get_client_with_index(worker_name, model=model_name)
-            if client and hasattr(client, "aio") and hasattr(client.aio, "models"):
+            if not (client and hasattr(client, "aio") and hasattr(client.aio, "models")):
+                continue
+            try:
+                _t0 = time.monotonic()
+                resp = await client.aio.models.generate_content(model=model_name, contents=prompt)
+                if key_idx is not None:
+                    pool.report_success(key_idx, model_name, "rest")
                 try:
-                    prompt = (
-                        f"Goal: {task.goal}\n"
-                        f"Step: {step.title}\n"
-                        f"Prior Context: {task.accumulated_context}\n"
-                        f"Parameters: {params}\n"
-                        "Perform the required reasoning/drafting and return the result."
-                    )
-                    _t0 = time.monotonic()
-                    resp = await client.aio.models.generate_content(
+                    from core.telemetry_service import get_event_bus
+                    get_event_bus().emit_response_perf(
                         model=model_name,
-                        contents=prompt,
+                        latency_ms=(time.monotonic() - _t0) * 1000,
+                        key_role=worker_name,
+                        key_index=key_idx,
+                        pool="rest",
                     )
-                    if key_idx is not None:
-                        from core.key_pool import get_key_pool
-                        get_key_pool().report_success(key_idx, model_name, "rest")
-                    try:
-                        from core.telemetry_service import get_event_bus
-                        get_event_bus().emit_response_perf(
-                            model=model_name,
-                            latency_ms=(time.monotonic() - _t0) * 1000,
-                            key_role=worker_name,
-                            key_index=key_idx,
-                            pool="rest",
-                        )
-                    except Exception:
-                        pass
-                    return {"text": resp.text, "status": "generated"}
-                except Exception as ge:
-                    from core import gemini as _gemini
-                    from core.key_pool import get_key_pool
+                except Exception:
+                    pass
+                return resp.text or ""
+            except Exception as ge:
+                err_str = str(ge)
+                if key_idx is not None:
+                    if _gemini.is_auth_error(err_str):
+                        pool.report_failure(key_idx, model_name, "rest", "auth")
+                    elif _gemini.is_quota_error(err_str):
+                        pool.report_failure(key_idx, model_name, "rest", "quota")
+                    elif _gemini.is_unavailable_error(err_str):
+                        pool.report_failure(key_idx, model_name, "rest", "unavailable")
+                logger.warning(f"[{worker_name}] {model_name} error: {pool.redact(err_str)}")
 
-                    pool = get_key_pool()
-                    err_str = str(ge)
-                    if key_idx is not None:
-                        if _gemini.is_auth_error(err_str):
-                            pool.report_failure(key_idx, model_name, "rest", "auth")
-                        elif _gemini.is_quota_error(err_str):
-                            pool.report_failure(key_idx, model_name, "rest", "quota")
-                        elif _gemini.is_unavailable_error(err_str):
-                            pool.report_failure(key_idx, model_name, "rest", "unavailable")
-                    logger.warning(f"[{worker_name}] Gemini model generate error: {pool.redact(err_str)}")
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: _gemini.text(prompt, tier=_gemini.FAST))
 
-        # 3. Execution of other actions via action loader / ActionRegistry
+    async def _plan_worker_step(
+        self, worker_name: str, task: WorkflowTask, step: WorkflowStep, params: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """Let the worker choose between invoking a registered tool or pure reasoning."""
+        import json as _json
+
+        try:
+            from core.action_loader import get_default_registry
+            registry = get_default_registry()
+            tool_names = sorted(registry.names()) if registry else []
+        except Exception:
+            tool_names = []
+
+        compact_tools = ", ".join(tool_names[:45])
+        prompt = (
+            "You are a JARVIS background worker executing one step of a multi-step task.\n"
+            f"Overall Goal: {task.goal}\n"
+            f"Current Step: {step.title}\n"
+            f"Prior Context: {self._format_context_for_prompt(task.accumulated_context)}\n"
+            f"Available tools: {compact_tools}\n\n"
+            "If this step requires interacting with the browser, apps, web search, files, Spotify, Windows settings, "
+            "or system info, respond ONLY with valid JSON:\n"
+            '{"mode": "tool", "tool": "<tool_name>", "parameters": {<tool_args>}}\n'
+            "Note: For browser tasks prefer browser_control with provider='ego' and foreground=False unless specified.\n"
+            "If this step is pure analysis, summarization, or drafting from Prior Context, respond ONLY with valid JSON:\n"
+            '{"mode": "reasoning", "result": "<your concise output>"}\n'
+        )
+        raw = await self._worker_generate_text(worker_name, prompt)
+        if not raw:
+            return None
+        clean = raw.strip()
+        if clean.startswith("```"):
+            clean = clean.strip("`").lstrip("json").strip()
+        try:
+            parsed = _json.loads(clean)
+            return parsed if isinstance(parsed, dict) else None
+        except Exception:
+            start = clean.find("{")
+            end = clean.rfind("}")
+            if start >= 0 and end > start:
+                try:
+                    parsed = _json.loads(clean[start : end + 1])
+                    return parsed if isinstance(parsed, dict) else None
+                except Exception:
+                    pass
+            return {"mode": "reasoning", "result": raw}
+
+    async def _run_ego_or_search_step(
+        self, worker_name: str, task: WorkflowTask, step: WorkflowStep, action: str, params: Dict[str, Any]
+    ) -> Any:
+        """Fallback for web_research / navigate_and_read using web_search or Ego browser_control."""
+        if action == "navigate_and_read" or params.get("url"):
+            url = str(params.get("url") or "").strip()
+            if url:
+                nav = await self._execute_registry_tool(
+                    "browser_control", {"action": "navigate", "url": url, "provider": "ego", "foreground": False}
+                )
+                return nav
+        query = str(params.get("query") or params.get("raw_instruction") or step.title).strip()
+        res = await self._execute_registry_tool("web_search", {"query": query, "mode": "search"})
+        if res is not None:
+            return res
+        return {"status": "failed", "error": "Neither web_search nor Ego browser_control was available."}
+
+    async def _execute_registry_tool(self, action: str, params: Dict[str, Any]) -> Any:
+        """Execute a registered ActionRegistry tool in executor thread."""
         try:
             from core.action_loader import get_default_registry
             from core.domain.result import ActionResult, normalize_legacy_return
@@ -594,7 +724,7 @@ class BackgroundWorkflowDispatcher:
 
         registry = get_default_registry()
         if not registry.has(action):
-            raise RuntimeError(f"Unsupported worker action '{action}' for step '{step.title}'")
+            raise RuntimeError(f"Unsupported worker action '{action}'")
 
         exec_params = {k: v for k, v in params.items() if k != "_context"}
         loop = asyncio.get_running_loop()
@@ -722,6 +852,10 @@ class BackgroundWorkflowDispatcher:
 
         worker_lbl = task.assigned_worker or "QUEUE"
         job_data = {
+            "task_id": task.task_id,
+            "is_worker_task": True,
+            "kind": "worker",
+            "model": worker_lbl,
             "folder": f"[{worker_lbl}] {task.goal[:28]}",
             "request": task.goal,
             "status": task.status.lower(),

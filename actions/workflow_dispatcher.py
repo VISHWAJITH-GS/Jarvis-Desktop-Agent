@@ -38,6 +38,8 @@ def dispatch_background_workflow(parameters: Optional[Dict[str, Any]] = None, pl
         return "A list of 'steps' is required to dispatch a background workflow."
 
     dispatcher = BackgroundWorkflowDispatcher.get_instance(player=player)
+    if not dispatcher._running and dispatcher._loop and dispatcher._loop.is_running():
+        dispatcher.start(loop=dispatcher._loop)
     res = dispatcher.dispatch_background_workflow(goal=goal, steps=raw_steps)
     return json.dumps(res)
 

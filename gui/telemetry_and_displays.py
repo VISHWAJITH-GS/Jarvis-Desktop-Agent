@@ -901,6 +901,15 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self._task_stopped = True
         self._btn_stop_task.setEnabled(False)
         self._btn_stop_task.setText("STOPPED")
+        task_id = ""
+        if hasattr(self, "_task_data") and isinstance(self._task_data, dict):
+            task_id = str(self._task_data.get("task_id") or "").strip()
+        if task_id:
+            try:
+                from core.dispatcher import BackgroundWorkflowDispatcher
+                BackgroundWorkflowDispatcher.get_instance().cancel_background_task(task_id)
+            except Exception:
+                pass
         if hasattr(self, "_task_log_edit"):
             self._task_log_edit.append("\n[TASK HALTED BY USER]\n")
 

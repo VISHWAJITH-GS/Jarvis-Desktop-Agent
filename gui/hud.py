@@ -182,7 +182,7 @@ class HudConversationWidget(QTextEdit):
         html_parts = []
         html_parts.append(f"<div style=\"font-family: 'Montserrat', monospace; color: {C.TEXT}; font-size: 11px;\">")
 
-        for idx, (spk, txt) in enumerate(self._messages[-50:]):
+        for idx, (spk, txt) in enumerate(self._messages[-20:]):
             escaped = txt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
             top_margin = "2px" if idx == 0 else "6px"
             if spk == "you":
@@ -995,14 +995,25 @@ class HudCanvas(QWidget):
                 p.drawText(QRectF(cx - 70, cy + 32, 140, 12), Qt.AlignmentFlag.AlignCenter, tot_txt)
 
     def paintEvent(self, event):
+        w, h = self.width(), self.height()
+        if w <= 0 or h <= 0:
+            return
         p = QPainter(self)
         if not p.isActive():
             return
+        try:
+            self._paint_hud_body(p, w, h)
+        except Exception:
+            pass
+        finally:
+            if p.isActive():
+                p.end()
+
+    def _paint_hud_body(self, p: QPainter, w: int, h: int):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         t = time.time()
         now = t
-        w, h = self.width(), self.height()
         st = (self.state or "STANDBY").upper()
         if self.muted:
             st = "MUTED"
@@ -1063,12 +1074,10 @@ class HudCanvas(QWidget):
 
         if self._big_mode:
             self._paint_big(p, accent, boot, t)
-            p.end()
             return
 
         if getattr(self, "_mini_mode", False):
             self._paint_mini_circle(p, accent, core_mid, glow_col, t)
-            p.end()
             return
 
         BASE_W = 420.0
@@ -1365,7 +1374,6 @@ class HudCanvas(QWidget):
         p.setOpacity(1.0)
 
         p.restore()
-        p.end()
 
     def _paint_big(self, p: QPainter, accent: QColor, boot: float, t: float):
         w, h = self.width(), self.height()
@@ -1512,12 +1520,11 @@ class HudCanvas(QWidget):
             p.save()
             p.translate(center)
             p.rotate(-self.spin * 0.35)
-            for k in range(72):
-                long_tick = k % 6 == 0
-                p.setPen(QPen(rgba(accent, 215 if long_tick else 90), 2 if long_tick else 1))
-                r0 = 102 if long_tick else 106
-                a = math.radians(k * 5)
-                p.drawLine(QPointF(math.cos(a) * r0, math.sin(a) * r0), QPointF(math.cos(a) * 112, math.sin(a) * 112))
+            pen_long = QPen(rgba(accent, 215), 2)
+            pen_short = QPen(rgba(accent, 90), 1)
+            for long_tick, x0, y0, x1, y1 in self._dial_ticks:
+                p.setPen(pen_long if long_tick else pen_short)
+                p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
             p.restore()
 
             core_r = 28 + 6 * lvl + 1.5 * math.sin(t * 2.2)

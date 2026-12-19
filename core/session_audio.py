@@ -364,7 +364,7 @@ class LiveAudioMixin:
                                 if not gate.is_rejected:
                                     in_buf.append(txt)
                                     self._record_activity()
-                                    if hasattr(self, "voice_state"):
+                                    if hasattr(self, "voice_state") and gate.is_authorized:
                                         self.voice_state.start_processing()
                                     if hasattr(self, "ui") and self.ui and gate.is_authorized:
                                         partial_user = " ".join(in_buf).strip()
@@ -390,7 +390,7 @@ class LiveAudioMixin:
                                     if hasattr(self.ui, "stream_reply_text"):
                                         self.ui.stream_reply_text("")
                                 if hasattr(self, "voice_state") and not self.voice_state.is_disabled:
-                                    self.voice_state.finish_speaking()
+                                    self.voice_state.return_to_listening()
                                 continue
 
                             gate.finalize_utterance()
@@ -407,7 +407,7 @@ class LiveAudioMixin:
                                     if hasattr(self.ui, "stream_reply_text"):
                                         self.ui.stream_reply_text("")
                                 if hasattr(self, "voice_state") and not self.voice_state.is_disabled:
-                                    self.voice_state.finish_speaking()
+                                    self.voice_state.return_to_listening()
                                 gate.reset("turn_complete_rejected")
                                 continue
 
@@ -528,6 +528,8 @@ class LiveAudioMixin:
                                     )
                                 )
                             await self.session.send_tool_response(function_responses=fn_responses)
+                            if hasattr(self, "voice_state") and not self.voice_state.is_disabled:
+                                self.voice_state.return_to_listening()
                             continue
 
                         intercepted_result = None
@@ -546,28 +548,36 @@ class LiveAudioMixin:
                                 except Exception as c_err:
                                     print(f"[Confirm] Pre-tool voice check error: {c_err}")
 
-                        fn_responses = []
-                        for fc in response.tool_call.function_calls:
+                        calls = list(response.tool_call.function_calls or [])
+                        for fc in calls:
                             print(f"[JARVIS] 📞 {fc.name}")
-                            if intercepted_result is not None:
-                                res_text = getattr(intercepted_result, "message", None) or (
-                                    intercepted_result.to_speech_text()
-                                    if hasattr(intercepted_result, "to_speech_text")
-                                    else str(intercepted_result)
-                                )
-                                fr = types.FunctionResponse(
+                        if intercepted_result is not None:
+                            res_text = getattr(intercepted_result, "message", None) or (
+                                intercepted_result.to_speech_text()
+                                if hasattr(intercepted_result, "to_speech_text")
+                                else str(intercepted_result)
+                            )
+                            fn_responses = [
+                                types.FunctionResponse(
                                     id=fc.id,
                                     name=fc.name,
                                     response={"result": res_text},
                                 )
-                            else:
+                                for fc in calls
+                            ]
+                        elif len(calls) <= 1:
+                            fn_responses = []
+                            for fc in calls:
                                 _had_pending = confirm_gate.get_pending() is not None
                                 fr = await self._execute_tool(fc)
                                 if not _had_pending and confirm_gate.get_pending() is not None:
-                                    # Do not auto-confirm a newly-created pending action
-                                    # on the same turn's turn_complete.
                                     confirm_handled_in_turn = True
-                            fn_responses.append(fr)
+                                fn_responses.append(fr)
+                        else:
+                            _had_pending = confirm_gate.get_pending() is not None
+                            fn_responses = list(await asyncio.gather(*(self._execute_tool(fc) for fc in calls)))
+                            if not _had_pending and confirm_gate.get_pending() is not None:
+                                confirm_handled_in_turn = True
                         await self.session.send_tool_response(function_responses=fn_responses)
                         gate.authorize_system_turn("tool_response")
                         await self._flush_pending_vision()
@@ -592,12 +602,12 @@ class LiveAudioMixin:
         try:
             while True:
                 try:
-                    raw_item = await asyncio.wait_for(self.audio_in_queue.get(), timeout=0.1)
+                    raw_item = await asyncio.wait_for(self.audio_in_queue.get(), timeout=0.05)
                 except asyncio.TimeoutError:
                     if self._turn_done_event and self._turn_done_event.is_set() and self.audio_in_queue.empty():
                         self.set_speaking(False)
                         if hasattr(self, "voice_state") and not self.voice_state.is_disabled:
-                            self.voice_state.finish_speaking()
+                            self.voice_state.return_to_listening()
                         self._turn_done_event.clear()
                     continue
 

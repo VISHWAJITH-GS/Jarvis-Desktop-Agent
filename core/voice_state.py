@@ -331,6 +331,30 @@ class VoiceStateManager:
                 return True
             return False
 
+    def finish_processing(self) -> bool:
+        """
+        Transition from PROCESSING back to LISTENING when a turn ends without speech
+        (e.g. rejected utterance, silent tool completion, or cancelled request).
+        """
+        with self._lock:
+            if self._state == VoiceState.PROCESSING:
+                self._last_activity = time.monotonic()
+                self._transition_to(VoiceState.LISTENING)
+                return True
+            return False
+
+    def return_to_listening(self) -> bool:
+        """
+        Transition from SPEAKING or PROCESSING back to LISTENING without disturbing
+        DISABLED (muted) or SLEEPING states.
+        """
+        with self._lock:
+            if self._state in (VoiceState.SPEAKING, VoiceState.PROCESSING):
+                self._last_activity = time.monotonic()
+                self._transition_to(VoiceState.LISTENING)
+                return True
+            return False
+
     def emergency_stop_speech(self) -> bool:
         """
         Immediately interrupt speech playback and return to LISTENING if active.

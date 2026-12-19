@@ -225,43 +225,22 @@ def _user_profile() -> dict:
 
 def _is_code_or_multiline(text: str) -> bool:
     """Detect whether a text snippet contains code or multi-line formatted text."""
-    if not text:
-        return False
-    if "\n" in text or "\r" in text:
-        return True
-    code_indicators = [
-        "#include",
-        "#define",
-        "import ",
-        "from ",
-        "def ",
-        "class ",
-        "int main",
-        "void ",
-        "public static",
-        "System.out",
-        "console.log",
-        "<html>",
-        "<!doctype",
-        "select ",
-        "insert into",
-        "create table",
-        "{",
-        "}",
-        "();",
-        "};",
-    ]
-    t_lower = text.lower()
-    return any(ind in t_lower for ind in code_indicators)
+    from actions._text_utils import is_code_or_multiline
+
+    return is_code_or_multiline(text)
 
 
-def _insert_code(code: str, editor_title: Optional[str] = None, language: Optional[str] = None) -> str:
-    """Safely insert code into an editor window via Windows clipboard without corrupting formatting."""
+def _insert_code(
+    code: str,
+    editor_title: Optional[str] = None,
+    language: Optional[str] = None,
+    clear_first: bool = False,
+) -> str:
+    """Safely insert normalized code into an editor window via clipboard without corrupting indentation."""
+    from actions._text_utils import normalize_code_text
+
     _require_pyautogui()
-    clean_code = str(code or "").strip()
-    # Strip markdown code fences if model enclosed code in ```
-    clean_code = re.sub(r"^```[a-zA-Z]*\n?", "", clean_code)
-    clean_code = re.sub(r"\n?```$", "", clean_code).strip()
+    clean_code = normalize_code_text(code)
 
     if not clean_code:
         return "No code provided to insert."
@@ -290,13 +269,13 @@ def _insert_code(code: str, editor_title: Optional[str] = None, language: Option
                 _focus_window(editor_title)
                 time.sleep(0.3)
 
-    # Use clipboard insertion
+    if clear_first:
+        _clear_field()
+        time.sleep(0.1)
+
+    # Use clipboard insertion (and restore previous clipboard afterwards)
     if _require_pyperclip():
-        pyperclip.copy(clean_code)
-        time.sleep(0.1)
-        paste_key = "command" if _get_os() == "mac" else "ctrl"
-        pyautogui.hotkey(paste_key, "v")
-        time.sleep(0.1)
+        _clipboard_paste(clean_code)
         lines = len(clean_code.splitlines())
         lang_str = f" ({language})" if language else ""
         return f"Successfully inserted {lines} lines of code{lang_str} into editor."
@@ -304,18 +283,25 @@ def _insert_code(code: str, editor_title: Optional[str] = None, language: Option
         return _type(clean_code)
 
 
-def _type(text: str, interval: float = 0.008) -> str:
+def _type(text: str, interval: float = 0.008, clear_first: bool = False) -> str:
+    from actions._text_utils import normalize_code_text
+
     _require_pyautogui()
     text_str = str(text or "")
     if not text_str:
         return "Typed: (empty)"
 
+    if clear_first:
+        _clear_field()
+        time.sleep(0.1)
+
     # Multi-line text or code structures should ALWAYS use clipboard paste to prevent:
     # 1. Editor auto-closing braces duplicating ('}}')
-    # 2. Indentation mangling
+    # 2. Indentation compounding / staircase indentation
     # 3. Merged lines (#include<stdio.h>#include<stdlib.h>)
     if _is_code_or_multiline(text_str) and _require_pyperclip():
-        return _clipboard_paste(text_str)
+        clean = normalize_code_text(text_str) if ("\n" in text_str or "\r" in text_str or "```" in text_str) else text_str
+        return _clipboard_paste(clean)
 
     time.sleep(0.2)
     pyautogui.write(text_str, interval=interval)
@@ -323,6 +309,8 @@ def _type(text: str, interval: float = 0.008) -> str:
 
 
 def _smart_type(text: str, clear_first: bool = True, use_clipboard: bool = False) -> str:
+    from actions._text_utils import normalize_code_text
+
     _require_pyautogui()
     if clear_first:
         _clear_field()
@@ -330,11 +318,9 @@ def _smart_type(text: str, clear_first: bool = True, use_clipboard: bool = False
 
     # Use clipboard if explicitly requested OR if text has newlines / code
     if (use_clipboard or _is_code_or_multiline(text)) and _require_pyperclip():
-        pyperclip.copy(text)
-        time.sleep(0.1)
-        paste_key = "command" if _get_os() == "mac" else "ctrl"
-        pyautogui.hotkey(paste_key, "v")
-        return f"Smart-typed (clipboard): {text[:60]}{'…' if len(text) > 60 else ''}"
+        clean = normalize_code_text(text) if ("\n" in text or "\r" in text or "```" in text) else text
+        _clipboard_paste(clean)
+        return f"Smart-typed (clipboard): {clean[:60]}{'…' if len(clean) > 60 else ''}"
 
     return _type(text, interval=0.008)
 
@@ -414,11 +400,22 @@ def _clipboard_get() -> str:
 
 def _clipboard_paste(text: str) -> str:
     if _require_pyperclip():
+        prev_clip = None
+        try:
+            prev_clip = pyperclip.paste()
+        except Exception:
+            prev_clip = None
         pyperclip.copy(text)
-        time.sleep(0.1)
+        time.sleep(0.08)
         _require_pyautogui()
         paste_key = "command" if _get_os() == "mac" else "ctrl"
         pyautogui.hotkey(paste_key, "v")
+        time.sleep(0.08)
+        if prev_clip is not None:
+            try:
+                pyperclip.copy(prev_clip)
+            except Exception:
+                pass
         return f"Pasted: {text[:60]}{'…' if len(text) > 60 else ''}"
     return "pyperclip not available"
 
@@ -858,10 +855,11 @@ def computer_control(
             code = params.get("code") or params.get("text", "")
             editor = params.get("editor") or params.get("editor_title") or params.get("app_name") or params.get("title")
             lang = params.get("language")
-            return _insert_code(code=code, editor_title=editor, language=lang)
+            clear_first = bool(params.get("clear_first", False))
+            return _insert_code(code=code, editor_title=editor, language=lang, clear_first=clear_first)
 
         if action == "type":
-            return _type(params.get("text", ""))
+            return _type(params.get("text", ""), clear_first=bool(params.get("clear_first", False)))
 
         if action == "smart_type":
             return _smart_type(

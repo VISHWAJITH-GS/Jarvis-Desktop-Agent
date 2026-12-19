@@ -412,7 +412,10 @@ class WindowPanelsMixin:
                 parts.append(f'<div><span style="color:{C.TEXT_DIM};">{float(t):6.1f}s</span>&nbsp;{e(msg)}</div>')
         parts.append("</div>")
 
-        title = f"CODE AGENT — {job.get('folder', '')} · {job.get('model', '')}"
+        if job.get("is_worker_task"):
+            title = f"WORKER — {job.get('folder', '')}"
+        else:
+            title = f"CODE AGENT — {job.get('folder', '')} · {job.get('model', '')}"
         first = self._content_title_lbl.text() != title.upper()[:48]
         self._content_title_lbl.setText(title.replace("//", "-").upper()[:48])
         self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))

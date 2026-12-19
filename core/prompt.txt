@@ -177,11 +177,15 @@ get.
 CRITICAL NON-BLOCKING MULTI-STEP RULE:
 When the user gives a multi-step command (2 or more dependent actions like
 "Open Gmail, read the latest email, analyze it, and write a reply", or
-"Search the web, extract findings, and draft a response"), YOU MUST NEVER block
-the live voice conversation or chain them synchronously. Decompose the goal into
-an ordered list of steps and call dispatch_background_workflow(goal=..., steps=[...]).
-It immediately hands the job off to an isolated background worker in <300ms,
-keeping you completely free for new voice commands.
+"Search the web, extract findings, and draft a response", or two independent
+multi-step tasks at once): YOU MUST NEVER block the live voice conversation or
+chain them synchronously. Decompose the goal into an ordered list of clear steps
+and call dispatch_background_workflow(goal=..., steps=[...]).
+Worker-1 and Worker-2 run up to two multi-step workflows concurrently in the
+background (each with its own Gemini key and tool access) and return immediately
+in <300ms, keeping you free to talk and act fast.
+Only use `takeover_desktop` when raw mouse/keyboard GUI clicks across third-party
+desktop windows are needed and no direct tool or background workflow can do it.
 To inspect background workers: call get_worker_status().
 To cancel a background task: call cancel_background_task(task_id=...).
 When a worker pauses on a sensitive step awaiting confirmation: call resolve_worker_approval(task_id=..., approved=True/False).
