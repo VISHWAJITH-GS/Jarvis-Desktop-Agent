@@ -455,6 +455,17 @@ class NotchWidget(QWidget):
         self._confirm_timer.setInterval(1000)
         self._confirm_timer.timeout.connect(self._on_confirm_tick)
 
+        # HUD clock / timer auto-collapse & collapsed timer pill tick (0 CPU when idle)
+        self._clock_overlay_until: float = 0.0
+        self._active_timer: Optional[dict[str, Any]] = None
+        self._hud_overlay_timer = QTimer(self)
+        self._hud_overlay_timer.setSingleShot(True)
+        self._hud_overlay_timer.timeout.connect(self._on_hud_overlay_timeout)
+
+        self._timer_pill_tick = QTimer(self)
+        self._timer_pill_tick.setInterval(1000)
+        self._timer_pill_tick.timeout.connect(self._on_timer_pill_tick)
+
         # Focus/hydration single-shot completion timer (zero CPU while collapsed)
         self._focus_done_timer = QTimer(self)
         self._focus_done_timer.setSingleShot(True)
@@ -1346,7 +1357,13 @@ class NotchWidget(QWidget):
         self._apply_geometry()
 
     def _target_collapsed_w(self) -> int:
-        return SPEAKING_COLLAPSED_W if (self._state == "SPEAKING" and self._speech_text) else COLLAPSED_W
+        if self._state == "SPEAKING" and self._speech_text:
+            return SPEAKING_COLLAPSED_W
+        if self._active_timer is not None and self._active_timer.get("ends_at", 0.0) > time.monotonic():
+            return 240
+        if self._clock_overlay_until > time.monotonic():
+            return 230
+        return COLLAPSED_W
 
     def _sync_collapsed_width(self, animate: bool = True) -> None:
         target = float(self._target_collapsed_w())
@@ -1514,6 +1531,8 @@ class NotchWidget(QWidget):
         self._leave_timer.stop()
         self._proactive_timer.stop()
         self._confirm_timer.stop()
+        self._hud_overlay_timer.stop()
+        self._timer_pill_tick.stop()
         self._fx_timer.stop()
         self._hdr_poll_timer.stop()
         self._pause_all_page_timers()
@@ -1610,6 +1629,7 @@ class NotchWidget(QWidget):
         self._release_text_input_focus()
         if not self._expanded_target and self._progress <= 0.01:
             return
+        self._hud_overlay_timer.stop()
         self._expanded_target = False
         self._anim.stop()
         self._anim.setDuration(COLLAPSE_ANIM_MS)
@@ -1804,6 +1824,67 @@ class NotchWidget(QWidget):
                 self._fx_timer.start()
         except Exception:
             pass
+
+    def show_clock(self, duration_sec: int = 15, style: str = "") -> None:
+        """Show live time in Notch (expands Clock tab and displays time in pill until timeout)."""
+        dur_s = max(4.0, float(duration_sec or 15))
+        self._clock_overlay_until = time.monotonic() + dur_s
+        if self._proactive_mode is None:
+            self.set_page("clock", animate=True)
+            self.expand()
+            self._hud_overlay_timer.start(int(round(dur_s * 1000)))
+        self._sync_collapsed_width(animate=True)
+        self.update()
+
+    def show_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Sync active countdown timer into Notch Timers tab and collapsed countdown pill."""
+        dur = max(1.0, float(duration_sec))
+        clean_lbl = str(label or "Timer").strip() or "Timer"
+        self._active_timer = {
+            "duration_sec": dur,
+            "ends_at": time.monotonic() + dur,
+            "label": clean_lbl,
+        }
+        tw = self._ensure_page_widget("timers")
+        if hasattr(tw, "show_countdown_timer"):
+            tw.show_countdown_timer(dur, clean_lbl)
+        if not self._timer_pill_tick.isActive():
+            self._timer_pill_tick.start()
+        if self._proactive_mode is None:
+            self.set_page("timers", animate=True)
+            self.expand()
+            self._hud_overlay_timer.start(4500)
+        self._sync_collapsed_width(animate=True)
+        self.update()
+
+    def clear_timer_overlay(self) -> None:
+        self._active_timer = None
+        self._clock_overlay_until = 0.0
+        self._timer_pill_tick.stop()
+        self._hud_overlay_timer.stop()
+        self._sync_collapsed_width(animate=True)
+        self.update()
+
+    def _on_hud_overlay_timeout(self) -> None:
+        self._clock_overlay_until = 0.0
+        if self._pinned or self._proactive_mode is not None:
+            return
+        try:
+            if self.rect().contains(self.mapFromGlobal(QCursor.pos())):
+                return
+        except Exception:
+            pass
+        self.collapse(force=False)
+
+    def _on_timer_pill_tick(self) -> None:
+        if self._active_timer is None:
+            self._timer_pill_tick.stop()
+            return
+        if self._active_timer.get("ends_at", 0.0) <= time.monotonic():
+            self._active_timer = None
+            self._timer_pill_tick.stop()
+            self._sync_collapsed_width(animate=True)
+        self.update()
 
     # ── Proactive Queue & Handlers ───────────────────────────────────────────
 
@@ -2360,6 +2441,25 @@ class NotchWidget(QWidget):
             p.setPen(col)
             elided = p.fontMetrics().elidedText(spoken, Qt.TextElideMode.ElideLeft, int(text_w))
             p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
+        elif self._active_timer is not None and self._active_timer.get("ends_at", 0.0) > time.monotonic():
+            rem_s = max(0, int(round(self._active_timer["ends_at"] - time.monotonic())))
+            mm, ss = divmod(rem_s, 60)
+            lbl = str(self._active_timer.get("label") or "Timer")[:12]
+            pill_txt = f"{lbl}  {mm:02d}:{ss:02d}"
+            font = QFont("Montserrat", max(7, round(8.2 * sc)), QFont.Weight.Bold)
+            p.setFont(font)
+            col = QColor(pal.accent)
+            col.setAlpha(int(255 * collapsed_fade))
+            p.setPen(col)
+            p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, pill_txt)
+        elif self._clock_overlay_until > time.monotonic():
+            tm_txt = datetime.now().strftime("%I:%M %p").lstrip("0")
+            font = QFont("Montserrat", max(7, round(8.4 * sc)), QFont.Weight.Bold)
+            p.setFont(font)
+            col = QColor(pal.text)
+            col.setAlpha(int(255 * collapsed_fade))
+            p.setPen(col)
+            p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, tm_txt)
         else:
             font = keena_font(max(7, round(8.0 * sc)), True, 1.3)
             p.setFont(font)

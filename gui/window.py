@@ -363,9 +363,9 @@ class MainWindow(
         self._gesture_state_sig.connect(self._refresh_gesture_btn)
         self._telemetry_sig.connect(self._show_telemetry)
         self._phone_link_controls_sig.connect(self._open_phone_link_settings)
-        self._show_clock_sig.connect(lambda dur, sty: self.hud.show_clock(dur, sty))
-        self._show_timer_sig.connect(lambda dur, lbl: self.hud.show_timer(dur, lbl))
-        self._hide_center_sig.connect(self.hud.hide_center_overlay)
+        self._show_clock_sig.connect(self._on_show_clock)
+        self._show_timer_sig.connect(self._on_show_timer)
+        self._hide_center_sig.connect(self._on_hide_center_overlay)
         self._notch_state_sig.connect(self._on_notch_state)
         self._notch_alert_sig.connect(self._on_notch_alert)
         self._notch_transcript_sig.connect(self._on_notch_transcript)
@@ -568,6 +568,21 @@ class MainWindow(
     def _on_notch_learning(self, observing: bool) -> None:
         if getattr(self, "_notch", None) is not None:
             self._notch.set_learning_observing(observing)
+
+    def _on_show_clock(self, duration_sec: int, style: str = "") -> None:
+        self.hud.show_clock(duration_sec, style)
+        if getattr(self, "_notch_active", False):
+            self._ensure_notch().show_clock(duration_sec, style)
+
+    def _on_show_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        self.hud.show_timer(duration_sec, label)
+        if getattr(self, "_notch_active", False):
+            self._ensure_notch().show_timer(duration_sec, label)
+
+    def _on_hide_center_overlay(self) -> None:
+        self.hud.hide_center_overlay()
+        if getattr(self, "_notch", None) is not None and getattr(self, "_notch_active", False):
+            self._notch.clear_timer_overlay()
 
     def _on_notch_worker_approval(self, task_id: str, approved: bool) -> None:
         """Resolve background worker WAITING_APPROVAL from user notch button click."""

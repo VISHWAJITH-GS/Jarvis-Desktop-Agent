@@ -663,6 +663,21 @@ class HomePage(QWidget):
         self._sync_focus_card()
         self.refresh_async()
 
+    def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Immediately switch to Countdown view and display a newly started timer."""
+        dur = max(1.0, float(duration_sec))
+        self._active_timers = [
+            {
+                "id": "hud_live",
+                "label": str(label or "Timer").strip() or "Timer",
+                "duration_sec": dur,
+                "remaining_sec": dur,
+                "status": "running",
+            }
+        ]
+        self._select_mode("countdown")
+        self._poll_backend_timers()
+
     def set_active(self, active: bool) -> None:
         self._active = bool(active)
         if active:
@@ -1041,6 +1056,21 @@ class SystemPage(QWidget):
 
     def _on_vol_done(self, _val) -> None:
         self.refresh_async()
+
+    def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Immediately switch to Countdown view and display a newly started timer."""
+        dur = max(1.0, float(duration_sec))
+        self._active_timers = [
+            {
+                "id": "hud_live",
+                "label": str(label or "Timer").strip() or "Timer",
+                "duration_sec": dur,
+                "remaining_sec": dur,
+                "status": "running",
+            }
+        ]
+        self._select_mode("countdown")
+        self._poll_backend_timers()
 
     def set_active(self, active: bool) -> None:
         self._active = bool(active)
@@ -1579,6 +1609,21 @@ class NotesPage(QWidget):
     def _on_op_done(self, _msg: str) -> None:
         self.refresh_async()
 
+    def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Immediately switch to Countdown view and display a newly started timer."""
+        dur = max(1.0, float(duration_sec))
+        self._active_timers = [
+            {
+                "id": "hud_live",
+                "label": str(label or "Timer").strip() or "Timer",
+                "duration_sec": dur,
+                "remaining_sec": dur,
+                "status": "running",
+            }
+        ]
+        self._select_mode("countdown")
+        self._poll_backend_timers()
+
     def set_active(self, active: bool) -> None:
         if active:
             self.refresh_async()
@@ -1911,6 +1956,21 @@ class TimersPage(QWidget):
                 ),
                 daemon=True,
             ).start()
+
+    def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Immediately switch to Countdown view and display a newly started timer."""
+        dur = max(1.0, float(duration_sec))
+        self._active_timers = [
+            {
+                "id": "hud_live",
+                "label": str(label or "Timer").strip() or "Timer",
+                "duration_sec": dur,
+                "remaining_sec": dur,
+                "status": "running",
+            }
+        ]
+        self._select_mode("countdown")
+        self._poll_backend_timers()
 
     def set_active(self, active: bool) -> None:
         self._active = bool(active)
@@ -2319,6 +2379,21 @@ class CalendarPage(QWidget):
 
     def _emit_header_month(self) -> None:
         self.header_month_changed.emit(self._view_month.strftime("%b"), str(self._view_month.year))
+
+    def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Immediately switch to Countdown view and display a newly started timer."""
+        dur = max(1.0, float(duration_sec))
+        self._active_timers = [
+            {
+                "id": "hud_live",
+                "label": str(label or "Timer").strip() or "Timer",
+                "duration_sec": dur,
+                "remaining_sec": dur,
+                "status": "running",
+            }
+        ]
+        self._select_mode("countdown")
+        self._poll_backend_timers()
 
     def set_active(self, active: bool) -> None:
         if active:
@@ -2885,6 +2960,21 @@ class ClockPage(QWidget):
 
             self._wc_list.insertWidget(idx, rw)
 
+    def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Immediately switch to Countdown view and display a newly started timer."""
+        dur = max(1.0, float(duration_sec))
+        self._active_timers = [
+            {
+                "id": "hud_live",
+                "label": str(label or "Timer").strip() or "Timer",
+                "duration_sec": dur,
+                "remaining_sec": dur,
+                "status": "running",
+            }
+        ]
+        self._select_mode("countdown")
+        self._poll_backend_timers()
+
     def set_active(self, active: bool) -> None:
         self._active = bool(active)
         if active:
@@ -2925,21 +3015,85 @@ class ClockPage(QWidget):
 
 
 _DEFAULT_QUICK_LINKS = [
-    ("Google", "https://www.google.com", "brand_google"),
-    ("YouTube", "https://www.youtube.com", "brand_youtube"),
-    ("GitHub", "https://github.com", "brand_github"),
-    ("Stack Overflow", "https://stackoverflow.com", "brand_so"),
-    ("ChatGPT", "https://chatgpt.com", "brand_ai"),
+    ("Inbox", "https://mail.google.com/mail/u/0/?tab=rm&ogbl#inbox", "brand_google"),
+    ("Gemini", "https://gemini.google.com/app/c0173de08513ef56", "brand_ai"),
+    ("ChatGPT", "https://chatgpt.com/", "brand_ai"),
+    ("GitHub", "https://github.com/VISHWAJITH-GS", "brand_github"),
+    ("YouTube", "https://www.youtube.com/", "brand_youtube"),
 ]
 
 _DEFAULT_SAVED_LINKS = [
-    {"title": "Figma — Launch", "url": "https://www.figma.com"},
-    {"title": "GitHub", "url": "https://github.com"},
-    {"title": "Notion — Team", "url": "https://www.notion.so"},
-    {"title": "Google Calendar", "url": "https://calendar.google.com"},
-    {"title": "Linear", "url": "https://linear.app"},
-    {"title": "Plausible", "url": "https://plausible.io"},
+    {"title": "Inbox", "url": "https://mail.google.com/mail/u/0/?tab=rm&ogbl#inbox"},
+    {"title": "Gemini", "url": "https://gemini.google.com/app/c0173de08513ef56"},
+    {"title": "ChatGPT", "url": "https://chatgpt.com/"},
+    {"title": "Drive", "url": "https://drive.google.com/drive/u/0/home"},
+    {"title": "Github", "url": "https://github.com/VISHWAJITH-GS"},
+    {"title": "LinkedIn", "url": "https://www.linkedin.com/feed/"},
+    {"title": "NotebookLM", "url": "https://notebooklm.google.com/"},
+    {"title": "Claude", "url": "https://claude.ai/"},
+    {"title": "YouTube", "url": "https://www.youtube.com/"},
+    {"title": "Kaggle", "url": "https://www.kaggle.com/"},
+    {"title": "iStudio", "url": "https://dashboard.internshipstudio.com/"},
+    {"title": "Naukri", "url": "https://www.naukri.com/mnjuser/homepage"},
+    {"title": "Arena", "url": "https://arena.ai/"},
+    {"title": "Portfolio", "url": "https://vishwajith.vercel.app/"},
+    {"title": "FACEPrep Student", "url": "https://student.faceprep.in/auth"},
 ]
+
+
+def _ego_bookmark_files() -> list[Path]:
+    """Locate Ego Lite Chromium Bookmarks JSON files across user profiles."""
+    roots: list[Path] = []
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    if str(local):
+        roots.append(local / "Citro Labs" / "ego lite" / "User Data")
+        roots.append(local / "ego" / "User Data")
+    roots.append(Path.home() / ".local" / "share" / "ego" / "User Data")
+
+    found: list[Path] = []
+    for root in roots:
+        if not root.exists():
+            continue
+        for sub in ("Profile 1", "Default"):
+            cand = root / sub / "Bookmarks"
+            if cand.is_file() and cand not in found:
+                found.append(cand)
+        try:
+            for cand in root.glob("*/Bookmarks"):
+                if cand.is_file() and cand not in found:
+                    found.append(cand)
+        except OSError:
+            pass
+    return found
+
+
+def load_ego_bookmarks() -> list[dict[str, str]]:
+    """Extract quick bookmarks (title + URL) from Ego Lite's local Bookmarks JSON."""
+    out: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+
+    def _walk(node: object) -> None:
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "url":
+            url = str(node.get("url") or "").strip()
+            name = str(node.get("name") or "").strip()
+            if url and url.startswith(("http://", "https://")) and url not in seen_urls:
+                seen_urls.add(url)
+                out.append({"title": (name or _domain_of(url))[:48], "url": url})
+        for ch in node.get("children") or []:
+            _walk(ch)
+
+    for bpath in _ego_bookmark_files():
+        try:
+            data = json.loads(bpath.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        roots = data.get("roots")
+        if isinstance(roots, dict):
+            for key in ("bookmark_bar", "other", "synced"):
+                _walk(roots.get(key))
+    return out
 
 
 def _links_file() -> Path:
@@ -2963,9 +3117,13 @@ def load_saved_links() -> list[dict[str, str]]:
                 for item in data:
                     if isinstance(item, dict) and item.get("url"):
                         out.append({"title": str(item.get("title") or item["url"])[:48], "url": str(item["url"])})
-                return out
+                if out:
+                    return out
         except Exception:
             pass
+    ego_items = load_ego_bookmarks()
+    if ego_items:
+        return ego_items
     return [dict(x) for x in _DEFAULT_SAVED_LINKS]
 
 
@@ -3056,6 +3214,11 @@ class LinksPage(QWidget):
         self._count_lbl.setFont(QFont("Montserrat", max(7, round(8.2 * sc))))
         shdr.addWidget(self._count_lbl)
 
+        self._btn_sync_ego = _icon_circle_btn(24, sc)
+        self._btn_sync_ego.setToolTip("Sync bookmarks from Ego Lite")
+        self._btn_sync_ego.clicked.connect(self._sync_from_ego)
+        shdr.addWidget(self._btn_sync_ego)
+
         self._btn_add_link = _icon_circle_btn(24, sc)
         self._btn_add_link.setToolTip("Add bookmark")
         self._btn_add_link.clicked.connect(lambda: self._toggle_editor(None))
@@ -3109,6 +3272,22 @@ class LinksPage(QWidget):
 
         threading.Thread(target=_work, daemon=True, name="notch-open-url").start()
 
+    def _sync_from_ego(self) -> None:
+        ego_links = load_ego_bookmarks()
+        if not ego_links:
+            self.open_status.emit("No Ego Lite bookmarks found.")
+            return
+        existing = {x.get("url") for x in self._links}
+        merged = list(ego_links)
+        for item in self._links:
+            if item.get("url") not in {e["url"] for e in merged}:
+                merged.append(item)
+        self._links = merged
+        save_saved_links(self._links)
+        self._render_grid()
+        added = sum(1 for e in ego_links if e["url"] not in existing)
+        self.open_status.emit(f"Synced {len(ego_links)} Ego bookmarks ({added} new).")
+
     def _show_more_quick_menu(self) -> None:
         menu = QMenu(self)
         pal = notch_palette()
@@ -3116,7 +3295,17 @@ class LinksPage(QWidget):
             f"QMenu {{ background: {pal.bg_css}; color: {pal.text_hex}; border: 1px solid {pal.shell_border.name()}; border-radius: 8px; padding: 4px; }}"
             f"QMenu::item:selected {{ background: {pal.pill_active_css}; color: {pal.pill_active_fg_hex}; border-radius: 5px; }}"
         )
-        for lbl, u in (("Reddit", "https://www.reddit.com"), ("Gmail", "https://mail.google.com"), ("MDN Web Docs", "https://developer.mozilla.org")):
+        extra_items = [
+            ("Drive", "https://drive.google.com/drive/u/0/home"),
+            ("LinkedIn", "https://www.linkedin.com/feed/"),
+            ("NotebookLM", "https://notebooklm.google.com/"),
+            ("Claude", "https://claude.ai/"),
+            ("Kaggle", "https://www.kaggle.com/"),
+            ("Arena", "https://arena.ai/"),
+            ("Portfolio", "https://vishwajith.vercel.app/"),
+            ("FACEPrep Student", "https://student.faceprep.in/auth"),
+        ]
+        for lbl, u in extra_items:
             act = menu.addAction(lbl)
             act.triggered.connect(lambda _=False, url=u: self._launch(url))
         menu.exec(self._btn_qmore.mapToGlobal(QPoint(0, self._btn_qmore.height())))
@@ -3242,6 +3431,21 @@ class LinksPage(QWidget):
         act_del.triggered.connect(lambda: self._delete_bookmark(idx))
         menu.exec(anchor.mapToGlobal(QPoint(0, anchor.height())))
 
+    def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Immediately switch to Countdown view and display a newly started timer."""
+        dur = max(1.0, float(duration_sec))
+        self._active_timers = [
+            {
+                "id": "hud_live",
+                "label": str(label or "Timer").strip() or "Timer",
+                "duration_sec": dur,
+                "remaining_sec": dur,
+                "status": "running",
+            }
+        ]
+        self._select_mode("countdown")
+        self._poll_backend_timers()
+
     def set_active(self, active: bool) -> None:
         if active:
             self._render_grid()
@@ -3268,6 +3472,9 @@ class LinksPage(QWidget):
         )
         self._btn_qmore.setIcon(get_notch_icon("more_h", pal.text_med_hex, size=q_isz))
         self._btn_qmore.setIconSize(QSize(q_isz, q_isz))
+        self._btn_sync_ego.setIcon(get_notch_icon("refresh", pal.text_med_hex, size=q_isz))
+        self._btn_sync_ego.setIconSize(QSize(q_isz, q_isz))
+        self._btn_sync_ego.setStyleSheet(round_btn)
         self._btn_qmore.setStyleSheet(round_btn)
 
         self._btn_add_link.setIcon(get_notch_icon("plus", pal.text_med_hex, size=q_isz))
@@ -3432,6 +3639,21 @@ class ScreenTimePage(QWidget):
 
     def _on_view_changed(self, view_id: str) -> None:
         self._rstack.setCurrentIndex(0 if view_id == "apps" else 1)
+
+    def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Immediately switch to Countdown view and display a newly started timer."""
+        dur = max(1.0, float(duration_sec))
+        self._active_timers = [
+            {
+                "id": "hud_live",
+                "label": str(label or "Timer").strip() or "Timer",
+                "duration_sec": dur,
+                "remaining_sec": dur,
+                "status": "running",
+            }
+        ]
+        self._select_mode("countdown")
+        self._poll_backend_timers()
 
     def set_active(self, active: bool) -> None:
         if active:
@@ -4296,6 +4518,21 @@ class NotchSettingsOverlay(QWidget):
         except Exception:
             pass
         self.retheme()
+
+    def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
+        """Immediately switch to Countdown view and display a newly started timer."""
+        dur = max(1.0, float(duration_sec))
+        self._active_timers = [
+            {
+                "id": "hud_live",
+                "label": str(label or "Timer").strip() or "Timer",
+                "duration_sec": dur,
+                "remaining_sec": dur,
+                "status": "running",
+            }
+        ]
+        self._select_mode("countdown")
+        self._poll_backend_timers()
 
     def set_active(self, active: bool) -> None:
         self._active = bool(active)

@@ -706,3 +706,78 @@ def test_screen_glow_traces_from_notch_to_bottom_center(qapp):
         glow._auto_hide_timer.stop()
         glow.close()
         glow.deleteLater()
+
+
+def test_ego_bookmarks_extraction_and_notch_links_sync(tmp_path, monkeypatch):
+    from gui.notch_pages import load_ego_bookmarks, load_saved_links
+
+    ego_prof = tmp_path / "Citro Labs" / "ego lite" / "User Data" / "Profile 1"
+    ego_prof.mkdir(parents=True)
+    bm_json = {
+        "roots": {
+            "bookmark_bar": {
+                "type": "folder",
+                "children": [
+                    {"type": "url", "name": "Inbox", "url": "https://mail.google.com/mail/u/0/#inbox"},
+                    {"type": "url", "name": "Gemini", "url": "https://gemini.google.com/"},
+                    {"type": "url", "name": "Duplicate", "url": "https://gemini.google.com/"},
+                ],
+            },
+            "other": {"type": "folder", "children": []},
+        }
+    }
+    (ego_prof / "Bookmarks").write_text(json.dumps(bm_json), encoding="utf-8")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr("memory.config_manager.get_user_data_dir", lambda: tmp_path / "jarvis_data")
+
+    extracted = load_ego_bookmarks()
+    assert len(extracted) == 2
+    assert extracted[0]["title"] == "Inbox"
+    assert extracted[1]["url"] == "https://gemini.google.com/"
+
+    saved = load_saved_links()
+    assert saved == extracted
+
+
+def test_hud_clock_and_timer_route_to_notch(qapp, monkeypatch):
+    monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
+    ui = JarvisUI("", start_minimized=True)
+    win = ui._win
+    try:
+        qapp.processEvents()
+        assert win._notch_active is True
+        n = win._notch
+        assert n is not None
+
+        # Asking for time (show_clock) opens Notch Clock tab and sets collapsed clock overlay
+        ui.show_clock(duration_sec=12, style="digital")
+        qapp.processEvents()
+        assert n._current_page == "clock"
+        assert n._expanded_target is True
+        assert n._clock_overlay_until > time.monotonic()
+
+        # Starting a timer (show_timer) opens Notch Timers countdown tab + collapsed timer pill
+        ui.show_timer(duration_sec=90, label="Focus Tea")
+        qapp.processEvents()
+        assert n._current_page == "timers"
+        assert n._active_timer is not None
+        assert n._active_timer["label"] == "Focus Tea"
+        tp = n._page_widgets["timers"]
+        assert tp._mode == "countdown"
+        assert n._timer_pill_tick.isActive() is True
+
+        # Collapsed pill paints live countdown without error
+        n.collapse(force=True)
+        n._anim.stop()
+        n._on_anim_finished()
+        assert n.width() == 240
+        n.repaint()
+
+        # Cancelling timer clears Notch timer overlay
+        ui.hide_center_overlay()
+        qapp.processEvents()
+        assert n._active_timer is None
+        assert n._timer_pill_tick.isActive() is False
+    finally:
+        win.close()
+        win.deleteLater()
