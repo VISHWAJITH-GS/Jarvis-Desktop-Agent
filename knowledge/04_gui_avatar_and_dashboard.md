@@ -10,8 +10,9 @@ This document explains how JARVIS renders its desktop HUD, enforces Qt thread sa
 
 | Module | Responsibility |
 |---|---|
-| `gui/facade.py` | `JarvisUI` — thread-safe public API (`write_log`, `show_content`, `show_quiz`, `show_review`, `show_video`, `set_state`, `sync_mute_state`, `show_screen_glow`, `show_slide_alert`, `show_task_progress`) and DPI auto-scaling (`_auto_ui_scale`, `_apply_ui_scale`). |
+| `gui/facade.py` | `JarvisUI` — thread-safe public API (`write_log`, `show_content`, `show_quiz`, `show_review`, `show_video`, `set_state`, `sync_mute_state`, `show_screen_glow`, `show_slide_alert`, `show_task_progress`, `notch_set_state`, `notch_alert`, `notch_set_transcript`) and DPI auto-scaling (`_auto_ui_scale`, `_apply_ui_scale`). |
 | `gui/window.py`, `gui/window_*.py` | `MainWindow` — frameless resizable window, media playback (`QMediaPlayer` / `QGraphicsVideoItem`), audio controls, panel management, and `pyqtSignal` slots. |
+| `gui/notch.py` | `NotchWidget` — top-center macOS Notch / Dynamic Island minimized mode (`mini_style`: `notch`, `island`, `orb` fallback), lazy-imported when `mini_style != "orb"`. |
 | `gui/hud.py` | `HudCanvas` and `HudConversationWidget` (streaming user/assistant transcript with top/bottom gradient fade `HudFadeOverlay`). |
 | `gui/docks.py` | `BottomChatDock`, `LeftSearchDock`, `MinimizedDisplaysDock`, `MinimizedDisplayPill`. |
 | `gui/overlays.py`, `gui/settings_overlays.py`, `gui/providers_panel.py` | `SetupOverlay`, `CustomizeOverlay` (HueWheel accent retinting), `PluginManagerOverlay`, `PermissionsDrawerOverlay`, `MemoryOverlay`, `AudioDeviceOverlay`, `ProvidersOverlay`, `ConfirmBanner`, `RemoteKeyOverlay`. |
@@ -23,6 +24,15 @@ This document explains how JARVIS renders its desktop HUD, enforces Qt thread sa
 - **All widgets are created and mutated exclusively on the Qt main thread.**
 - Worker threads call methods on `player` (`JarvisUI`), which only emit `pyqtSignal`s on `MainWindow` (e.g., `show_content` → `_content_sig` → `_show_content` slot).
 - `JarvisUI` also exposes `_RootShim` (`mainloop()` calling `QApplication.exec()`) for lifecycle compatibility.
+
+### Minimized Notch / Dynamic Island Mode (`gui/notch.py`, `mini_style`)
+- Configured via `mini_style` in `config/api_keys.json` (`notch` default, `island`, or `orb` legacy 58×58 bottom-left reactor fallback; mtime-cached hot-reload in `memory/config_manager.py`, selectable in `CustomizeOverlay` and Settings tab without restart).
+- **Three levels**:
+  1. **Collapsed** (~180×30 px, top-center of `MainWindow`'s monitor): `QPainterPath` pill with state dot + mini equalizer bars (`state_visual_spec` for every `SessionState`, speaking bars driven by viseme openness, live `C` palette retinting). `HudCanvas` paint timer is paused while collapsed.
+  2. **Peek (hover)** (~380×110 px, `QVariantAnimation` + `QEasingCurve.OutBack`, 400 ms leave debounce): state label, last transcript line, and no-focus buttons (`MIC`/`MUTED`, `SLEEP`/`WAKE`, `STOP`, `HUD`).
+  3. **Full HUD (click)**: hides the notch, resumes the HUD paint timer, and restores `MainWindow` to its previous geometry.
+- **Proactive expansion**: auto-expands for `ContactWatcher` alerts and `show_task_progress` / `WAITING_APPROVAL` (~4 s auto-collapse) and for pending confirmations (`PendingAction` CONFIRM / CANCEL + 60 s countdown, staying expanded until resolved or expired via the same user-only `ConfirmationManager.resolve_by_button` path as `ConfirmBanner`).
+- **Desktop safety**: `WA_ShowWithoutActivating` + Windows `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (never steals focus), `WDA_EXCLUDEFROMCAPTURE` (absent from screen captures), and hides automatically when `SHQueryUserNotificationState` reports a fullscreen app/game.
 
 ---
 

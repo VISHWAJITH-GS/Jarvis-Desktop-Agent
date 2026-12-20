@@ -269,12 +269,13 @@ class HueWheel(QWidget):
 
 
 class CustomizeOverlay(QWidget):
-    """Floating overlay — change assistant name, user name, UI colour and voice."""
+    """Floating overlay — change assistant name, user name, UI colour, voice, and mini style."""
 
     saved = pyqtSignal(str, str, str, str)  # assistant_name, user_name, ui_color, voice
-    _OW, _OH = 400, 588
+    mini_style_selected = pyqtSignal(str)  # "notch" | "island" | "orb"
+    _OW, _OH = 400, 560
 
-    def __init__(self, assistant_name="JARVIS", user_name="", ui_color=DEFAULT_UI_COLOR, voice="", parent=None):
+    def __init__(self, assistant_name="JARVIS", user_name="", ui_color=DEFAULT_UI_COLOR, voice="", mini_style="", parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
@@ -285,8 +286,8 @@ class CustomizeOverlay(QWidget):
             }}
         """)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 18, 24, 18)
-        lay.setSpacing(8)
+        lay.setContentsMargins(22, 12, 22, 12)
+        lay.setSpacing(5)
 
         def _lbl(txt, fs=9, bold=False, color=C.PRI, align=Qt.AlignmentFlag.AlignCenter):
             w = QLabel(txt)
@@ -355,8 +356,30 @@ class CustomizeOverlay(QWidget):
         lay.addLayout(voice_row)
         self._refresh_voice_btns()
 
+        # ── Minimized style — Notch / Island / Orb ───────────────────────────
+        from memory.config_manager import DEFAULT_MINI_STYLE, MINI_STYLES, get_mini_style
+
+        lay.addSpacing(2)
+        lay.addWidget(_lbl("MINIMIZED STYLE", 8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
+        cur_ms = (mini_style or get_mini_style() or DEFAULT_MINI_STYLE).strip().lower()
+        self._sel_mini_style = cur_ms if cur_ms in MINI_STYLES else DEFAULT_MINI_STYLE
+        self._mini_style_btns: dict[str, QPushButton] = {}
+        ms_row = QHBoxLayout()
+        ms_row.setSpacing(4)
+        for _ms in ("notch", "island", "orb"):
+            b = QPushButton(_ms.upper())
+            b.setCheckable(True)
+            b.setFixedHeight(26)
+            b.setFont(QFont("Montserrat", 8, QFont.Weight.Bold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, style=_ms: self._on_mini_style_pick(style))
+            self._mini_style_btns[_ms] = b
+            ms_row.addWidget(b)
+        lay.addLayout(ms_row)
+        self._refresh_mini_style_btns()
+
         # ── UI colour — colour wheel ─────────────────────────────────────────
-        lay.addSpacing(4)
+        lay.addSpacing(2)
         clr_hdr = QHBoxLayout()
         clr_hdr.addWidget(_lbl("UI COLOUR  —  drag the handle", 8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
         clr_hdr.addStretch()
@@ -380,6 +403,7 @@ class CustomizeOverlay(QWidget):
         self.on_preview = None  # callable(hex) — live preview; MainWindow wires it
 
         self._wheel = HueWheel(self._sel_color)
+        self._wheel.setFixedSize(124, 124)
         wheel_row = QHBoxLayout()
         wheel_row.addStretch()
         wheel_row.addWidget(self._wheel)
@@ -451,6 +475,27 @@ class CustomizeOverlay(QWidget):
                     QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
                 """)
 
+    def _on_mini_style_pick(self, style: str):
+        self._sel_mini_style = style
+        self._refresh_mini_style_btns()
+
+    def _refresh_mini_style_btns(self):
+        """Highlight the selected minimized style pill; dim the rest."""
+        for name, b in self._mini_style_btns.items():
+            on = name == self._sel_mini_style
+            b.setChecked(on)
+            if on:
+                b.setStyleSheet(f"""
+                    QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};
+                        border: 1px solid {C.PRI}; border-radius: 3px; }}
+                """)
+            else:
+                b.setStyleSheet(f"""
+                    QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                        border: 1px solid {C.BORDER}; border-radius: 3px; }}
+                    QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
+                """)
+
     # ── colour flow ──────────────────────────────────────────────────────────
     def _set_color(self, hx: str, update_wheel: bool = True, preview: bool = True):
         """Updates the selected colour; hex box + wheel stay in sync, theme is live-previewed."""
@@ -492,6 +537,7 @@ class CustomizeOverlay(QWidget):
     def _save(self):
         name = self._name_input.text().strip() or "JARVIS"
         user = self._user_input.text().strip()
+        self.mini_style_selected.emit(self._sel_mini_style)
         self.saved.emit(name, user, self._sel_color or DEFAULT_UI_COLOR, self._sel_voice)
         self.hide()
 

@@ -49,6 +49,48 @@ class TestImportBoundaries(unittest.TestCase):
             f"Found forbidden imports in core/:\n" + "\n".join(violations),
         )
 
+    def test_notch_lazy_import_and_thread_boundary(self):
+        """Verify gui/notch.py is lazily imported and never touched off the main thread by workers."""
+        repo_root = Path(__file__).resolve().parent.parent
+        gui_dir = repo_root / "gui"
+        eager_importers: list[str] = []
+
+        for py_file in gui_dir.rglob("*.py"):
+            if py_file.name == "notch.py":
+                continue
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            # Check module-level (top-level body) imports only — function-level lazy import in window.py is allowed
+            for node in tree.body:
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == "gui.notch" or alias.name.startswith("gui.notch."):
+                            eager_importers.append(f"{py_file.relative_to(repo_root)}:{node.lineno}")
+                elif isinstance(node, ast.ImportFrom) and node.module == "gui.notch":
+                    eager_importers.append(f"{py_file.relative_to(repo_root)}:{node.lineno}")
+
+        self.assertEqual(
+            eager_importers,
+            [],
+            f"gui/notch.py must be lazy-imported only when mini_style != 'orb': {eager_importers}",
+        )
+
+        # Ensure non-GUI folders (actions/, plugins/, services/) never import gui.notch directly
+        for folder_name in ("actions", "plugins", "services"):
+            folder = repo_root / folder_name
+            if not folder.is_dir():
+                continue
+            direct_refs: list[str] = []
+            for py_file in folder.rglob("*.py"):
+                tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
+                        for alias in node.names:
+                            if alias.name == "gui.notch":
+                                direct_refs.append(f"{py_file.relative_to(repo_root)}:{node.lineno}")
+                    elif isinstance(node, ast.ImportFrom) and node.module == "gui.notch":
+                        direct_refs.append(f"{py_file.relative_to(repo_root)}:{node.lineno}")
+            self.assertEqual(direct_refs, [], f"Direct gui.notch import in {folder_name}: {direct_refs}")
+
 
 if __name__ == "__main__":
     unittest.main()

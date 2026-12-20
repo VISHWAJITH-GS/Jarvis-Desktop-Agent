@@ -371,6 +371,7 @@ class NotchWidget(QWidget):
         self._fs_timer.timeout.connect(self._check_fullscreen)
 
         self._screen_conn_screen = None
+        self._pinned_screen = None
         self._win_handle_connected = False
 
         self._build_peek_ui()
@@ -538,7 +539,13 @@ class NotchWidget(QWidget):
         if app is None:
             return None
         scr = None
-        if self._main_win is not None:
+        if self._pinned_screen is not None and scr is None:
+            try:
+                if self._pinned_screen in app.screens():
+                    scr = self._pinned_screen
+            except Exception:
+                scr = None
+        if scr is None and self._main_win is not None:
             try:
                 center = self._main_win.frameGeometry().center()
                 scr = app.screenAt(center)
@@ -560,9 +567,17 @@ class NotchWidget(QWidget):
                     self._screen_conn_screen.geometryChanged.disconnect(self._apply_geometry)
                 except Exception:
                     pass
+                try:
+                    self._screen_conn_screen.logicalDotsPerInchChanged.disconnect(self._on_dpi_changed)
+                except Exception:
+                    pass
             self._screen_conn_screen = scr
             try:
                 scr.geometryChanged.connect(self._apply_geometry)
+            except Exception:
+                pass
+            try:
+                scr.logicalDotsPerInchChanged.connect(self._on_dpi_changed)
             except Exception:
                 pass
         if not self._win_handle_connected and self._main_win is not None:
@@ -574,7 +589,12 @@ class NotchWidget(QWidget):
             except Exception:
                 pass
 
-    def _on_main_screen_changed(self, _screen=None) -> None:
+    def _on_main_screen_changed(self, screen=None) -> None:
+        if screen is not None:
+            self._pinned_screen = screen
+        self._apply_geometry()
+
+    def _on_dpi_changed(self, *_args) -> None:
         self._apply_geometry()
 
     def _apply_geometry(self, *_args) -> None:
@@ -606,6 +626,8 @@ class NotchWidget(QWidget):
     # ── Lifecycle & Show / Hide ──────────────────────────────────────────────
 
     def show_collapsed(self) -> None:
+        self._pinned_screen = None
+        self._pinned_screen = self._target_screen()
         self._notch_active = True
         self._hidden_for_fullscreen = False
         self._progress = 0.0
@@ -622,6 +644,7 @@ class NotchWidget(QWidget):
 
     def hide_notch(self) -> None:
         self._notch_active = False
+        self._pinned_screen = None
         self._hidden_for_fullscreen = False
         self._anim.stop()
         self._leave_timer.stop()

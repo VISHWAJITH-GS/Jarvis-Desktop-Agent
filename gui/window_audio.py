@@ -1210,6 +1210,37 @@ class WindowAudioMixin:
         cl_lay.addWidget(self._combo_clock_style)
         c_lay.addWidget(clock_row)
 
+        # Minimized Style selector (Notch / Island / Orb)
+        mini_row = QFrame()
+        mini_row.setStyleSheet("QFrame { background: #14070B; border: 1px solid #4A1522; border-radius: 4px; }")
+        mn_lay = QHBoxLayout(mini_row)
+        mn_lay.setContentsMargins(10, 6, 10, 6)
+        mn_lay.setSpacing(8)
+        mn_lbl = QLabel("MINIMIZED STYLE")
+        mn_lbl.setFont(keena_font(8, True))
+        mn_lbl.setStyleSheet("color: #F2E9EC; background: transparent; border: none;")
+        mn_lay.addWidget(mn_lbl, stretch=1)
+        self._combo_mini_style = QComboBox()
+        self._combo_mini_style.setStyleSheet(self._combo_clock_style.styleSheet())
+        self._combo_mini_style.addItem("Notch", "notch")
+        self._combo_mini_style.addItem("Island", "island")
+        self._combo_mini_style.addItem("Orb", "orb")
+        try:
+            from memory.config_manager import get_mini_style
+            cur_ms = get_mini_style()
+            idx_ms = self._combo_mini_style.findData(cur_ms)
+            self._combo_mini_style.setCurrentIndex(idx_ms if idx_ms >= 0 else 0)
+        except Exception:
+            pass
+
+        def _on_mini_style_changed(idx: int):
+            sty = self._combo_mini_style.currentData() or "notch"
+            self._apply_mini_style_change(sty)
+
+        self._combo_mini_style.currentIndexChanged.connect(_on_mini_style_changed)
+        mn_lay.addWidget(self._combo_mini_style)
+        c_lay.addWidget(mini_row)
+
         # Allowed Browser selector (Ego / Chrome)
         browser_row = QFrame()
         browser_row.setStyleSheet("QFrame { background: #14070B; border: 1px solid #4A1522; border-radius: 4px; }")

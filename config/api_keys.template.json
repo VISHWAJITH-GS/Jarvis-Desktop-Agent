@@ -13,6 +13,7 @@
   "os_system": "windows",
   "ui_color": "#00d4ff",
   "hud_style": "core",
+  "mini_style": "notch",
   "trust_level": "standard",
   "auto_sleep_enabled": true,
   "idle_sleep_timeout": 180.0,

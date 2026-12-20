@@ -581,11 +581,13 @@ class WindowControlsMixin:
         if self._customize_overlay:
             self._customize_overlay.hide()
         cw = self.centralWidget()
+        from memory.config_manager import get_mini_style
         ov = CustomizeOverlay(
             cfg.get("assistant_name", "JARVIS") or "JARVIS",
             cfg.get("user_name", ""),
             cfg.get("ui_color", "") or DEFAULT_UI_COLOR,
             cfg.get("voice_name", ""),
+            mini_style=get_mini_style(),
             parent=cw,
         )
         ow, oh = CustomizeOverlay._OW, CustomizeOverlay._OH
@@ -596,9 +598,37 @@ class WindowControlsMixin:
             ow, oh,
         )
         ov.on_preview = self._preview_ui_color
+        ov.mini_style_selected.connect(self._apply_mini_style_change)
         ov.saved.connect(self._apply_name_update)
         ov.show()
         self._customize_overlay = ov
+
+    def _apply_mini_style_change(self, style: str):
+        """Persist mini_style and switch live without restart."""
+        from memory.config_manager import get_mini_style, save_mini_style
+
+        prev = get_mini_style()
+        norm = save_mini_style(style)
+        if getattr(self, "_combo_mini_style", None) is not None:
+            idx = self._combo_mini_style.findData(norm)
+            if idx >= 0 and self._combo_mini_style.currentIndex() != idx:
+                self._combo_mini_style.blockSignals(True)
+                self._combo_mini_style.setCurrentIndex(idx)
+                self._combo_mini_style.blockSignals(False)
+
+        if getattr(self, "_notch", None) is not None and norm in ("notch", "island"):
+            self._notch.set_style(norm)
+
+        if getattr(self, "_is_minimized_top", False):
+            if getattr(self, "_notch_active", False) and norm == "orb":
+                self._restore_from_notch()
+                self.toggle_minimize_top(True)
+            elif not getattr(self, "_notch_active", False) and norm != "orb":
+                self.toggle_minimize_top(False)
+                self.toggle_minimize_top(True)
+
+        if norm != prev and hasattr(self, "_log"):
+            self._log.append_log(f"SYS: Minimized style set to {norm.upper()}.")
 
     def _preview_ui_color(self, hex_color: str):
         """Live preview — paints the whole interface the new colour (does NOT write to config)."""

@@ -111,30 +111,33 @@ class TestKeenaHudTransformation(unittest.TestCase):
 
     def test_06_minimize_to_bottom_left_and_restore(self):
         """Test Arc Reactor minimizes ONLY the circle element to favicon size at bottom-left and restores on click."""
+        from unittest.mock import patch
+
         screen = QApplication.primaryScreen().availableGeometry()
         self.assertEqual(self.win.width(), 420)
         self.assertEqual(self.win.height(), 580)
         self.assertFalse(self.win._is_minimized_top)
         self.assertFalse(self.win.hud._mini_mode)
 
-        # Click or toggle minimize to bottom left
-        self.win.toggle_minimize_top()
-        if hasattr(self.win, "_geom_anim") and self.win._geom_anim:
-            self.win._geom_anim.setCurrentTime(300)
-            self.win._geom_anim.stop()
-        self.assertTrue(self.win._is_minimized_top)
-        self.assertTrue(self.win.hud._mini_mode)
-        # Verify minimized position at bottom-left
-        self.assertEqual(self.win.x(), screen.left() + 24)
-        self.assertEqual(self.win.y(), screen.bottom() - 58 - 24)
+        with patch("memory.config_manager.get_mini_style", return_value="orb"):
+            # Click or toggle minimize to bottom left
+            self.win.toggle_minimize_top()
+            if hasattr(self.win, "_geom_anim") and self.win._geom_anim:
+                self.win._geom_anim.setCurrentTime(300)
+                self.win._geom_anim.stop()
+            self.assertTrue(self.win._is_minimized_top)
+            self.assertTrue(self.win.hud._mini_mode)
+            # Verify minimized position at bottom-left
+            self.assertEqual(self.win.x(), screen.left() + 24)
+            self.assertEqual(self.win.y(), screen.bottom() - 58 - 24)
 
-        # Click reactor animation again to restore to normal position
-        self.win.hud.reactor_clicked.emit()
-        if hasattr(self.win, "_geom_anim") and self.win._geom_anim:
-            self.win._geom_anim.setCurrentTime(300)
-            self.win._geom_anim.stop()
-        self.assertFalse(self.win._is_minimized_top)
-        self.assertFalse(self.win.hud._mini_mode)
+            # Click reactor animation again to restore to normal position
+            self.win.hud.reactor_clicked.emit()
+            if hasattr(self.win, "_geom_anim") and self.win._geom_anim:
+                self.win._geom_anim.setCurrentTime(300)
+                self.win._geom_anim.stop()
+            self.assertFalse(self.win._is_minimized_top)
+            self.assertFalse(self.win.hud._mini_mode)
 
     def test_07_bottom_chat_dock_pop_up_only_on_selection(self):
         """Test bottom chat dock does not pop up automatically, only when selected."""
@@ -827,40 +830,43 @@ class TestKeenaHudTransformation(unittest.TestCase):
 
     def test_25_minimized_state_synchronization(self):
         """Verify minimized and expanded interfaces reflect identical synchronized states."""
+        from unittest.mock import patch
+
         hud = self.win.hud
 
-        # Minimize to left edge
-        self.win.toggle_minimize_top()
-        self.assertTrue(self.win._is_minimized_top)
-        self.assertTrue(hud._mini_mode)
+        with patch("memory.config_manager.get_mini_style", return_value="orb"):
+            # Minimize to left edge
+            self.win.toggle_minimize_top()
+            self.assertTrue(self.win._is_minimized_top)
+            self.assertTrue(hud._mini_mode)
 
-        # State updates while minimized immediately synchronize without restoring
-        self.win._apply_state("THINKING")
-        self.assertEqual(hud.state, "THINKING")
-        hud._step()
-        hud.repaint()
+            # State updates while minimized immediately synchronize without restoring
+            self.win._apply_state("THINKING")
+            self.assertEqual(hud.state, "THINKING")
+            hud._step()
+            hud.repaint()
 
-        self.win._apply_state("PROCESSING")
-        self.assertEqual(hud.state, "PROCESSING")
-        hud._step()
-        hud.repaint()
+            self.win._apply_state("PROCESSING")
+            self.assertEqual(hud.state, "PROCESSING")
+            hud._step()
+            hud.repaint()
 
-        self.win._apply_state("LISTENING")
-        self.assertEqual(hud.state, "LISTENING")
-        hud._step()
-        hud.repaint()
+            self.win._apply_state("LISTENING")
+            self.assertEqual(hud.state, "LISTENING")
+            hud._step()
+            hud.repaint()
 
-        self.win._apply_state("SPEAKING")
-        self.assertEqual(hud.state, "SPEAKING")
-        self.assertTrue(hud.speaking)
-        hud._step()
-        hud.repaint()
+            self.win._apply_state("SPEAKING")
+            self.assertEqual(hud.state, "SPEAKING")
+            self.assertTrue(hud.speaking)
+            hud._step()
+            hud.repaint()
 
-        # Restore and verify state persists
-        self.win.toggle_minimize_top()
-        self.assertFalse(self.win._is_minimized_top)
-        self.assertFalse(hud._mini_mode)
-        self.assertEqual(hud.state, "SPEAKING")
+            # Restore and verify state persists
+            self.win.toggle_minimize_top()
+            self.assertFalse(self.win._is_minimized_top)
+            self.assertFalse(hud._mini_mode)
+            self.assertEqual(hud.state, "SPEAKING")
 
 
 if __name__ == "__main__":

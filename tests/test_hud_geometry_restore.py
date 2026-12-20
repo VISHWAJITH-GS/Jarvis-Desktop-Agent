@@ -27,7 +27,8 @@ def hud_window(qapp):
     win.close()
 
 
-def test_normal_geometry_captured_and_restored(hud_window):
+def test_normal_geometry_captured_and_restored(hud_window, monkeypatch):
+    monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "orb")
     # Verify initial minimum size constraint
     assert hud_window.minimumWidth() >= 420
     assert hud_window.minimumHeight() >= 540
@@ -63,6 +64,29 @@ def test_normal_geometry_captured_and_restored(hud_window):
     assert hud_window.geometry().height() == norm_geom.height()
     assert hud_window.minimumWidth() >= 420
     assert hud_window.minimumHeight() >= 580
+
+
+def test_notch_minimize_and_restore_preserves_geometry(hud_window, monkeypatch):
+    monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
+    hud_window.show()
+    norm_geom = hud_window._normal_geometry
+
+    hud_window.toggle_mini_mode(True)
+    assert hud_window._is_minimized_top is True
+    assert hud_window._notch_active is True
+    assert hud_window.isVisible() is False
+    assert hud_window.hud._tmr.isActive() is False
+    assert hud_window._notch is not None
+    assert hud_window._notch.width() == 180
+    assert hud_window._notch.height() == 30
+
+    hud_window.toggle_mini_mode(False)
+    assert hud_window._is_minimized_top is False
+    assert hud_window._notch_active is False
+    assert hud_window.isVisible() is True
+    assert hud_window.hud._tmr.isActive() is True
+    assert hud_window.geometry().width() == norm_geom.width()
+    assert hud_window.geometry().height() == norm_geom.height()
 
 
 def test_os_window_state_minimize_and_restore(hud_window):
