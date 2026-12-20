@@ -28,6 +28,7 @@ from gui.notch import (
     CONFIRM_H,
     PEEK_H,
     PEEK_W,
+    SPEAKING_COLLAPSED_W,
     NotchWidget,
     compute_notch_geometry,
     state_visual_spec,
@@ -423,6 +424,43 @@ def test_jarvis_starts_in_notch_mode_and_switches_live(qapp, tmp_path, monkeypat
         win.deleteLater()
 
 
+def test_collapsed_idle_label_listening_equalizer_and_speaking_text(qapp):
+    notch = NotchWidget(scale=1.0, assistant_name="JARVIS")
+    try:
+        notch.show_collapsed()
+
+        # Idle shows JARVIS at standard collapsed width
+        notch.set_state("IDLE")
+        assert notch.width() == COLLAPSED_W
+        assert notch._assistant_name == "JARVIS"
+        notch.repaint()
+
+        # Listening shows equalizer bars that react to audio level
+        notch.set_state("LISTENING")
+        assert notch.width() == COLLAPSED_W
+        notch.set_audio_level(0.7)
+        notch._on_fx_tick()
+        assert max(notch._bar_levels) > 0.25
+        notch.repaint()
+
+        # Speaking widens collapsed pill and displays live spoken text
+        notch.set_state("SPEAKING")
+        notch.set_transcript("Opening Spotify now")
+        assert notch._speech_text == "Opening Spotify now"
+        assert notch.width() == SPEAKING_COLLAPSED_W
+        notch.repaint()
+
+        # Returning to IDLE clears transient speech text and restores compact width
+        notch.set_state("IDLE")
+        assert notch._speech_text == ""
+        assert notch.width() == COLLAPSED_W
+        notch.repaint()
+    finally:
+        notch.hide_notch()
+        notch.close()
+        notch.deleteLater()
+
+
 # ── 6. Worker-thread boundary runtime verification ────────────────────────────
 
 
@@ -474,3 +512,40 @@ def test_worker_thread_facade_calls_mutate_notch_on_main_thread(qapp, monkeypatc
     finally:
         win.close()
         win.deleteLater()
+
+
+def test_collapsed_idle_label_listening_equalizer_and_speaking_text(qapp):
+    notch = NotchWidget(scale=1.0, assistant_name="JARVIS")
+    try:
+        notch.show_collapsed()
+
+        # Idle shows JARVIS at standard collapsed width
+        notch.set_state("IDLE")
+        assert notch.width() == COLLAPSED_W
+        assert notch._assistant_name == "JARVIS"
+        notch.repaint()
+
+        # Listening shows equalizer bars that react to audio level
+        notch.set_state("LISTENING")
+        assert notch.width() == COLLAPSED_W
+        notch.set_audio_level(0.7)
+        notch._on_fx_tick()
+        assert max(notch._bar_levels) > 0.25
+        notch.repaint()
+
+        # Speaking widens collapsed pill and displays live spoken text
+        notch.set_state("SPEAKING")
+        notch.set_transcript("Opening Spotify now")
+        assert notch._speech_text == "Opening Spotify now"
+        assert notch.width() == SPEAKING_COLLAPSED_W
+        notch.repaint()
+
+        # Returning to IDLE clears transient speech text and restores compact width
+        notch.set_state("IDLE")
+        assert notch._speech_text == ""
+        assert notch.width() == COLLAPSED_W
+        notch.repaint()
+    finally:
+        notch.hide_notch()
+        notch.close()
+        notch.deleteLater()

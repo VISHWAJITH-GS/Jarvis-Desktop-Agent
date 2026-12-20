@@ -33,10 +33,14 @@ def get_user_data_dir() -> Path:
 BASE_DIR = get_base_dir()
 CONFIG_DIR = BASE_DIR / "config"
 CONFIG_FILE = CONFIG_DIR / "api_keys.json"
+_DEFAULT_CONFIG_FILE = CONFIG_FILE
+_ENV_FILE = BASE_DIR / ".env"
 CONFIG_TEMPLATE = CONFIG_DIR / "api_keys.template.json"
 
 _KEYRING_SERVICE = "JARVIS_Mark_LVI"
 _KEYRING_USER = "gemini_api_key"
+_DOTENV_LOADED_MTIME_NS: Optional[int] = None
+_DOTENV_CACHE: dict[str, str] = {}
 
 _SECRET_PATTERNS = [
     re.compile(r"AIza[0-9A-Za-z-_]{35}"),  # Google API Key pattern
@@ -305,6 +309,35 @@ def load_api_keys() -> dict:
         return {}
 
 
+def _get_dotenv_var(name: str) -> Optional[str]:
+    """Read a variable from .env without mutating os.environ (default runtime config only)."""
+    global _DOTENV_LOADED_MTIME_NS, _DOTENV_CACHE
+    if CONFIG_FILE != _DEFAULT_CONFIG_FILE or not _ENV_FILE.exists():
+        return None
+    try:
+        mtime_ns = _ENV_FILE.stat().st_mtime_ns
+        if _DOTENV_LOADED_MTIME_NS != mtime_ns:
+            parsed: dict[str, str] = {}
+            for raw_line in _ENV_FILE.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if not k or not v:
+                    continue
+                low = v.lower()
+                if v in _PLACEHOLDER_KEYS or low.startswith("your_gemini_") or low == "your_api_key_here":
+                    continue
+                parsed[k] = v
+            _DOTENV_CACHE = parsed
+            _DOTENV_LOADED_MTIME_NS = mtime_ns
+        return _DOTENV_CACHE.get(name)
+    except Exception:
+        return None
+
+
 def get_gemini_key() -> str | None:
     # 1. Environment variable override
     env_key = os.environ.get("GEMINI_API_KEY")
@@ -336,6 +369,21 @@ def get_gemini_key() -> str | None:
             _migrate_plaintext_key_to_keyring(raw_data)
         return file_key
 
+    # 4. Default runtime .env & legacy keyring fallbacks
+    dotenv_key = _get_dotenv_var("GEMINI_API_KEY")
+    if dotenv_key and len(dotenv_key) > 8:
+        return dotenv_key
+
+    if CONFIG_FILE == _DEFAULT_CONFIG_FILE and _is_keyring_available():
+        try:
+            import keyring
+
+            legacy = keyring.get_password("jarvis", "gemini")
+            if legacy and len(legacy.strip()) > 8:
+                return legacy.strip()
+        except Exception:
+            pass
+
     return None
 
 
@@ -354,6 +402,10 @@ def get_gemini_worker_key_1() -> str | None:
         except Exception:
             pass
 
+    dotenv_key = _get_dotenv_var("GEMINI_WORKER_KEY_1")
+    if dotenv_key and len(dotenv_key) > 8:
+        return dotenv_key
+
     return get_gemini_key()
 
 
@@ -371,6 +423,10 @@ def get_gemini_worker_key_2() -> str | None:
                 return file_key
         except Exception:
             pass
+
+    dotenv_key = _get_dotenv_var("GEMINI_WORKER_KEY_2")
+    if dotenv_key and len(dotenv_key) > 8:
+        return dotenv_key
 
     return get_gemini_key()
 
@@ -411,7 +467,7 @@ def get_gemini_keys() -> list[str]:
         if cleaned not in keys:
             keys.append(cleaned)
 
-    env_multi = os.environ.get("GEMINI_API_KEYS", "")
+    env_multi = os.environ.get("GEMINI_API_KEYS", "") or (_get_dotenv_var("GEMINI_API_KEYS") or "")
     if env_multi.strip():
         for part in env_multi.split(","):
             _add(part)

@@ -41,6 +41,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QApplication,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -54,9 +55,91 @@ from gui.base import get_uicon, keena_font, qcol
 from gui.theme import C
 
 
+class _RingGauge(QWidget):
+    """Lightweight QPainter circular progress card matching notch System & Timer visuals."""
+
+    def __init__(self, label: str, initial: str = "--%", scale: float = 1.0, compact: bool = False, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._label = label
+        self._center_text = initial
+        self._fraction = 0.0
+        self._scale = max(0.5, float(scale))
+        self._compact = compact
+        self._accent_override: Optional[str] = None
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def set_value(
+        self,
+        fraction: float,
+        center_text: str,
+        label: Optional[str] = None,
+        accent: Optional[str] = None,
+    ) -> None:
+        self._fraction = max(0.0, min(1.0, float(fraction)))
+        self._center_text = str(center_text)
+        if label is not None:
+            self._label = str(label)
+        self._accent_override = accent
+        self.update()
+
+    def text(self) -> str:
+        return f"{self._label}\n{self._center_text}"
+
+    def paintEvent(self, event) -> None:
+        w, h = float(self.width()), float(self.height())
+        if w <= 4 or h <= 4:
+            return
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            sc = self._scale
+
+            if not self._compact:
+                p.setBrush(QColor(255, 255, 255, 13))
+                p.setPen(QPen(QColor(255, 255, 255, 24), 1.0))
+                p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 8.0 * sc, 8.0 * sc)
+
+            label_h = 13.0 * sc if (self._label and not self._compact) else 0.0
+            avail = min(w - 10.0 * sc, h - label_h - 6.0 * sc)
+            diameter = max(18.0 * sc, avail)
+            cx = w * 0.5
+            cy = (h - label_h) * 0.5
+            arc_r = diameter * 0.5
+            arc_rect = QRectF(cx - arc_r, cy - arc_r, diameter, diameter)
+
+            stroke = max(2.2, 3.0 * sc)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 28), stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawEllipse(arc_rect)
+
+            if self._fraction > 0.005:
+                col_hex = self._accent_override or getattr(C, "PRI", "#ff1744")
+                arc_col = QColor(col_hex)
+                p.setPen(QPen(arc_col, stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                span_deg = -int(round(self._fraction * 360.0 * 16.0))
+                p.drawArc(arc_rect, 90 * 16, span_deg)
+
+            p.setPen(QColor(getattr(C, "TEXT", "#f4f4f5")))
+            p.setFont(QFont("Montserrat", max(6, round((7.2 if not self._compact else 7.6) * sc)), QFont.Weight.Bold))
+            p.drawText(arc_rect, Qt.AlignmentFlag.AlignCenter, self._center_text)
+
+            if label_h > 0:
+                p.setPen(QColor(getattr(C, "TEXT_DIM", "#a1a1aa")))
+                p.setFont(QFont("Montserrat", max(5, round(6.5 * sc)), QFont.Weight.Bold))
+                lbl_rect = QRectF(2.0, h - label_h - 2.0 * sc, w - 4.0, label_h)
+                p.drawText(lbl_rect, Qt.AlignmentFlag.AlignCenter, self._label)
+        finally:
+            if p.isActive():
+                p.end()
+
+
 # ── Constants ────────────────────────────────────────────────────────────────
 
 COLLAPSED_W = 180
+SPEAKING_COLLAPSED_W = 320
 COLLAPSED_H = 30
 PEEK_W = 380
 PEEK_H = 110
@@ -204,13 +287,14 @@ def compute_notch_geometry(
     scale: float = 1.0,
     style: str = "notch",
     expanded_h: Optional[int] = None,
+    collapsed_w: Optional[int] = None,
 ) -> Tuple[int, int, int, int]:
     """Pure geometry calculator returning (x, y, w, h) flush at top-center."""
     sx, sy, sw, _sh = screen_rect
     sc = max(0.5, float(scale or 1.0))
     t = max(0.0, float(progress))
 
-    cw = round(COLLAPSED_W * sc)
+    cw = round((collapsed_w if collapsed_w is not None else COLLAPSED_W) * sc)
     ch = round(COLLAPSED_H * sc)
     pw = round(PEEK_W * sc)
     ph = round((expanded_h if expanded_h is not None else PEEK_H) * sc)
@@ -308,6 +392,7 @@ class NotchWidget(QWidget):
         self._muted = False
         self._awake = True
         self._transcript = ""
+        self._speech_text = ""
         self._progress = 0.0
         self._expanded_target = False
         self._notch_active = False
@@ -440,13 +525,13 @@ class NotchWidget(QWidget):
         self._proactive_page = self._build_proactive_page()
         self._stack.addWidget(self._proactive_page)
 
-        # Bottom page dots row
+        # Bottom page dock strip
         self._dots_row = QWidget(self._content_root)
-        self._dots_row.setFixedHeight(round(10 * sc))
+        self._dots_row.setFixedHeight(round(13 * sc))
         self._dots_row.setStyleSheet("background: transparent;")
         self._dots_lay = QHBoxLayout(self._dots_row)
         self._dots_lay.setContentsMargins(0, 0, 0, 0)
-        self._dots_lay.setSpacing(round(5 * sc))
+        self._dots_lay.setSpacing(round(4 * sc))
         self._dots_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self._dots_row)
 
@@ -457,17 +542,18 @@ class NotchWidget(QWidget):
         if danger:
             return (
                 f"QPushButton {{ background: rgba(255, 23, 68, 0.14); color: {C.MUTED_C}; "
-                f"border: 1px solid {C.MUTED_C}; border-radius: 4px; padding: 2px 6px; }}"
-                f"QPushButton:hover {{ background: rgba(255, 23, 68, 0.30); color: #ffffff; }}"
+                f"border: 1px solid rgba(255, 23, 68, 0.45); border-radius: 6px; padding: 2px 7px; }}"
+                f"QPushButton:hover {{ background: rgba(255, 23, 68, 0.28); color: #ffffff; }}"
             )
         if active:
             return (
                 f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI}; "
-                f"border: 1px solid {C.PRI}; border-radius: 4px; padding: 2px 6px; }}"
+                f"border: 1px solid {C.PRI}; border-radius: 6px; padding: 2px 7px; }}"
+                f"QPushButton:hover {{ background: rgba(255, 255, 255, 0.14); color: #ffffff; }}"
             )
         return (
             f"QPushButton {{ background: rgba(255, 255, 255, 0.06); color: {C.TEXT}; "
-            f"border: 1px solid {C.BORDER_B}; border-radius: 4px; padding: 2px 6px; }}"
+            f"border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 6px; padding: 2px 7px; }}"
             f"QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; color: #ffffff; }}"
         )
 
@@ -479,21 +565,30 @@ class NotchWidget(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(round(4 * sc))
 
-        # Top row: state label + status chips (engine, learning dot, undo)
+        # Top row: state label + status chips (battery, learning dot, engine, undo)
         hdr = QHBoxLayout()
         hdr.setContentsMargins(round(14 * sc), 0, 0, 0)
-        hdr.setSpacing(round(5 * sc))
+        hdr.setSpacing(round(4 * sc))
 
         self._state_lbl = QLabel("Listening")
         self._state_lbl.setFont(keena_font(max(7, round(8.5 * sc)), True, 0.8))
         self._state_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         hdr.addWidget(self._state_lbl, stretch=1)
 
+        self._bat_chip = QLabel("")
+        self._bat_chip.setFont(QFont("Montserrat", max(6, round(6.5 * sc)), QFont.Weight.Bold))
+        self._bat_chip.setStyleSheet(
+            f"color: {C.GREEN}; background: rgba(255, 255, 255, 0.06); "
+            f"border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 5px; padding: 1px 5px;"
+        )
+        self._bat_chip.hide()
+        hdr.addWidget(self._bat_chip)
+
         self._learning_chip = QLabel("● REC")
         self._learning_chip.setFont(QFont("Montserrat", max(6, round(6.5 * sc)), QFont.Weight.Bold))
         self._learning_chip.setStyleSheet(
             "color: #ff3344; background: rgba(255, 51, 68, 0.14); "
-            "border: 1px solid rgba(255, 51, 68, 0.5); border-radius: 3px; padding: 1px 4px;"
+            "border: 1px solid rgba(255, 51, 68, 0.5); border-radius: 5px; padding: 1px 5px;"
         )
         self._learning_chip.hide()
         hdr.addWidget(self._learning_chip)
@@ -502,7 +597,7 @@ class NotchWidget(QWidget):
         self._engine_chip.setFont(QFont("Montserrat", max(6, round(6.5 * sc)), QFont.Weight.Bold))
         self._engine_chip.setStyleSheet(
             f"color: {C.TEXT_DIM}; background: rgba(255, 255, 255, 0.05); "
-            f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 1px 4px;"
+            f"border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 5px; padding: 1px 5px;"
         )
         hdr.addWidget(self._engine_chip)
 
@@ -517,13 +612,23 @@ class NotchWidget(QWidget):
 
         lay.addLayout(hdr)
 
-        # Middle: latest transcript line
+        # Middle: elevated dark card holding latest transcript line
+        self._transcript_card = QFrame()
+        self._transcript_card.setStyleSheet(
+            "QFrame { background: rgba(255, 255, 255, 0.045); "
+            "border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 7px; }"
+        )
+        tc_lay = QVBoxLayout(self._transcript_card)
+        tc_lay.setContentsMargins(round(8 * sc), round(3 * sc), round(8 * sc), round(3 * sc))
+        tc_lay.setSpacing(0)
+
         self._transcript_lbl = QLabel("Ready")
-        self._transcript_lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
-        self._transcript_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        self._transcript_lbl.setFont(QFont("Montserrat", max(7, round(8.2 * sc))))
+        self._transcript_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
         self._transcript_lbl.setWordWrap(True)
-        self._transcript_lbl.setMaximumHeight(round(34 * sc))
-        lay.addWidget(self._transcript_lbl, stretch=1)
+        self._transcript_lbl.setMaximumHeight(round(30 * sc))
+        tc_lay.addWidget(self._transcript_lbl)
+        lay.addWidget(self._transcript_card, stretch=1)
 
         # Bottom quick buttons: mute/unmute, sleep/wake, stop, open full HUD
         row = QHBoxLayout()
@@ -580,12 +685,23 @@ class NotchWidget(QWidget):
         hdr.addWidget(self._badge_lbl)
         lay.addLayout(hdr)
 
+        self._pro_body_card = QFrame()
+        self._pro_body_card.setStyleSheet(
+            f"QFrame {{ background: rgba(255, 255, 255, 0.05); "
+            f"border: 1px solid rgba(255, 255, 255, 0.09); "
+            f"border-left: 3px solid {C.PRI}; border-radius: 7px; }}"
+        )
+        pro_c_lay = QVBoxLayout(self._pro_body_card)
+        pro_c_lay.setContentsMargins(round(8 * sc), round(4 * sc), round(8 * sc), round(4 * sc))
+        pro_c_lay.setSpacing(0)
+
         self._pro_body_lbl = QLabel("")
-        self._pro_body_lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
-        self._pro_body_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        self._pro_body_lbl.setFont(QFont("Montserrat", max(7, round(8.3 * sc))))
+        self._pro_body_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
         self._pro_body_lbl.setWordWrap(True)
-        self._pro_body_lbl.setMaximumHeight(round(42 * sc))
-        lay.addWidget(self._pro_body_lbl, stretch=1)
+        self._pro_body_lbl.setMaximumHeight(round(40 * sc))
+        pro_c_lay.addWidget(self._pro_body_lbl)
+        lay.addWidget(self._pro_body_card, stretch=1)
 
         self._pro_btns_row = QHBoxLayout()
         self._pro_btns_row.setSpacing(round(6 * sc))
@@ -644,22 +760,33 @@ class NotchWidget(QWidget):
         w.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(round(3 * sc))
+        lay.setSpacing(round(4 * sc))
 
         hdr = QLabel("♫  NOW PLAYING")
+        hdr.setContentsMargins(round(14 * sc), 0, 0, 0)
         hdr.setFont(keena_font(max(7, round(8 * sc)), True, 0.8))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         lay.addWidget(hdr)
 
+        card = QFrame()
+        card.setStyleSheet(
+            "QFrame { background: rgba(255, 255, 255, 0.045); "
+            "border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 7px; }"
+        )
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(round(8 * sc), round(3 * sc), round(8 * sc), round(3 * sc))
+        cl.setSpacing(round(1 * sc))
+
         self._music_track_lbl = QLabel("No music playing")
-        self._music_track_lbl.setFont(QFont("Montserrat", max(8, round(9 * sc)), QFont.Weight.Bold))
-        self._music_track_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-        lay.addWidget(self._music_track_lbl)
+        self._music_track_lbl.setFont(QFont("Montserrat", max(8, round(8.6 * sc)), QFont.Weight.Bold))
+        self._music_track_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
+        cl.addWidget(self._music_track_lbl)
 
         self._music_artist_lbl = QLabel("")
-        self._music_artist_lbl.setFont(QFont("Montserrat", max(7, round(8 * sc))))
-        self._music_artist_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        lay.addWidget(self._music_artist_lbl)
+        self._music_artist_lbl.setFont(QFont("Montserrat", max(6, round(7.4 * sc))))
+        self._music_artist_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
+        cl.addWidget(self._music_artist_lbl)
+        lay.addWidget(card, stretch=1)
 
         row = QHBoxLayout()
         row.setSpacing(round(4 * sc))
@@ -668,7 +795,7 @@ class NotchWidget(QWidget):
             b = QPushButton(lbl)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedHeight(round(22 * sc))
+            b.setFixedHeight(round(21 * sc))
             b.setFont(QFont("Montserrat", max(7, round(7.5 * sc)), QFont.Weight.Bold))
             b.setStyleSheet(self._btn_style())
             b.clicked.connect(lambda _=False, act=action: self._run_media_action(act))
@@ -692,12 +819,13 @@ class NotchWidget(QWidget):
         lay.setSpacing(round(4 * sc))
 
         hdr = QLabel("⏱  TIMERS & STOPWATCH")
+        hdr.setContentsMargins(round(14 * sc), 0, 0, 0)
         hdr.setFont(keena_font(max(7, round(8 * sc)), True, 0.8))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         lay.addWidget(hdr)
 
         self._timers_list_lay = QVBoxLayout()
-        self._timers_list_lay.setSpacing(round(3 * sc))
+        self._timers_list_lay.setSpacing(round(4 * sc))
         lay.addLayout(self._timers_list_lay, stretch=1)
         return w
 
@@ -707,26 +835,21 @@ class NotchWidget(QWidget):
         w.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(round(6 * sc))
+        lay.setSpacing(round(4 * sc))
 
-        hdr = QLabel("◈  SYSTEM VITALS")
+        hdr = QLabel("◈  SYSTEM")
+        hdr.setContentsMargins(round(14 * sc), 0, 0, 0)
         hdr.setFont(keena_font(max(7, round(8 * sc)), True, 0.8))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         lay.addWidget(hdr)
 
         row = QHBoxLayout()
-        row.setSpacing(round(8 * sc))
-        self._sys_cpu_lbl = QLabel("CPU\n--%")
-        self._sys_ram_lbl = QLabel("RAM\n--%")
-        self._sys_bat_lbl = QLabel("BAT\n--")
-        for lbl in (self._sys_cpu_lbl, self._sys_ram_lbl, self._sys_bat_lbl):
-            lbl.setFont(QFont("Montserrat", max(8, round(9 * sc)), QFont.Weight.Bold))
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.setStyleSheet(
-                f"color: {C.TEXT}; background: rgba(255, 255, 255, 0.05); "
-                f"border: 1px solid {C.BORDER}; border-radius: 5px; padding: 6px 4px;"
-            )
-            row.addWidget(lbl, stretch=1)
+        row.setSpacing(round(7 * sc))
+        self._sys_cpu_lbl = _RingGauge("CPU", "--%", scale=sc)
+        self._sys_ram_lbl = _RingGauge("RAM", "--%", scale=sc)
+        self._sys_bat_lbl = _RingGauge("BAT", "--", scale=sc)
+        for gauge in (self._sys_cpu_lbl, self._sys_ram_lbl, self._sys_bat_lbl):
+            row.addWidget(gauge, stretch=1)
         lay.addLayout(row, stretch=1)
         return w
 
@@ -739,7 +862,8 @@ class NotchWidget(QWidget):
         lay.setSpacing(round(4 * sc))
 
         hdr_row = QHBoxLayout()
-        hdr = QLabel("✎  QUICK NOTE")
+        hdr_row.setContentsMargins(round(14 * sc), 0, 0, 0)
+        hdr = QLabel("✎  NOTES")
         hdr.setFont(keena_font(max(7, round(8 * sc)), True, 0.8))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         hdr_row.addWidget(hdr, stretch=1)
@@ -751,13 +875,14 @@ class NotchWidget(QWidget):
         lay.addLayout(hdr_row)
 
         self._note_input = QLineEdit()
-        self._note_input.setPlaceholderText("Note text (or paste clipboard)…")
+        self._note_input.setPlaceholderText("Capture a quick note…")
         self._note_input.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._note_input.setFixedHeight(round(24 * sc))
-        self._note_input.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+        self._note_input.setFixedHeight(round(26 * sc))
+        self._note_input.setFont(QFont("Montserrat", max(7, round(8.3 * sc))))
         self._note_input.setStyleSheet(
-            f"QLineEdit {{ background: rgba(255,255,255,0.06); color: {C.TEXT}; "
-            f"border: 1px solid {C.BORDER_B}; border-radius: 4px; padding: 2px 6px; }}"
+            f"QLineEdit {{ background: rgba(255,255,255,0.055); color: {C.TEXT}; "
+            f"border: 1px solid rgba(255,255,255,0.10); border-left: 3px solid {C.PRI}; "
+            f"border-radius: 6px; padding: 2px 8px; }}"
         )
         lay.addWidget(self._note_input)
 
@@ -767,7 +892,7 @@ class NotchWidget(QWidget):
         self._btn_note_paste = QPushButton("PASTE")
         self._btn_note_paste.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._btn_note_paste.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._btn_note_paste.setFixedHeight(round(22 * sc))
+        self._btn_note_paste.setFixedHeight(round(21 * sc))
         self._btn_note_paste.setFont(QFont("Montserrat", max(7, round(7.2 * sc)), QFont.Weight.Bold))
         self._btn_note_paste.setStyleSheet(self._btn_style())
         self._btn_note_paste.clicked.connect(self._on_note_paste)
@@ -776,7 +901,7 @@ class NotchWidget(QWidget):
         self._btn_note_save = QPushButton("SAVE NOTE")
         self._btn_note_save.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._btn_note_save.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._btn_note_save.setFixedHeight(round(22 * sc))
+        self._btn_note_save.setFixedHeight(round(21 * sc))
         self._btn_note_save.setFont(QFont("Montserrat", max(7, round(7.2 * sc)), QFont.Weight.Bold))
         self._btn_note_save.setStyleSheet(self._btn_style(active=True))
         self._btn_note_save.clicked.connect(self._on_note_save)
@@ -798,17 +923,32 @@ class NotchWidget(QWidget):
             return
 
         sc = self._scale
+        glyphs = {
+            "status": "●",
+            "music": "♫",
+            "timers": "⏱",
+            "system": "◈",
+            "notes": "✎",
+        }
         for pid in self._visible_pages:
-            dot = QPushButton("●")
+            active = pid == self._current_page
+            dot = QPushButton(glyphs.get(pid, "●"))
             dot.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             dot.setCursor(Qt.CursorShape.PointingHandCursor)
-            dot.setFixedSize(round(12 * sc), round(10 * sc))
-            dot.setFont(QFont("Montserrat", max(5, round(6.5 * sc))))
-            active = pid == self._current_page
-            dot.setStyleSheet(
-                f"QPushButton {{ background: transparent; border: none; padding: 0; "
-                f"color: {C.PRI if active else C.TEXT_DIM}; }}"
-            )
+            dot.setToolTip(pid.title())
+            dot.setFixedSize(round((20 if active else 14) * sc), round(12 * sc))
+            dot.setFont(QFont("Montserrat", max(6, round(7.0 * sc)), QFont.Weight.Bold if active else QFont.Weight.Normal))
+            if active:
+                dot.setStyleSheet(
+                    f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI}; "
+                    f"border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 5px; padding: 0; }}"
+                )
+            else:
+                dot.setStyleSheet(
+                    f"QPushButton {{ background: transparent; border: none; padding: 0; "
+                    f"color: {C.TEXT_DIM}; }}"
+                    f"QPushButton:hover {{ color: {C.TEXT}; }}"
+                )
             dot.clicked.connect(lambda _=False, p_id=pid: self.set_page(p_id))
             self._dots_lay.addWidget(dot)
 
@@ -842,10 +982,31 @@ class NotchWidget(QWidget):
             self._render_timers_page(snap["timers"])
         elif page_id == "system" and "system" in self._page_widgets:
             s = snap["system"]
-            self._sys_cpu_lbl.setText(f"CPU\n{s.get('cpu', 0.0):.0f}%")
-            self._sys_ram_lbl.setText(f"RAM\n{s.get('mem', 0.0):.0f}%")
+            cpu = max(0.0, min(100.0, float(s.get("cpu", 0.0))))
+            mem = max(0.0, min(100.0, float(s.get("mem", 0.0))))
             bat = s.get("bat")
-            self._sys_bat_lbl.setText(f"BAT\n{bat:.0f}%" if bat is not None else "BAT\nAC")
+            self._sys_cpu_lbl.set_value(
+                cpu / 100.0,
+                f"{cpu:.0f}%",
+                label="CPU",
+                accent="#ff3344" if cpu >= 85.0 else C.PRI,
+            )
+            self._sys_ram_lbl.set_value(
+                mem / 100.0,
+                f"{mem:.0f}%",
+                label="RAM",
+                accent="#ff3344" if mem >= 85.0 else C.ACC,
+            )
+            if bat is not None:
+                bat_v = max(0.0, min(100.0, float(bat)))
+                self._sys_bat_lbl.set_value(
+                    bat_v / 100.0,
+                    f"{bat_v:.0f}%",
+                    label="BAT",
+                    accent=C.GREEN if bat_v >= 25.0 else "#ff3344",
+                )
+            else:
+                self._sys_bat_lbl.set_value(1.0, "AC", label="BAT", accent=C.GREEN)
 
     def _render_timers_page(self, tdata: dict) -> None:
         sc = self._scale
@@ -857,16 +1018,29 @@ class NotchWidget(QWidget):
         rows_shown = 0
         for t in (tdata.get("active") or [])[:2]:
             rem = max(0, int(round(float(t.get("remaining_sec", 0)))))
+            dur = max(rem, int(round(float(t.get("duration_sec") or t.get("total_sec") or max(1, rem)))))
             mm, ss = divmod(rem, 60)
-            row_w = QWidget()
-            row_w.setStyleSheet("background: transparent;")
-            rl = QHBoxLayout(row_w)
-            rl.setContentsMargins(0, 0, 0, 0)
+            card = QFrame()
+            card.setStyleSheet(
+                "QFrame { background: rgba(255, 255, 255, 0.045); "
+                "border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 7px; }"
+            )
+            rl = QHBoxLayout(card)
+            rl.setContentsMargins(round(6 * sc), round(3 * sc), round(6 * sc), round(3 * sc))
             rl.setSpacing(round(6 * sc))
-            lbl = QLabel(f"{str(t.get('label', 'Timer'))[:18]}  {mm:02d}:{ss:02d}")
-            lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc)), QFont.Weight.Bold))
-            lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+
+            if rows_shown == 0:
+                ring = _RingGauge("", f"{mm:02d}:{ss:02d}", scale=sc, compact=True)
+                ring.setFixedSize(round(36 * sc), round(36 * sc))
+                ring.set_value(rem / max(1, dur), f"{mm:02d}:{ss:02d}", label="", accent=C.PRI)
+                rl.addWidget(ring)
+                lbl = QLabel(str(t.get("label", "Timer"))[:22])
+            else:
+                lbl = QLabel(f"{str(t.get('label', 'Timer'))[:18]}  {mm:02d}:{ss:02d}")
+            lbl.setFont(QFont("Montserrat", max(7, round(8.3 * sc)), QFont.Weight.Bold))
+            lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
             rl.addWidget(lbl, stretch=1)
+
             cbtn = QPushButton("CANCEL")
             cbtn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             cbtn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -876,19 +1050,22 @@ class NotchWidget(QWidget):
             tid = str(t.get("id", ""))
             cbtn.clicked.connect(lambda _=False, _id=tid: self._cancel_timer(_id))
             rl.addWidget(cbtn)
-            self._timers_list_lay.addWidget(row_w)
+            self._timers_list_lay.addWidget(card)
             rows_shown += 1
 
         sw = tdata.get("stopwatch")
         if sw and sw.get("state") in ("running", "stopped"):
-            row_w = QWidget()
-            row_w.setStyleSheet("background: transparent;")
-            rl = QHBoxLayout(row_w)
-            rl.setContentsMargins(0, 0, 0, 0)
+            card = QFrame()
+            card.setStyleSheet(
+                "QFrame { background: rgba(255, 255, 255, 0.045); "
+                "border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 7px; }"
+            )
+            rl = QHBoxLayout(card)
+            rl.setContentsMargins(round(8 * sc), round(3 * sc), round(6 * sc), round(3 * sc))
             rl.setSpacing(round(6 * sc))
             lbl = QLabel(f"Stopwatch  {sw.get('formatted', '00:00.00')}")
-            lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc)), QFont.Weight.Bold))
-            lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+            lbl.setFont(QFont("Montserrat", max(7, round(8.3 * sc)), QFont.Weight.Bold))
+            lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
             rl.addWidget(lbl, stretch=1)
             act = "stop" if sw.get("state") == "running" else "reset"
             sbtn = QPushButton("STOP" if act == "stop" else "RESET")
@@ -899,7 +1076,7 @@ class NotchWidget(QWidget):
             sbtn.setStyleSheet(self._btn_style(danger=True))
             sbtn.clicked.connect(lambda _=False, _a=act: self._control_stopwatch(_a))
             rl.addWidget(sbtn)
-            self._timers_list_lay.addWidget(row_w)
+            self._timers_list_lay.addWidget(card)
             rows_shown += 1
 
         if rows_shown == 0:
@@ -1020,6 +1197,14 @@ class NotchWidget(QWidget):
         self._engine_chip.setText("LOCAL" if "local" in eng or "ollama" in eng else "GEMINI")
         self._btn_undo.setVisible(bool(snap.get("can_undo", False)))
         self._learning_chip.setVisible(bool(self._learning_observing))
+
+        bat = (snap.get("system") or {}).get("bat")
+        if hasattr(self, "_bat_chip"):
+            if bat is not None:
+                self._bat_chip.setText(f"{float(bat):.0f}%")
+                self._bat_chip.show()
+            else:
+                self._bat_chip.hide()
 
         vis_pages = ["status"]
         if (snap.get("music") or {}).get("playing"):
@@ -1201,12 +1386,14 @@ class NotchWidget(QWidget):
             srect = (0, 0, 1920, 1080)
 
         exp_h = CONFIRM_H if self._proactive_mode in ("confirm", "waiting_approval") else PEEK_H
+        col_w = SPEAKING_COLLAPSED_W if (self._state == "SPEAKING" and self._speech_text) else COLLAPSED_W
         x, y, w, h = compute_notch_geometry(
             srect,
             self._progress,
             scale=self._scale,
             style=self._style,
             expanded_h=exp_h,
+            collapsed_w=col_w,
         )
         self.setGeometry(x, y, w, h)
         if hasattr(self, "_content_root"):
@@ -1395,11 +1582,15 @@ class NotchWidget(QWidget):
         self.update()
 
     def set_state(self, state: str) -> None:
+        prev_state = self._state
         self._state = str(state or "IDLE").strip().upper()
+        if prev_state == "SPEAKING" and self._state != "SPEAKING":
+            self._speech_text = ""
         if self._state != "SLEEPING":
             self._awake = True
         self._refresh_header_and_buttons()
         self._update_fx_timer()
+        self._apply_geometry()
         self.update()
 
     def set_muted(self, muted: bool) -> None:
@@ -1421,8 +1612,15 @@ class NotchWidget(QWidget):
         clean = str(text or "").strip()
         if clean:
             self._transcript = clean
+            if clean.lower().startswith("you:"):
+                self._speech_text = ""
+            else:
+                self._speech_text = clean
             if hasattr(self, "_transcript_lbl"):
                 self._transcript_lbl.setText(clean[:160])
+            if self._state == "SPEAKING" and self._progress < 0.05:
+                self._apply_geometry()
+            self.update()
 
     def set_audio_level(self, level: float) -> None:
         try:
@@ -1658,6 +1856,29 @@ class NotchWidget(QWidget):
         """Apply live accent updates from gui/theme.py C."""
         self._refresh_header_and_buttons()
         self._rebuild_page_dots()
+        if hasattr(self, "_pro_body_card"):
+            self._pro_body_card.setStyleSheet(
+                f"QFrame {{ background: rgba(255, 255, 255, 0.05); "
+                f"border: 1px solid rgba(255, 255, 255, 0.09); "
+                f"border-left: 3px solid {C.PRI}; border-radius: 7px; }}"
+            )
+        if hasattr(self, "_note_input"):
+            self._note_input.setStyleSheet(
+                f"QLineEdit {{ background: rgba(255,255,255,0.055); color: {C.TEXT}; "
+                f"border: 1px solid rgba(255,255,255,0.10); border-left: 3px solid {C.PRI}; "
+                f"border-radius: 6px; padding: 2px 8px; }}"
+            )
+        if hasattr(self, "_note_status_lbl"):
+            self._note_status_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
+        if hasattr(self, "_engine_chip"):
+            self._engine_chip.setStyleSheet(
+                f"color: {C.TEXT_DIM}; background: rgba(255, 255, 255, 0.05); "
+                f"border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 5px; padding: 1px 5px;"
+            )
+        if "system" in self._page_widgets:
+            self._apply_page_snapshot("system")
+        if "timers" in self._page_widgets:
+            self._apply_page_snapshot("timers")
         self.update()
 
     def _update_fx_timer(self) -> None:
@@ -1713,11 +1934,11 @@ class NotchWidget(QWidget):
                 ripple = 0.65 + 0.35 * math.sin(now * 16.0 + i * 1.1)
                 target = 0.16 + 0.84 * min(1.0, sound_drive * band_tilt * formant_bell) * ripple
             elif sound_drive > 0.015:
-                bell = 1.0 - 0.30 * abs(u - 0.5)
-                harmonic = 0.62 + 0.38 * abs(math.sin(now * 13.0 + i * 0.95))
-                target = 0.16 + 0.84 * min(1.0, sound_drive * bell * 1.15) * harmonic
+                bell = 1.0 - 0.25 * abs(u - 0.5)
+                harmonic = 0.58 + 0.42 * abs(math.sin(now * 13.5 + i * 0.95))
+                target = 0.18 + 0.82 * min(1.0, sound_drive * bell * 1.35) * harmonic
             elif vis.anim_mode == "pulse":
-                target = 0.18 + 0.25 * (0.5 + 0.5 * math.sin(now * 4.5 + i * 0.8))
+                target = 0.20 + 0.30 * (0.5 + 0.5 * math.sin(now * 4.8 + i * 0.85))
             elif vis.anim_mode == "shimmer":
                 target = 0.18 + 0.60 * (0.5 + 0.5 * math.sin(now * 7.5 - i * 0.85))
             else:
@@ -1763,7 +1984,7 @@ class NotchWidget(QWidget):
             path = self._build_shape_path(w, h)
             vis = state_visual_spec(self._state, muted=self._muted)
 
-            bg_col = qcol(C.BG, 244)
+            bg_col = QColor(8, 8, 11, 246)
             border_col = QColor(vis.notch_color)
             if self._proactive_mode in ("confirm", "waiting_approval"):
                 border_col = QColor("#ff3344") if "HIGH" in self._confirm_tier else qcol(C.ACC)
@@ -1824,20 +2045,58 @@ class NotchWidget(QWidget):
             p.setPen(QPen(QColor("#d4d4d8"), 1.5 * sc, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawLine(QPointF(dot_x - slash_r, dot_y + slash_r), QPointF(dot_x + slash_r, dot_y - slash_r))
 
-        if self._progress < 0.45 and (vis.anim_mode == "viseme" or self._visemes is not None):
-            bar_col = QColor(vis.bar_color)
-            bar_col.setAlpha(235)
-            p.setBrush(bar_col)
-            p.setPen(Qt.PenStyle.NoPen)
+        if self._progress < 0.45:
+            show_bars = (not self._muted) and (
+                vis.anim_mode in ("pulse", "viseme", "shimmer")
+                or self._audio_level > 0.01
+                or self._visemes is not None
+            )
+            bx0 = w - ear_pad - 12.0 * sc
+            if show_bars:
+                bar_col = QColor(vis.bar_color)
+                bar_col.setAlpha(235)
+                p.setBrush(bar_col)
+                p.setPen(Qt.PenStyle.NoPen)
 
-            n_bars = len(self._bar_levels)
-            bar_w = 2.4 * sc
-            bar_gap = 2.2 * sc
-            total_bw = n_bars * bar_w + (n_bars - 1) * bar_gap
-            bx0 = w - ear_pad - 12.0 * sc - total_bw
-            max_bh = 15.0 * sc
-            for i, lv in enumerate(self._bar_levels):
-                bh = max(3.0 * sc, max_bh * max(0.16, min(1.0, float(lv))))
-                bx = bx0 + i * (bar_w + bar_gap)
-                by = (h * 0.5) - bh * 0.5
-                p.drawRoundedRect(QRectF(bx, by, bar_w, bh), bar_w * 0.5, bar_w * 0.5)
+                n_bars = len(self._bar_levels)
+                bar_w = 2.4 * sc
+                bar_gap = 2.2 * sc
+                total_bw = n_bars * bar_w + (n_bars - 1) * bar_gap
+                bx0 = w - ear_pad - 12.0 * sc - total_bw
+                max_bh = 15.0 * sc
+                for i, lv in enumerate(self._bar_levels):
+                    bh = max(3.0 * sc, max_bh * max(0.16, min(1.0, float(lv))))
+                    bx = bx0 + i * (bar_w + bar_gap)
+                    by = (h * 0.5) - bh * 0.5
+                    p.drawRoundedRect(QRectF(bx, by, bar_w, bh), bar_w * 0.5, bar_w * 0.5)
+
+            text_left = dot_x + 11.0 * sc
+            text_right = (bx0 - 8.0 * sc) if show_bars else (w - ear_pad - 12.0 * sc)
+            text_w = max(20.0 * sc, text_right - text_left)
+            text_rect = QRectF(text_left, 0.0, text_w, h)
+
+            spoken = ""
+            if vis.anim_mode == "viseme":
+                cand = self._speech_text or (
+                    self._transcript if (self._transcript and not self._transcript.lower().startswith("you:")) else ""
+                )
+                spoken = cand.strip()
+
+            if spoken:
+                font = QFont("Montserrat", max(7, round(8.2 * sc)), QFont.Weight.DemiBold)
+                p.setFont(font)
+                p.setPen(QColor(getattr(C, "TEXT", "#f4f4f5")))
+                elided = p.fontMetrics().elidedText(spoken, Qt.TextElideMode.ElideLeft, int(text_w))
+                p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
+            else:
+                font = keena_font(max(7, round(8.0 * sc)), True, 1.3)
+                p.setFont(font)
+                if vis.anim_mode in ("dim", "muted"):
+                    txt_col = QColor(getattr(C, "TEXT_DIM", "#8a8a95"))
+                elif vis.anim_mode == "error":
+                    txt_col = QColor(vis.dot_color)
+                else:
+                    txt_col = QColor(getattr(C, "TEXT", "#f4f4f5"))
+                p.setPen(txt_col)
+                title_rect = text_rect if show_bars else QRectF(ear_pad + 18.0 * sc, 0.0, w - 2.0 * (ear_pad + 18.0 * sc), h)
+                p.drawText(title_rect, Qt.AlignmentFlag.AlignCenter, self._assistant_name)
