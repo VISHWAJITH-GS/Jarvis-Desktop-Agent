@@ -840,8 +840,8 @@
       ]
     },
     "actions/desktop.py": {
-      "mtime": 1795929006.3873937,
-      "size": 20561,
+      "mtime": 1797749296.898576,
+      "size": 20429,
       "tools": [
         {
           "behavior": null,
@@ -976,13 +976,13 @@
       "tools": []
     },
     "actions/file_controller.py": {
-      "mtime": 1795929006.3919656,
-      "size": 36794,
+      "mtime": 1797749296.6198413,
+      "size": 35851,
       "tools": [
         {
           "behavior": null,
           "brief": null,
-          "description": "Manages files and folders: list, create, delete, move, copy, rename, read, write, find (with fuzzy & similar matching across system or global paths), disk usage.",
+          "description": "Manages files and folders: create, delete, move, copy, rename, read, write, list, organize_desktop, largest, disk_usage. Prefer file_search for fast indexed search, open, and reveal.",
           "file": "file_controller.py",
           "handler_name": "file_controller",
           "name": "file_controller",
@@ -1016,9 +1016,21 @@
                 "description": "New name for rename",
                 "type": "STRING"
               },
+              "on_conflict": {
+                "description": "auto_suffix | ask when create_file target exists",
+                "type": "STRING"
+              },
+              "overwrite": {
+                "description": "Overwrite existing file on create_file",
+                "type": "BOOLEAN"
+              },
               "path": {
                 "description": "File/folder path or shortcut: desktop, downloads, documents, home, global/all for entire computer",
                 "type": "STRING"
+              },
+              "show_hidden": {
+                "description": "Include hidden dotfiles when listing",
+                "type": "BOOLEAN"
               }
             },
             "required": [
@@ -1115,6 +1127,90 @@
               }
             },
             "required": [],
+            "type": "OBJECT"
+          },
+          "permission": "read_only",
+          "scheduling": null,
+          "tier": "core"
+        }
+      ]
+    },
+    "actions/file_search.py": {
+      "mtime": 1797749188.9946709,
+      "size": 18190,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "Fast file search, recent files, known folders, open/reveal in Explorer.",
+          "description": "Fast persistent file search, recent files, known-folder locator (OneDrive-aware), open file/folder, reveal in Explorer, and index refresh.",
+          "file": "file_search.py",
+          "handler_name": "file_search",
+          "name": "file_search",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "search | recent | locate_known_folder | open | reveal | reindex | set_alias",
+                "type": "STRING"
+              },
+              "auto_open": {
+                "description": "Auto-open if search finds a single clear winner",
+                "type": "BOOLEAN"
+              },
+              "ext": {
+                "description": "File extension filter (e.g. .pdf, .py)",
+                "type": "STRING"
+              },
+              "folder": {
+                "description": "Known folder name for locate_known_folder",
+                "type": "STRING"
+              },
+              "kind": {
+                "description": "document | image | video | audio | code | archive | installer | folder",
+                "type": "STRING"
+              },
+              "limit": {
+                "description": "Max results (1-50)",
+                "type": "INTEGER"
+              },
+              "location": {
+                "description": "Folder hint or shortcut: desktop, downloads, documents, pictures, music, videos, home",
+                "type": "STRING"
+              },
+              "modified_after": {
+                "description": "ISO date, 'today', 'yesterday', or '7d'",
+                "type": "STRING"
+              },
+              "modified_before": {
+                "description": "ISO date or timestamp",
+                "type": "STRING"
+              },
+              "name": {
+                "description": "File/folder name or alias name",
+                "type": "STRING"
+              },
+              "opened_only": {
+                "description": "Filter recent to previously opened files",
+                "type": "BOOLEAN"
+              },
+              "path": {
+                "description": "Exact file/folder path for open, reveal, or set_alias",
+                "type": "STRING"
+              },
+              "roots": {
+                "description": "Extra roots for reindex",
+                "items": {
+                  "type": "STRING"
+                },
+                "type": "ARRAY"
+              },
+              "size_min": {
+                "description": "Minimum file size in bytes",
+                "type": "INTEGER"
+              }
+            },
+            "required": [
+              "action"
+            ],
             "type": "OBJECT"
           },
           "permission": "read_only",

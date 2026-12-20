@@ -1,8 +1,9 @@
 import os
-import shutil
 import platform
-from pathlib import Path
+import shutil
+import string
 from datetime import datetime
+from pathlib import Path
 
 try:
     import send2trash
@@ -11,7 +12,11 @@ try:
 except ImportError:
     _SEND2TRASH = False
 
+from core.domain.result import ActionResult
 from core.undo import push_undo
+from services.file_index import known_folders as _known_folders
+from services.file_index.rules import SKIP_SEARCH_DIRS as _INDEX_SKIP_DIRS
+from services.file_index.rules import should_skip_dir
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
@@ -98,102 +103,37 @@ def _restore_from_trash(original: Path) -> str:
     )
 
 
-import string
-
-_SAFE_ROOTS: list[Path] = [
-    Path.home(),
-]
-if _OS == "Windows":
-    for _d in string.ascii_uppercase:
-        _dp = Path(f"{_d}:\\")
-        if _dp.exists():
-            _SAFE_ROOTS.append(_dp)
-
-
 def _is_safe_path(target: Path) -> bool:
-    """Is the given path inside _SAFE_ROOTS? If not, reject the operation."""
-    try:
-        resolved = target.resolve()
-        return any(resolved == root.resolve() or resolved.is_relative_to(root.resolve()) for root in _SAFE_ROOTS)
-    except Exception:
-        return False
+    """Is the given path inside allowed roots? If not, reject the operation."""
+    return _known_folders.is_safe_path(target)
 
 
 def _get_desktop() -> Path:
-    if _OS == "Linux":
-        xdg = os.environ.get("XDG_DESKTOP_DIR", "")
-        if xdg and Path(xdg).exists():
-            return Path(xdg)
-    return Path.home() / "Desktop"
+    return _known_folders.get_desktop()
 
 
 def _get_downloads() -> Path:
-    if _OS == "Linux":
-        xdg = os.environ.get("XDG_DOWNLOAD_DIR", "")
-        if xdg and Path(xdg).exists():
-            return Path(xdg)
-    return Path.home() / "Downloads"
+    return _known_folders.get_downloads()
 
 
 def _get_documents() -> Path:
-    if _OS == "Linux":
-        xdg = os.environ.get("XDG_DOCUMENTS_DIR", "")
-        if xdg and Path(xdg).exists():
-            return Path(xdg)
-    return Path.home() / "Documents"
+    return _known_folders.get_documents()
 
 
 def _get_pictures() -> Path:
-    if _OS == "Linux":
-        xdg = os.environ.get("XDG_PICTURES_DIR", "")
-        if xdg and Path(xdg).exists():
-            return Path(xdg)
-    return Path.home() / "Pictures"
+    return _known_folders.get_pictures()
 
 
 def _get_music() -> Path:
-    if _OS == "Linux":
-        xdg = os.environ.get("XDG_MUSIC_DIR", "")
-        if xdg and Path(xdg).exists():
-            return Path(xdg)
-    return Path.home() / "Music"
+    return _known_folders.get_music()
 
 
 def _get_videos() -> Path:
-    if _OS == "Linux":
-        xdg = os.environ.get("XDG_VIDEOS_DIR", "")
-        if xdg and Path(xdg).exists():
-            return Path(xdg)
-    return Path.home() / "Videos"
+    return _known_folders.get_videos()
 
 
 def _resolve_path(raw: str) -> Path:
-    shortcuts: dict[str, Path] = {
-        "desktop": _get_desktop(),
-        "downloads": _get_downloads(),
-        "documents": _get_documents(),
-        "pictures": _get_pictures(),
-        "music": _get_music(),
-        "videos": _get_videos(),
-        "home": Path.home(),
-    }
-    raw = raw.strip().strip('"').strip("'")
-    lower = raw.lower()
-    if lower in shortcuts:
-        return shortcuts[lower]
-
-    # "desktop/notes/a.md" and "desktop\notes\a.md" — a shortcut followed by a
-    # sub-path.  Without this branch the whole string falls through to the
-    # relative-path return below and is resolved against the process CWD instead
-    # of the real Desktop: an "Access denied" when the project lives outside the
-    # home directory, or — worse — a silent write into a stray "desktop" folder
-    # inside the project when it lives inside it.
-    head, sep, rest = raw.replace("\\", "/").partition("/")
-    if sep and head.lower() in shortcuts:
-        rest = rest.strip("/")
-        return shortcuts[head.lower()] / rest if rest else shortcuts[head.lower()]
-
-    return Path(raw).expanduser()
+    return _known_folders.resolve_path_shortcut(raw)
 
 
 def _format_size(b: int) -> str:
@@ -243,25 +183,71 @@ def list_files(path: str = "desktop", show_hidden: bool = False) -> str:
         return f"Error listing files: {e}"
 
 
-def create_file(path: str, name: str = "", content: str = "") -> str:
+def _auto_suffix_path(target: Path) -> Path:
+    """Return a non-colliding path by appending ' (2)', ' (3)', ... before the extension."""
+    if not target.exists():
+        return target
+    stem = target.stem
+    suffix = target.suffix
+    parent = target.parent
+    idx = 2
+    while True:
+        candidate = parent / f"{stem} ({idx}){suffix}"
+        if not candidate.exists():
+            return candidate
+        idx += 1
+
+
+def create_file(
+    path: str,
+    name: str = "",
+    content: str = "",
+    *,
+    overwrite: bool = False,
+    on_conflict: str = "auto_suffix",
+) -> ActionResult:
     try:
         base = _resolve_path(path)
         target = (base / name) if name else base
         if not _is_safe_path(target):
-            return f"Access denied: {target}"
+            return ActionResult.blocked("create_file", f"Access denied: {target}")
         target.parent.mkdir(parents=True, exist_ok=True)
         existed = target.exists()
         previous = None
-        if existed:
+        if existed and not overwrite:
+            conflict_mode = (on_conflict or "auto_suffix").strip().lower()
+            if conflict_mode == "ask":
+                return ActionResult.needs_confirmation(
+                    "create_file",
+                    f"'{target.name}' already exists in {target.parent}. Overwrite or save with a new name?",
+                    data={"path": str(target)},
+                )
+            target = _auto_suffix_path(target)
+            existed = False
+
+        if existed and overwrite:
             try:
                 previous = target.read_text(encoding="utf-8", errors="ignore")
             except Exception:
                 previous = None
+
         target.write_text(content, encoding="utf-8")
+        if not (target.exists() and target.is_file()):
+            return ActionResult.unverified(
+                "create_file",
+                f"Write completed for '{target.name}' but file presence could not be verified.",
+                data={"path": str(target)},
+            )
+
         push_undo(f"created {target.name}", _undo_write(target, previous) if existed else _undo_create(target))
-        return f"File created: {target.name}"
+        return ActionResult.done(
+            "create_file",
+            f"File created: {target.name} ({target})",
+            data={"path": str(target), "name": target.name},
+            evidence=f"verified file exists at {target}",
+        )
     except Exception as e:
-        return f"Could not create file: {e}"
+        return ActionResult.failed("create_file", f"Could not create file: {e}")
 
 
 def create_folder(path: str, name: str = "") -> str:
@@ -485,115 +471,28 @@ def write_file(path: str, name: str = "", content: str = "", append: bool = Fals
         return f"Could not write file: {e}"
 
 
-SKIP_SEARCH_DIRS = {
-    "node_modules",
-    ".git",
-    ".svn",
-    ".hg",
-    "appdata",
-    "__pycache__",
-    "$recycle.bin",
-    "system volume information",
-    "venv",
-    ".venv",
-    "env",
-    ".cache",
-    "temp",
-    "tmp",
-    "windows",
-    "program files",
-    "program files (x86)",
-    ".gemini",
-    ".idea",
-    ".vscode",
-    "dist",
-    "build",
-    ".next",
-    ".nuget",
-}
+from services.file_index.ranking import score_file_match as _rank_score_file_match
 
-
-def _clean_tokens(s: str) -> list[str]:
-    """Split string into lowercase alphanumeric tokens."""
-    import re
-
-    cleaned = re.sub(r"[\W_]+", " ", (s or "").lower()).strip()
-    return [t for t in cleaned.split() if t]
+SKIP_SEARCH_DIRS = set(_INDEX_SKIP_DIRS)
 
 
 def _score_file_match(filename: str, query: str, query_ext: str = "") -> tuple[float, bool]:
-    """
-    Score filename against query.
-    Returns (score: float, is_exact: bool).
-    score is between 0.0 and 1.0.
-    """
-    import difflib
-    import re
-
-    f_lower = filename.lower()
-    q_lower = (query or "").lower().strip()
-    if not q_lower:
-        return 0.0, False
-
-    # 1. Exact literal substring match
-    if q_lower in f_lower:
-        return 1.0, True
-
-    # 2. Clean alphanumeric match (ignoring symbols and underscores)
-    f_clean = re.sub(r"[\W_]+", " ", f_lower).strip()
-    q_clean = re.sub(r"[\W_]+", " ", q_lower).strip()
-    if q_clean and (q_clean in f_clean or f_clean in q_clean):
-        return 0.95, True
-
-    stem = Path(filename).stem.lower()
-    stem_clean = re.sub(r"[\W_]+", " ", stem).strip()
-    ext = Path(filename).suffix.lower()
-
-    q_tokens = _clean_tokens(query)
-    stem_tokens = set(_clean_tokens(stem))
-
-    if not q_tokens:
-        return 0.0, False
-
-    # Filter trivial stop words unless query consists only of stop words
-    stop_words = {"and", "the", "in", "of", "to", "a", "an", "for", "with", "or"}
-    significant_q = [t for t in q_tokens if t not in stop_words] or q_tokens
-
-    # Extension correlation (e.g. user said "Cat 1 text" or extension=".txt")
-    ext_matched = False
-    if query_ext and ext == query_ext.lower():
-        ext_matched = True
-    elif "text" in q_tokens and ext in (".txt", ".md", ".log", ".rtf"):
-        ext_matched = True
-    elif "doc" in q_tokens and ext in (".docx", ".doc", ".pdf", ".odt"):
-        ext_matched = True
-    elif "pdf" in q_tokens and ext == ".pdf":
-        ext_matched = True
-
-    # Token overlap calculation
-    overlap = [t for t in significant_q if t in stem_tokens or any(t in st for st in stem_tokens)]
-    overlap_ratio = len(overlap) / max(len(significant_q), 1)
-
-    # Sequence similarity ratio
-    seq_ratio = difflib.SequenceMatcher(None, q_clean, stem_clean).ratio()
-
-    # Composite similarity score
-    composite = (overlap_ratio * 0.60) + (seq_ratio * 0.40)
-    if ext_matched:
-        composite = min(1.0, composite + 0.15)
-
-    # High-confidence multi-token match
-    if len(overlap) == len(significant_q) and len(significant_q) >= 2:
-        return max(0.85, composite), False
-
-    return composite, False
+    """Score filename against query. Returns (score in [0.0, 1.0], is_exact)."""
+    return _rank_score_file_match(filename, query, query_ext)
 
 
-def find_files(name: str = "", extension: str = "", path: str = "home", max_results: int = 20) -> str:
+def find_files(
+    name: str = "",
+    extension: str = "",
+    path: str = "home",
+    max_results: int = 20,
+    *,
+    max_dirs: int = 1500,
+    time_limit_sec: float = 4.0,
+) -> str:
     """
     Search for files with multi-tier fallback, fast directory pruning, and fuzzy matching.
-    If exact file name is not found in the initial location, searches common user locations
-    and returns similar files ranked by similarity.
+    Reports truncation honestly if folder or time limits are reached.
     """
     import os
     import time
@@ -603,10 +502,8 @@ def find_files(name: str = "", extension: str = "", path: str = "home", max_resu
         norm_path = (path or "").lower().strip()
         is_global = norm_path in ("global", "all", "computer", "system", "everywhere", "anywhere", "root")
 
-        # Determine roots to scan
         search_roots: list[Path] = []
         if is_global:
-            # Global search: prioritize common user folders, then root drives
             candidate_roots = [
                 _get_desktop(),
                 _get_documents(),
@@ -633,17 +530,18 @@ def find_files(name: str = "", extension: str = "", path: str = "home", max_resu
                 return f"Search path not found: {path}"
             search_roots.append(primary_path)
 
-        def _scan_directory(root: Path, max_dirs: int = 1500, time_limit_sec: float = 4.0):
+        def _scan_directory(root: Path, root_max_dirs: int = max_dirs, root_time_limit: float = time_limit_sec):
             exact_hits = []
             similar_hits = []
             dir_count = 0
+            truncated = False
             start_time = time.monotonic()
 
             for dirpath, dirnames, filenames in os.walk(str(root), topdown=True):
-                # Prune heavy/unnecessary system and cache directories in-place
-                dirnames[:] = [d for d in dirnames if d.lower() not in SKIP_SEARCH_DIRS and not d.startswith(".")]
+                dirnames[:] = [d for d in dirnames if not should_skip_dir(d)]
                 dir_count += 1
-                if dir_count > max_dirs or (time.monotonic() - start_time) > time_limit_sec:
+                if dir_count > root_max_dirs or (time.monotonic() - start_time) > root_time_limit:
+                    truncated = True
                     break
 
                 for fname in filenames:
@@ -656,14 +554,13 @@ def find_files(name: str = "", extension: str = "", path: str = "home", max_resu
                         continue
 
                     if not name:
-                        # Extension or general listing search
                         try:
                             size = _format_size(item_path.stat().st_size)
                         except Exception:
                             size = "unknown"
                         exact_hits.append((1.0, f"📄 {fname} ({size}) — {dirpath}"))
                         if len(exact_hits) >= max_results:
-                            return exact_hits, similar_hits
+                            return exact_hits, similar_hits, dir_count, truncated
                         continue
 
                     score, is_exact = _score_file_match(fname, name, extension)
@@ -674,7 +571,7 @@ def find_files(name: str = "", extension: str = "", path: str = "home", max_resu
                             size = "unknown"
                         exact_hits.append((1.0, f"📄 {fname} ({size}) — {dirpath}"))
                         if len(exact_hits) >= max_results:
-                            return exact_hits, similar_hits
+                            return exact_hits, similar_hits, dir_count, truncated
                     elif score >= 0.38:
                         try:
                             size = _format_size(item_path.stat().st_size)
@@ -683,22 +580,24 @@ def find_files(name: str = "", extension: str = "", path: str = "home", max_resu
                         pct = int(score * 100)
                         similar_hits.append((score, f"📄 {fname} ({size}, ~match: {pct}%) — {dirpath}"))
 
-            return exact_hits, similar_hits
+            return exact_hits, similar_hits, dir_count, truncated
 
         all_exact = []
         all_similar = []
         scanned_roots = []
+        total_dirs_scanned = 0
+        any_truncated = False
 
         for r in search_roots:
             scanned_roots.append(r.name or str(r))
-            ex, sim = _scan_directory(r)
+            ex, sim, d_cnt, trunc = _scan_directory(r)
+            total_dirs_scanned += d_cnt
+            any_truncated = any_truncated or trunc
             all_exact.extend(ex)
             all_similar.extend(sim)
             if len(all_exact) >= max_results:
                 break
 
-        # Fallback expansion: if specific local path had 0 exact matches and 0 similar matches,
-        # broaden automatically to common user folders
         if not is_global and not all_exact and not all_similar:
             expanded_roots = [
                 _get_desktop(),
@@ -710,15 +609,25 @@ def find_files(name: str = "", extension: str = "", path: str = "home", max_resu
             for exp_r in expanded_roots:
                 if exp_r not in search_roots and exp_r.exists() and _is_safe_path(exp_r):
                     scanned_roots.append(exp_r.name or str(exp_r))
-                    ex, sim = _scan_directory(exp_r, max_dirs=800, time_limit_sec=2.5)
+                    ex, sim, d_cnt, trunc = _scan_directory(
+                        exp_r,
+                        root_max_dirs=min(max_dirs, 800),
+                        root_time_limit=min(time_limit_sec, 2.5),
+                    )
+                    total_dirs_scanned += d_cnt
+                    any_truncated = any_truncated or trunc
                     all_exact.extend(ex)
                     all_similar.extend(sim)
                     if len(all_exact) >= max_results:
                         break
 
-        # If exact matches found:
+        trunc_note = (
+            f"\n[Note: searched {total_dirs_scanned} folders, stopped at limit, results may be incomplete.]"
+            if any_truncated
+            else ""
+        )
+
         if all_exact:
-            # Deduplicate by line
             seen = set()
             dedup_exact = []
             for _, line in all_exact:
@@ -727,9 +636,8 @@ def find_files(name: str = "", extension: str = "", path: str = "home", max_resu
                     dedup_exact.append(line)
                     if len(dedup_exact) >= max_results:
                         break
-            return f"Found {len(dedup_exact)} file(s):\n" + "\n".join(dedup_exact)
+            return f"Found {len(dedup_exact)} file(s):\n" + "\n".join(dedup_exact) + trunc_note
 
-        # If no exact match, but similar files found:
         if all_similar:
             all_similar.sort(key=lambda x: x[0], reverse=True)
             seen = set()
@@ -744,11 +652,16 @@ def find_files(name: str = "", extension: str = "", path: str = "home", max_resu
             return (
                 f"Exact match for {query_str} was not found, but found {len(dedup_sim)} similar file(s):\n"
                 + "\n".join(dedup_sim)
+                + trunc_note
             )
 
-        # Neither exact nor similar found
         query = name or extension or "files"
         searched_desc = ", ".join(scanned_roots[:4])
+        if any_truncated:
+            return (
+                f"No exact or similar files matching '{query}' were found in {searched_desc} "
+                f"(searched {total_dirs_scanned} folders, stopped at limit, results may be incomplete)."
+            )
         return (
             f"No exact or similar files matching '{query}' were found in {searched_desc}. "
             f"Would you like me to search globally across the entire system or try a different keyword?"
@@ -758,8 +671,16 @@ def find_files(name: str = "", extension: str = "", path: str = "home", max_resu
         return f"Search error: {e}"
 
 
-def get_largest_files(path: str = "downloads", count: int = 10) -> str:
-    count = min(count, 50)  # maksimum 50
+def get_largest_files(
+    path: str = "downloads",
+    count: int = 10,
+    *,
+    max_dirs: int = 1500,
+    time_limit_sec: float = 4.0,
+) -> str:
+    import time
+
+    count = max(1, min(int(count), 50))
     try:
         search_path = _resolve_path(path)
         if not _is_safe_path(search_path):
@@ -767,23 +688,41 @@ def get_largest_files(path: str = "downloads", count: int = 10) -> str:
         if not search_path.exists():
             return f"Path not found: {path}"
 
-        files = []
-        for item in search_path.rglob("*"):
-            if item.is_file():
+        files: list[tuple[int, Path]] = []
+        dir_count = 0
+        truncated = False
+        start_time = time.monotonic()
+
+        for dirpath, dirnames, filenames in os.walk(str(search_path), topdown=True):
+            dirnames[:] = [d for d in dirnames if not should_skip_dir(d)]
+            dir_count += 1
+            if dir_count > max_dirs or (time.monotonic() - start_time) > time_limit_sec:
+                truncated = True
+                break
+            for fname in filenames:
+                if fname.startswith("."):
+                    continue
+                item = Path(dirpath) / fname
                 try:
                     files.append((item.stat().st_size, item))
                 except Exception:
                     continue
 
-        files.sort(reverse=True)
+        files.sort(key=lambda x: x[0], reverse=True)
         top = files[:count]
 
         if not top:
+            if truncated:
+                return (
+                    f"No files found (searched {dir_count} folders, stopped at limit, results may be incomplete)."
+                )
             return "No files found."
 
         lines = [f"Top {len(top)} largest files in {search_path.name}/:"]
         for size, f in top:
             lines.append(f"  {_format_size(size):>10}  {f.name}  ({f.parent})")
+        if truncated:
+            lines.append(f"[Note: searched {dir_count} folders, stopped at limit, results may be incomplete.]")
 
         return "\n".join(lines)
 
@@ -943,10 +882,16 @@ def file_controller(
 
     try:
         if action == "list":
-            return list_files(path)
+            return list_files(path, show_hidden=bool(params.get("show_hidden", False)))
 
         elif action == "create_file":
-            return create_file(path, name=name, content=params.get("content", ""))
+            return create_file(
+                path,
+                name=name,
+                content=params.get("content", ""),
+                overwrite=bool(params.get("overwrite", False)),
+                on_conflict=str(params.get("on_conflict", "auto_suffix")),
+            )
 
         elif action == "create_folder":
             return create_folder(path, name=name)
@@ -1009,7 +954,10 @@ def file_controller(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "file_controller",
-    "description": "Manages files and folders: list, create, delete, move, copy, rename, read, write, find (with fuzzy & similar matching across system or global paths), disk usage.",
+    "description": (
+        "Manages files and folders: create, delete, move, copy, rename, read, write, list, "
+        "organize_desktop, largest, disk_usage. Prefer file_search for fast indexed search, open, and reveal."
+    ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
@@ -1027,6 +975,9 @@ TOOL = {
             "name": {"type": "STRING", "description": "File name to search for"},
             "extension": {"type": "STRING", "description": "File extension to search (e.g. .pdf)"},
             "count": {"type": "INTEGER", "description": "Number of results for largest"},
+            "show_hidden": {"type": "BOOLEAN", "description": "Include hidden dotfiles when listing"},
+            "overwrite": {"type": "BOOLEAN", "description": "Overwrite existing file on create_file"},
+            "on_conflict": {"type": "STRING", "description": "auto_suffix | ask when create_file target exists"},
         },
         "required": ["action"],
     },

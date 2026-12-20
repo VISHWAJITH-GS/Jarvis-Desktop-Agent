@@ -191,6 +191,23 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
             return RiskTier.LOW
         return RiskTier.MEDIUM
 
+    if tool == "file_search":
+        if action in (
+            "",
+            "search",
+            "recent",
+            "locate_known_folder",
+            "locate",
+            "list",
+            "open",
+            "reveal",
+            "reindex",
+            "set_alias",
+            "alias",
+        ):
+            return RiskTier.LOW
+        return RiskTier.MEDIUM
+
     # 1. Status / read / inspect / list actions -> strictly LOW
     READ_ONLY_TOOLS = {
         "web_search",

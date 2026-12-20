@@ -28,6 +28,7 @@ DEFAULT_POLICIES: dict[str, str] = {
     "weather_report": "allow",
     "web_search": "allow",
     "deep_research": "allow",
+    "file_search": "allow",
     "list_tasks": "allow",
     "sandboxed_shell": "confirm",
     "send_message": "confirm",
@@ -69,6 +70,16 @@ _ACTION_POLICIES: dict[str, dict[str, str]] = {
     "spotify_playlist": {
         "create": "confirm",
         "add": "confirm",
+    },
+    "file_search": {
+        "search": "allow",
+        "recent": "allow",
+        "locate_known_folder": "allow",
+        "open": "allow",
+        "reveal": "allow",
+        "reindex": "allow",
+        "set_alias": "allow",
+        "alias": "allow",
     },
 }
 

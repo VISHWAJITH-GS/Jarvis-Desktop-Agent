@@ -1,13 +1,13 @@
 # desktop.py
-import os
-import sys
 import json
+import os
+import platform
 import shutil
 import subprocess
+import sys
 import tempfile
-import platform
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 
 from core import outcome
 
@@ -42,11 +42,9 @@ def _get_api_key() -> str:
 
 
 def _get_desktop() -> Path:
-    if _OS == "Linux":
-        xdg = os.environ.get("XDG_DESKTOP_DIR", "")
-        if xdg and Path(xdg).exists():
-            return Path(xdg)
-    return Path.home() / "Desktop"
+    from services.file_index.known_folders import get_desktop
+
+    return get_desktop()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -451,7 +449,6 @@ def desktop_control(
     """
     params = parameters or {}
     action = params.get("action", "").lower().strip()
-    task = params.get("task", "").strip()
 
     if player:
         print(f"[Desktop] {action}")  # terminal, not the HUD

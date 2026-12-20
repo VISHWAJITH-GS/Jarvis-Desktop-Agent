@@ -86,6 +86,7 @@ CORE_TOOLS: tuple[str, ...] = (
     "open_app",
     "computer_settings",
     "computer_control",
+    "file_search",
     "file_controller",
     "browser_control",
     "web_search",

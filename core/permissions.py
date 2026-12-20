@@ -86,6 +86,7 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "system_status": READ_ONLY,
     "recall_memory": READ_ONLY,
     "file_processor": READ_ONLY,
+    "file_search": READ_ONLY,
     "flight_finder": READ_ONLY,
     "weather_report": READ_ONLY,
     "youtube_video": READ_ONLY,
@@ -421,6 +422,14 @@ class PermissionRegistry:
                 "file_controller",
             ),
             PermissionEntry(
+                "file:open_reveal",
+                "Open / Reveal File",
+                "Open a file or reveal its location in File Explorer",
+                NORMAL,
+                POLICY_ALLOW,
+                "file_search",
+            ),
+            PermissionEntry(
                 "file:create_write",
                 "Create / Write File",
                 "Write new files or edit files on disk",
@@ -749,6 +758,8 @@ class PermissionRegistry:
         if act == "file_controller":
             if sub_act in ("list", "read", "find", "search", "info", "disk_usage", "largest"):
                 return self.get("file:read")
+            if sub_act in ("open", "reveal"):
+                return self.get("file:open_reveal")
             if sub_act in ("create_file", "create_folder", "write", "edit_file"):
                 return self.get("file:create_write")
             if sub_act in ("move", "copy", "rename", "organize_desktop"):
@@ -757,6 +768,11 @@ class PermissionRegistry:
                 return self.get("file:delete")
             if sub_act in ("empty_recycle_bin", "empty_trash"):
                 return self.get("file:empty_recycle_bin")
+
+        if act == "file_search":
+            if sub_act in ("open", "reveal"):
+                return self.get("file:open_reveal")
+            return self.get("file:read")
 
         if act in ("browser_control", "action_executor"):
             url = str(params.get("url") or "").lower()
@@ -1501,6 +1517,23 @@ class ActionPermissionManager:
 
             if sub_act in ("empty_recycle_bin", "empty_trash"):
                 return ActionRiskLevel.HIGH_IMPACT
+
+        if act == "file_search":
+            if sub_act in (
+                "",
+                "search",
+                "recent",
+                "locate_known_folder",
+                "locate",
+                "list",
+                "open",
+                "reveal",
+                "reindex",
+                "set_alias",
+                "alias",
+            ):
+                return ActionRiskLevel.IMMEDIATE
+            return ActionRiskLevel.CONFIRMATION_REQUIRED
 
         # =====================================================================
         # E. APPLICATIONS AND BROWSER
