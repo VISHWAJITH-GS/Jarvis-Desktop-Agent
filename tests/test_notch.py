@@ -779,12 +779,16 @@ def test_hud_clock_and_timer_route_to_notch(qapp, monkeypatch):
         assert n._active_timer is None
         assert n._timer_pill_tick.isActive() is False
 
-        # Bottom dock shutdown button next to '+' shuts down JARVIS cleanly
-        shut_hits = []
-        n.shutdown_requested.connect(lambda: shut_hits.append(True))
+        # Bottom dock shutdown button next to '+' shuts down all JARVIS windows + runtime hook
+        from core import platform_hooks
+
+        hook_hits = []
+        platform_hooks.register_hook("shutdown_jarvis", lambda: hook_hits.append(True))
         n._dock._shutdown_btn.click()
         qapp.processEvents()
-        assert shut_hits == [True]
+        assert win._is_closed is True
+        assert win._notch is None
+        assert hook_hits == [True]
     finally:
         win.close()
         win.deleteLater()

@@ -510,6 +510,12 @@ class MainWindow(
                 pass
         if hasattr(self, "_dots_overlay"):
             self._dots_overlay.close()
+        if hasattr(self, "_screen_glow_overlay"):
+            try:
+                self._screen_glow_overlay.hide_glow()
+                self._screen_glow_overlay.close()
+            except Exception:
+                pass
         if hasattr(self, "_displays"):
             for w in list(self._displays.values()):
                 try:
@@ -621,7 +627,7 @@ class MainWindow(
             notch.mute_toggled.connect(self._toggle_mute)
             notch.sleep_wake_requested.connect(self._tap_wake_manual)
             notch.stop_requested.connect(self._do_interrupt)
-            notch.shutdown_requested.connect(self.close)
+            notch.shutdown_requested.connect(self.shutdown_application)
             notch.confirm_answered.connect(self._on_confirm_answered)
             notch.worker_approval_answered.connect(self._on_notch_worker_approval)
             notch.mini_style_selected.connect(self._apply_mini_style_change)
@@ -864,8 +870,35 @@ class MainWindow(
         self._toggle_expanded(False)
 
     def close_display(self):
-        """Closes the JARVIS display cleanly."""
-        self.close()
+        """Closes the JARVIS display and quits the application cleanly."""
+        self.shutdown_application()
+
+    def shutdown_application(self) -> None:
+        """Close all JARVIS windows/overlays, stop runtime listeners, and quit the Qt event loop."""
+        self._is_closed = True
+        try:
+            self.close()
+        except Exception:
+            pass
+        app = QApplication.instance()
+        if app is not None:
+            for w in list(app.topLevelWidgets()):
+                if w is not self:
+                    try:
+                        w.close()
+                    except Exception:
+                        pass
+        try:
+            from core import platform_hooks
+
+            platform_hooks.call_hook("shutdown_jarvis")
+        except Exception:
+            pass
+        if app is not None and app.platformName() != "offscreen":
+            try:
+                app.quit()
+            except Exception:
+                pass
 
     def toggle_chat_dock(self):
         """Toggle bottom chat dock visibility."""

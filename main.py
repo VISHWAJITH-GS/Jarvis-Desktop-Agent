@@ -5,6 +5,7 @@ main.py — Main entrypoint and composition layer for Jarvis Desktop Agent.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import threading
 
@@ -72,6 +73,28 @@ def main():
     """Main application entry point: creates UI, starts voice engine, runs Qt event loop."""
     ui = JarvisUI("face.png")
     startup_mark("UI shown")
+    jarvis_holder: dict[str, object] = {"instance": None}
+
+    def _shutdown_jarvis() -> None:
+        ui._is_closed = True
+        j = jarvis_holder.get("instance")
+        if j is not None:
+            try:
+                j._closed = True
+            except Exception:
+                pass
+            try:
+                loop = getattr(j, "_loop", None)
+                if loop is not None and not loop.is_closed():
+                    loop.call_soon_threadsafe(loop.stop)
+            except Exception:
+                pass
+            try:
+                j.shutdown_listeners()
+            except Exception:
+                pass
+
+    platform_hooks.register_hook("shutdown_jarvis", _shutdown_jarvis)
 
     def runner():
         # Prefetch PortAudio device list in parallel while API key & live_session load.
@@ -85,6 +108,7 @@ def main():
         from core.live_session import JarvisLive
         startup_mark("live_session imported")
         jarvis = JarvisLive(ui)
+        jarvis_holder["instance"] = jarvis
         platform_hooks.register_hook("request_session_reconnect", jarvis.request_reconnect)
         platform_hooks.register_hook("speak", jarvis.speak)
         try:
@@ -101,7 +125,8 @@ def main():
     try:
         ui.root.mainloop()
     finally:
-        ui._is_closed = True
+        _shutdown_jarvis()
+        os._exit(0)
 
 
 if __name__ == "__main__":
