@@ -820,10 +820,24 @@ def test_media_player_notch_section(qapp, monkeypatch):
         mp = n._page_widgets["media"]
         assert mp._tick.isActive() is True
 
-        mp._apply_snapshot({"playing": True, "source": "Spotify", "title": "Blinding Lights", "artist": "The Weeknd", "vol": 72})
+        mp._apply_snapshot(
+            {
+                "sessions": [
+                    {"id": "Chrome", "source": "Chrome", "title": "John Doe", "artist": "YouTube", "playing": True},
+                    {"id": "Spotify.exe", "source": "Spotify", "title": "Blinding Lights", "artist": "The Weeknd", "playing": False},
+                ],
+                "vol": 72,
+            }
+        )
+        assert "CHROME" in mp._src_badge.text()
+        assert "John Doe" in mp._title_lbl.text()
+        assert mp._vol_slider.value() == 72
+        assert len(mp._session_btns) == 2
+
+        # Switching to second laptop media session updates view & targets its app_id
+        mp._session_btns[1][0].click()
         assert "SPOTIFY" in mp._src_badge.text()
         assert "Blinding Lights" in mp._title_lbl.text()
-        assert mp._vol_slider.value() == 72
 
         mp._btn_toggle.click()
         mp._btn_next.click()
@@ -833,10 +847,9 @@ def test_media_player_notch_section(qapp, monkeypatch):
         time.sleep(0.08)
         qapp.processEvents()
 
-        acts = [d.get("action") for d in dispatched]
-        assert "pause" in acts
-        assert "next" in acts
-        assert "previous" in acts
+        assert any(d.get("action") == "resume" and d.get("app_id") == "Spotify.exe" for d in dispatched)
+        assert any(d.get("action") == "next" and d.get("app_id") == "Spotify.exe" for d in dispatched)
+        assert any(d.get("action") == "previous" and d.get("app_id") == "Spotify.exe" for d in dispatched)
         assert any(d.get("action") == "play" and d.get("query") == "AR Rahman" for d in dispatched)
 
         n.collapse(force=True)

@@ -3806,6 +3806,9 @@ class MediaPage(QWidget):
         self._source = "Idle"
         self._title = "Nothing Playing"
         self._artist = "Play a song or open Spotify / YouTube"
+        self._sessions: list[dict[str, Any]] = []
+        self._selected_app_id: str = ""
+        self._session_btns: list[tuple[QPushButton, str]] = []
         self._vol = 50
         self._vol_muted = False
         self._slider_dragging = False
@@ -3843,6 +3846,16 @@ class MediaPage(QWidget):
         self._btn_play_query.clicked.connect(self._on_play_query)
         qrow.addWidget(self._btn_play_query)
         root.addLayout(qrow)
+
+        # Active Laptop Media Sessions Strip (shown when 1+ sessions exist)
+        self._sessions_bar = QWidget()
+        self._sessions_bar.setStyleSheet("background: transparent;")
+        self._sessions_lay = QHBoxLayout(self._sessions_bar)
+        self._sessions_lay.setContentsMargins(0, 0, 0, 0)
+        self._sessions_lay.setSpacing(round(5 * sc))
+        self._sessions_lay.addStretch(1)
+        self._sessions_bar.hide()
+        root.addWidget(self._sessions_bar)
 
         # Center Now Playing Card + Transport Controls
         self._card = QFrame()
@@ -3936,13 +3949,17 @@ class MediaPage(QWidget):
         self._dispatch_action(act)
 
     def _dispatch_action(self, action: str, query: str = "") -> None:
+        target_id = self._selected_app_id
+
         def _work():
             try:
                 from actions.media_control import media_control
 
-                params = {"action": action}
+                params: dict[str, Any] = {"action": action}
                 if query:
                     params["query"] = query
+                if target_id and action in ("pause", "resume", "next", "previous"):
+                    params["app_id"] = target_id
                 res = media_control(params)
                 if res:
                     try:
@@ -3994,58 +4011,20 @@ class MediaPage(QWidget):
         self._inflight = True
 
         def _work():
-            snap: dict[str, Any] = {"playing": False, "source": "Idle", "title": "", "artist": "", "vol": self._vol, "muted": self._vol_muted}
+            snap: dict[str, Any] = {"sessions": [], "playing": False, "source": "Idle", "title": "", "artist": "", "vol": self._vol, "muted": self._vol_muted}
             try:
-                from actions import spotify_control
+                from actions._windows_media import list_all_media_sessions
 
-                sp_title = spotify_control.get_spotify_window_title()
-                if sp_title and not spotify_control.is_spotify_idle_title(sp_title):
-                    snap["playing"] = True
-                    snap["source"] = "Spotify"
-                    if " - " in sp_title:
-                        left, right = sp_title.split(" - ", 1)
-                        snap["artist"] = left.strip()
-                        snap["title"] = right.strip()
-                    else:
-                        snap["title"] = sp_title
-                        snap["artist"] = "Spotify"
+                sessions = list_all_media_sessions()
+                snap["sessions"] = sessions
+                if sessions:
+                    top = sessions[0]
+                    snap["playing"] = bool(top.get("playing", False))
+                    snap["source"] = str(top.get("source") or "Media")
+                    snap["title"] = str(top.get("title") or snap["source"])
+                    snap["artist"] = str(top.get("artist") or snap["source"])
             except Exception:
                 pass
-            if not snap["playing"] and sys.platform == "win32":
-                try:
-                    import ctypes
-                    import ctypes.wintypes
-
-                    user32 = ctypes.windll.user32
-                    found_titles: list[str] = []
-
-                    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
-                    def _enum_cb(hwnd, _lp):
-                        if user32.IsWindowVisible(hwnd):
-                            ln = user32.GetWindowTextLengthW(hwnd)
-                            if ln > 0:
-                                buf = ctypes.create_unicode_buffer(ln + 1)
-                                user32.GetWindowTextW(hwnd, buf, ln + 1)
-                                t = buf.value
-                                tl = t.lower()
-                                if any(k in tl for k in ("- youtube", "soundcloud", "vlc media player")):
-                                    found_titles.append(t)
-                                    return False
-                        return True
-
-                    user32.EnumWindows(_enum_cb, 0)
-                    if found_titles:
-                        raw_t = found_titles[0]
-                        src = "YouTube" if "youtube" in raw_t.lower() else ("VLC" if "vlc" in raw_t.lower() else "Media")
-                        clean_t = raw_t
-                        for suffix in (" - YouTube", " - Google Chrome", " - Ego", " - VLC media player"):
-                            clean_t = clean_t.replace(suffix, "")
-                        snap["playing"] = True
-                        snap["source"] = src
-                        snap["title"] = clean_t.strip()
-                        snap["artist"] = src
-                except Exception:
-                    pass
             try:
                 from actions.windows_control import get_volume
 
@@ -4059,14 +4038,68 @@ class MediaPage(QWidget):
 
         threading.Thread(target=_work, daemon=True, name="notch-media-poll").start()
 
+    def _select_session(self, app_id: str) -> None:
+        self._selected_app_id = app_id
+        self._sync_selected_session_view()
+        self.retheme()
+
+    def _sync_selected_session_view(self) -> None:
+        if not self._sessions:
+            return
+        chosen = next((x for x in self._sessions if x.get("id") == self._selected_app_id), None)
+        if chosen is None:
+            chosen = self._sessions[0]
+            self._selected_app_id = str(chosen.get("id") or "")
+        self._playing = bool(chosen.get("playing", False))
+        self._source = str(chosen.get("source") or ("Playing" if self._playing else "Idle"))
+        self._title = str(chosen.get("title") or "Nothing Playing")
+        self._artist = str(chosen.get("artist") or self._source)
+
+    def _rebuild_session_pills(self) -> None:
+        while self._sessions_lay.count() > 1:
+            it = self._sessions_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        self._session_btns.clear()
+
+        if len(self._sessions) <= 1:
+            self._sessions_bar.hide()
+            return
+        sc = self._sc
+        for idx, s in enumerate(self._sessions[:5]):
+            sid = str(s.get("id") or "")
+            src = str(s.get("source") or "Media")
+            dot = "● " if s.get("playing") else "❚❚ "
+            b = QPushButton(f"{dot}{src}")
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedHeight(round(20 * sc))
+            b.setFont(QFont("Montserrat", max(6, round(7.2 * sc)), QFont.Weight.DemiBold))
+            b.clicked.connect(lambda _=False, app_id=sid: self._select_session(app_id))
+            self._sessions_lay.insertWidget(idx, b)
+            self._session_btns.append((b, sid))
+        self._sessions_bar.show()
+
     def _apply_snapshot(self, s: object) -> None:
         self._inflight = False
         if not isinstance(s, dict):
             return
-        self._playing = bool(s.get("playing", False))
-        self._source = str(s.get("source") or ("Playing" if self._playing else "Idle"))
-        self._title = str(s.get("title") or "Nothing Playing")
-        self._artist = str(s.get("artist") or "Play a song or open Spotify / YouTube")
+        if "sessions" in s and isinstance(s["sessions"], list):
+            self._sessions = list(s["sessions"])
+            if self._sessions:
+                self._sync_selected_session_view()
+            else:
+                self._selected_app_id = ""
+                self._playing = False
+                self._source = "Idle"
+                self._title = "Nothing Playing"
+                self._artist = "Play a song or open Spotify / YouTube / Media"
+            self._rebuild_session_pills()
+        else:
+            self._playing = bool(s.get("playing", False))
+            self._source = str(s.get("source") or ("Playing" if self._playing else "Idle"))
+            self._title = str(s.get("title") or "Nothing Playing")
+            self._artist = str(s.get("artist") or "Play a song or open Spotify / YouTube")
         if not self._slider_dragging and "vol" in s:
             self._vol = int(s["vol"])
             self._vol_slider.blockSignals(True)
@@ -4089,6 +4122,8 @@ class MediaPage(QWidget):
         sc = self._sc
         self._play_input.setStyleSheet(_input_css(sc, radius=13))
         self._btn_play_query.setStyleSheet(_pill_btn_css(sc, active=True, radius=13))
+        for b, sid in self._session_btns:
+            b.setStyleSheet(_pill_btn_css(sc, active=(sid == self._selected_app_id), radius=9))
 
         self._card.setStyleSheet(
             f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(14 * sc)}px; }}"
@@ -4100,7 +4135,8 @@ class MediaPage(QWidget):
 
         badge_bg = pal.pill_active_css if self._playing else pal.pill_bg_css
         badge_fg = pal.pill_active_fg_hex if self._playing else pal.text_dim_hex
-        self._src_badge.setText(f"● {self._source.upper()}" if self._playing else "IDLE")
+        badge_txt = f"● {self._source.upper()}" if self._playing else (f"❚❚ {self._source.upper()} · PAUSED" if self._source.lower() != "idle" else "IDLE")
+        self._src_badge.setText(badge_txt)
         self._src_badge.setStyleSheet(
             f"color: {badge_fg}; background: {badge_bg}; border-radius: {round(6 * sc)}px; padding: {round(2 * sc)}px {round(7 * sc)}px;"
         )

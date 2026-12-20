@@ -38,30 +38,26 @@ def get_current_playing_media() -> outcome.ActionResult:
             evidence=f"Retrieved from Spotify window title: '{sp_title}'",
         )
 
-    # Check browser windows with YouTube or media
+    # Check all laptop media sessions (GSMTC + active audio processes)
     try:
-        from actions import windows_uia
+        from actions._windows_media import list_all_media_sessions
 
-        if windows_uia.is_available():
-            wins = windows_uia.list_open_windows()
-            for w in wins:
-                t = w.get("title", "")
-                if "youtube" in t.lower() or "soundcloud" in t.lower() or "vlc" in t.lower():
-                    clean_t = (
-                        t.replace("- YouTube", "")
-                        .replace("- Google Chrome", "")
-                        .replace("- Microsoft Edge", "")
-                        .strip()
-                    )
-                    return outcome.ActionResult(
-                        status=outcome.STATUS_DONE,
-                        action="get_current_playing_media",
-                        success=True,
-                        verified=True,
-                        message=f"Currently playing: '{clean_t}'.",
-                        data={"source": "Browser/Media Player", "title": clean_t},
-                        evidence=f"Detected active media title from window: '{t}'",
-                    )
+        sessions = list_all_media_sessions()
+        if sessions:
+            top = next((s for s in sessions if s.get("playing")), sessions[0])
+            src = str(top.get("source") or "Media")
+            title = str(top.get("title") or src)
+            artist = str(top.get("artist") or "")
+            label = f"{artist} - {title}" if (artist and artist.lower() != src.lower() and artist.lower() not in title.lower()) else title
+            return outcome.ActionResult(
+                status=outcome.STATUS_DONE,
+                action="get_current_playing_media",
+                success=True,
+                verified=True,
+                message=f"Currently playing on {src}: '{label}'.",
+                data={"source": src, "title": label, "sessions": sessions},
+                evidence=f"Detected {len(sessions)} media session(s) on laptop via {top.get('backend', 'gsmtc')}.",
+            )
     except Exception:
         pass
 
@@ -95,43 +91,40 @@ def media_control(parameters: dict = None, player=None, **kwargs) -> str:
         return spotify_control.spotify_control({"action": "search", "query": query, "artist": artist}, player=player)
 
     if action in ("pause", "stop_music", "pause_music"):
-        sp_title = spotify_control.get_spotify_window_title()
-        is_playing = bool(sp_title and not spotify_control.is_spotify_idle_title(sp_title))
-        if not is_playing:
-            current_media = get_current_playing_media()
-            is_playing = bool(current_media.data.get("title"))
+        from actions._windows_media import control_media_session
 
-        if not is_playing:
-            return outcome.done("media_control", action="pause", message="Playback is already paused.")
-
-        if _PYAUTOGUI:
+        ok, _ = control_media_session("pause", app_id=str(p.get("app_id") or ""))
+        if not ok and _PYAUTOGUI:
             pyautogui.press("playpause")
             time.sleep(0.3)
         return outcome.done("media_control", action="pause", message="Playback paused.")
 
     if action in ("resume", "continue_music", "resume_music", "unpause"):
-        sp_title = spotify_control.get_spotify_window_title()
-        is_playing = bool(sp_title and not spotify_control.is_spotify_idle_title(sp_title))
-        if is_playing:
-            return outcome.done("media_control", action="resume", message=f"Playback is already active ('{sp_title}').")
+        from actions._windows_media import control_media_session
 
-        if _PYAUTOGUI:
+        ok, _ = control_media_session("resume", app_id=str(p.get("app_id") or ""))
+        if not ok and _PYAUTOGUI:
             pyautogui.press("playpause")
             time.sleep(0.3)
         return outcome.done("media_control", action="resume", message="Playback resumed.")
 
     if action in ("next", "skip", "next_track", "skip_track"):
-        if _PYAUTOGUI:
+        from actions._windows_media import control_media_session
+
+        ok, _ = control_media_session("next", app_id=str(p.get("app_id") or ""))
+        if not ok and _PYAUTOGUI:
             pyautogui.press("nexttrack")
-            time.sleep(0.5)
-        # Check title after
+        time.sleep(0.3)
         info = get_current_playing_media()
         return outcome.done("media_control", action="next", message=f"Skipped to next track ({info.message}).")
 
     if action in ("previous", "prev", "previous_track", "back"):
-        if _PYAUTOGUI:
+        from actions._windows_media import control_media_session
+
+        ok, _ = control_media_session("previous", app_id=str(p.get("app_id") or ""))
+        if not ok and _PYAUTOGUI:
             pyautogui.press("prevtrack")
-            time.sleep(0.5)
+        time.sleep(0.3)
         info = get_current_playing_media()
         return outcome.done("media_control", action="previous", message=f"Returned to previous track ({info.message}).")
 

@@ -889,6 +889,12 @@ class MainWindow(
                     except Exception:
                         pass
         try:
+            wm = sys.modules.get("actions._windows_media")
+            if wm is not None and hasattr(wm, "shutdown_worker"):
+                wm.shutdown_worker()
+        except Exception:
+            pass
+        try:
             from core import platform_hooks
 
             platform_hooks.call_hook("shutdown_jarvis")
