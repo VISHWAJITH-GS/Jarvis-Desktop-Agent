@@ -110,6 +110,11 @@ class MainWindow(
     _show_clock_sig = pyqtSignal(int, str)  # (duration_sec, style)
     _show_timer_sig = pyqtSignal(float, str)  # (duration_sec, label)
     _hide_center_sig = pyqtSignal()  # Restore Arc Reactor animation
+    _notch_state_sig = pyqtSignal(str)  # Thread-safe notch state update
+    _notch_alert_sig = pyqtSignal(str, str, str)  # (title, message, kind)
+    _notch_transcript_sig = pyqtSignal(str)  # Thread-safe notch transcript line
+    _notch_visemes_sig = pyqtSignal(object, float, float)  # (frames, hop, at)
+    _notch_audio_sig = pyqtSignal(float)  # Thread-safe audio level for notch bars
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -295,8 +300,10 @@ class MainWindow(
         # 2. Search display popping up from left edge
         self.left_search_dock = LeftSearchDock(self)
 
-        # Arc Reactor minimize tracking
+        # Arc Reactor / Notch minimize tracking
         self._is_minimized_top = False
+        self._notch = None
+        self._notch_active = False
         self._normal_geom = self.geometry()
         self._active_corner = "BR"
 
@@ -473,13 +480,94 @@ class MainWindow(
             self.bottom_chat_dock.close()
         if hasattr(self, "left_search_dock"):
             self.left_search_dock.close()
+        if getattr(self, "_notch", None) is not None:
+            try:
+                self._notch.hide_notch()
+                self._notch.close()
+                self._notch.deleteLater()
+            except Exception:
+                pass
+            self._notch = None
         super().closeEvent(event)
+
+    def _get_mini_style(self) -> str:
+        try:
+            from memory.config_manager import get_mini_style
+            return get_mini_style()
+        except Exception:
+            return "notch"
+
+    def _ensure_notch(self):
+        """Lazy-import gui/notch.py and create NotchWidget only when mini_style != 'orb'."""
+        if getattr(self, "_notch", None) is None:
+            from gui.notch import NotchWidget
+
+            style = self._get_mini_style()
+            if style == "orb":
+                style = "notch"
+            notch = NotchWidget(
+                main_win=self,
+                style=style,
+                assistant_name=getattr(self, "_assistant_name", "JARVIS"),
+            )
+            notch.restore_requested.connect(lambda: self.toggle_minimize_top(False))
+            notch.mute_toggled.connect(self._toggle_mute)
+            notch.sleep_wake_requested.connect(self._tap_wake_manual)
+            notch.stop_requested.connect(self._do_interrupt)
+            notch.confirm_answered.connect(self._on_confirm_answered)
+            self._notch = notch
+        return self._notch
+
+    def _restore_from_notch(self) -> None:
+        """Hide the notch and restore MainWindow to its previous normal geometry."""
+        screen = QApplication.primaryScreen().availableGeometry()
+        target = getattr(self, "_normal_geometry", None) or getattr(self, "_normal_geom", None)
+        if not target or target.width() < 380 or target.height() < 480:
+            init_x = max(screen.left() + 20, screen.right() - 420 - 24)
+            init_y = max(screen.top() + 20, screen.bottom() - 580 - 24)
+            target = QRect(init_x, init_y, 420, 580)
+            self._normal_geometry = target
+            self._normal_geom = target
+
+        if getattr(self, "_notch", None) is not None:
+            self._notch.hide_notch()
+
+        self._notch_active = False
+        self._is_minimized_top = False
+
+        if hasattr(self, "_hud_mini_btn"):
+            self._hud_mini_btn.setText("MINI")
+            self._hud_mini_btn.setToolTip("Minimize JARVIS to Notch / Mini mode")
+
+        if hasattr(self, "hud"):
+            self.hud.set_mini_mode(False)
+            if hasattr(self.hud, "set_paint_paused"):
+                self.hud.set_paint_paused(False)
+        if hasattr(self, "hud_ctrl_bar"):
+            self.hud_ctrl_bar.setVisible(True)
+        if hasattr(self, "_hud_cam_stack"):
+            self._hud_cam_stack.setVisible(True)
+
+        self.setMinimumSize(420, 580)
+        self.setMaximumSize(16777215, 16777215)
+        if hasattr(self, "hud_box"):
+            self.hud_box.setMinimumWidth(380)
+            self.hud_box.setMaximumWidth(16777215)
+            self.hud_box.setFixedWidth(420)
+        self.setGeometry(target)
+        self.showNormal()
+        self.raise_()
+        if hasattr(self, "hud"):
+            self.hud._update_conversation_geometry()
+            self.hud.update()
+        self.update()
 
     def toggle_minimize_top(self, mini: bool | None = None):
         """
-        Minimizes ONLY the circular Arc Reactor element to the left-bottom of the screen
-        into a small favicon-sized floating orb, or restores it back to normal position.
-        Triggered by clicking the Arc Reactor or the ◀ MINI button.
+        Minimizes JARVIS to either Notch/Dynamic Island mode (default) or the
+        legacy 58x58 Arc Reactor orb at bottom-left (`mini_style == 'orb'`),
+        or restores it back to normal position.
+        Triggered by clicking the Arc Reactor, the MINI button, or the notch.
         """
         screen = QApplication.primaryScreen().availableGeometry()
         MINI_SIZE = 58  # Favicon-sized circular orb
@@ -487,7 +575,10 @@ class MainWindow(
         entering_mini = not getattr(self, "_is_minimized_top", False) if mini is None else bool(mini)
 
         if not entering_mini:
-            # ── Restore to normal position at bottom-right ──
+            if getattr(self, "_notch_active", False):
+                self._restore_from_notch()
+                return
+            # ── Restore from orb to normal position at bottom-right ──
             target = getattr(self, "_normal_geometry", None) or getattr(self, "_normal_geom", None)
             if not target or target.width() < 380 or target.height() < 480:
                 init_x = max(screen.left() + 20, screen.right() - 420 - 24)
@@ -554,6 +645,23 @@ class MainWindow(
                 init_y = max(screen.top() + 20, screen.bottom() - 580 - 24)
                 self._normal_geometry = QRect(init_x, init_y, 420, 580)
                 self._normal_geom = self._normal_geometry
+
+            mini_style = self._get_mini_style()
+            if mini_style != "orb":
+                notch = self._ensure_notch()
+                notch.set_style(mini_style)
+                notch.set_muted(bool(getattr(self, "_muted", False)))
+                notch.set_state(getattr(self.hud, "state", "LISTENING"))
+                last_txt = (getattr(self.hud, "reply_text", "") or getattr(self.hud, "user_text", "") or "").strip()
+                if last_txt:
+                    notch.set_transcript(last_txt)
+                if hasattr(self.hud, "set_paint_paused"):
+                    self.hud.set_paint_paused(True)
+                self._is_minimized_top = True
+                self._notch_active = True
+                self.hide()
+                notch.show_collapsed()
+                return
 
             self.hud.set_mini_mode(True)
             if hasattr(self, "hud_ctrl_bar"):

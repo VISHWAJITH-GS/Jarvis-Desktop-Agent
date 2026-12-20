@@ -761,6 +761,27 @@ def save_hud_style(style: str) -> None:
     _save_flag("hud_style", s if s in HUD_STYLES else "face")
 
 
+MINI_STYLES = ("orb", "notch", "island")
+DEFAULT_MINI_STYLE = "notch"
+
+
+def get_mini_style() -> str:
+    """Which minimized appearance JARVIS uses: 'notch', 'island', or 'orb'.
+
+    Uses the mtime-cached config loader so edits take effect immediately
+    without restarting JARVIS.
+    """
+    v = str(load_api_keys().get("mini_style", DEFAULT_MINI_STYLE)).strip().lower()
+    return v if v in MINI_STYLES else DEFAULT_MINI_STYLE
+
+
+def save_mini_style(style: str) -> str:
+    s = str(style or "").strip().lower()
+    norm = s if s in MINI_STYLES else DEFAULT_MINI_STYLE
+    _save_flag("mini_style", norm)
+    return norm
+
+
 def get_ui_scale() -> float:
     """How much larger than designed the whole interface is drawn, or 0 for
     'work it out from the screen'.

@@ -335,12 +335,22 @@ class HudCanvas(QWidget):
             for k in range(72)
         )
 
+        self._paint_paused = False
         self._fps_interval = 16
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
         self._tmr.start(self._fps_interval)
 
+    def set_paint_paused(self, paused: bool) -> None:
+        """Pause or resume the HUD/avatar animation paint timer to save CPU when hidden."""
+        self._paint_paused = bool(paused)
+        self._update_timer_interval()
+
     def _update_timer_interval(self):
+        if getattr(self, "_paint_paused", False):
+            if self._tmr.isActive():
+                self._tmr.stop()
+            return
         w = self.window()
         is_hidden_or_min = not self.isVisible() or (w is not None and w.isMinimized())
         if is_hidden_or_min:
@@ -359,6 +369,8 @@ class HudCanvas(QWidget):
         if getattr(self, "_fps_interval", 16) != target_ms:
             self._fps_interval = target_ms
             self._tmr.setInterval(target_ms)
+        if not self._tmr.isActive():
+            self._tmr.start(target_ms)
 
     def on_state_changed(self, new_state: str):
         """Immediately update state, reset phase, and transition colors smoothly."""
