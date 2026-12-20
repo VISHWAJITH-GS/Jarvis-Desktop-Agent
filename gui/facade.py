@@ -384,6 +384,8 @@ class JarvisUI:
         GIL, so no signal/lock is needed for this cosmetic value."""
         try:
             self._win.hud.set_audio_level(level)
+            if getattr(self._win, "_notch_active", False):
+                self._win._notch_audio_sig.emit(float(level))
         except Exception:
             pass
 
@@ -417,6 +419,8 @@ class JarvisUI:
         sound, not the time of the call. See HudCanvas.push_visemes()."""
         try:
             self._win.hud.push_visemes(frames, hop, at)
+            if getattr(self._win, "_notch_active", False) and frames:
+                self._win._notch_visemes_sig.emit(list(frames), float(hop), float(at))
         except Exception:
             pass
 
@@ -433,6 +437,33 @@ class JarvisUI:
             if not self._is_alive():
                 return
             self._win._state_sig.emit(state)
+        except (RuntimeError, AttributeError):
+            pass
+
+    def notch_set_state(self, state: str) -> None:
+        """Thread-safe: update the Notch/Island state dot and animation."""
+        try:
+            if not self._is_alive():
+                return
+            self._win._notch_state_sig.emit(str(state or ""))
+        except (RuntimeError, AttributeError):
+            pass
+
+    def notch_alert(self, title: str, message: str, kind: str = "alert") -> None:
+        """Thread-safe: proactively expand the Notch/Island with an alert."""
+        try:
+            if not self._is_alive():
+                return
+            self._win._notch_alert_sig.emit(str(title or ""), str(message or ""), str(kind or "alert"))
+        except (RuntimeError, AttributeError):
+            pass
+
+    def notch_set_transcript(self, text: str) -> None:
+        """Thread-safe: update the Notch/Island last transcript line."""
+        try:
+            if not self._is_alive():
+                return
+            self._win._notch_transcript_sig.emit(str(text or ""))
         except (RuntimeError, AttributeError):
             pass
 

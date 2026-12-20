@@ -257,6 +257,8 @@ class WindowControlsMixin:
         if not hasattr(self, '_wake_btn'):
             return
         st = self._wake_state()
+        if getattr(self, "_notch", None) is not None:
+            self._notch.set_awake(bool(st.get("awake", True)))
         _on = f"""
             QPushButton {{ background: #001a08; color: {C.GREEN};
                 border: 1px solid {C.GREEN_D}; border-radius: 3px;
@@ -603,6 +605,8 @@ class WindowControlsMixin:
         old = current_palette()
         if apply_ui_accent(hex_color):
             retheme_all_widgets(old, current_palette())
+            if getattr(self, "_notch", None) is not None:
+                self._notch.retheme()
 
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
                            voice: str = ""):
@@ -624,6 +628,8 @@ class WindowControlsMixin:
             if apply_ui_accent(ui_color):
                 # Live-paint the whole interface (panels, buttons, borders, HUD)
                 retheme_all_widgets(old, current_palette())
+                if getattr(self, "_notch", None) is not None:
+                    self._notch.retheme()
                 color_changed = old["PRI"] != C.PRI
 
         # Voice change → persist and, if it actually changed, rebuild the Live
@@ -1006,6 +1012,8 @@ class WindowControlsMixin:
         self._apply_state(target)
         if hasattr(self, "_wake_btn"):
             self._refresh_wake_btns()
+        if getattr(self, "_notch", None) is not None:
+            self._notch.set_muted(muted)
 
     def _set_muted(self, muted: bool, note: str = ""):
         muted = bool(muted)
@@ -1014,6 +1022,8 @@ class WindowControlsMixin:
         self._muted = muted
         self.hud.muted = muted
         self._style_mute_btn()
+        if getattr(self, "_notch", None) is not None:
+            self._notch.set_muted(muted)
         if muted:
             self._apply_state("MUTED")
             self._log.append_log("SYS: Microphone muted." + (f" {note}" if note else ""))
@@ -1084,6 +1094,8 @@ class WindowControlsMixin:
         if hasattr(self.hud, "on_state_changed"):
             self.hud.on_state_changed(state)
         self.hud.update()
+        if getattr(self, "_notch", None) is not None:
+            self._notch.set_state(state)
         try:
             from core.telemetry_service import get_event_bus
             st_clean = str(state or "IDLE").upper()

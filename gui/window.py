@@ -365,6 +365,32 @@ class MainWindow(
         self._show_clock_sig.connect(lambda dur, sty: self.hud.show_clock(dur, sty))
         self._show_timer_sig.connect(lambda dur, lbl: self.hud.show_timer(dur, lbl))
         self._hide_center_sig.connect(self.hud.hide_center_overlay)
+        self._notch_state_sig.connect(self._on_notch_state)
+        self._notch_alert_sig.connect(self._on_notch_alert)
+        self._notch_transcript_sig.connect(self._on_notch_transcript)
+        self._notch_visemes_sig.connect(self._on_notch_visemes)
+        self._notch_audio_sig.connect(self._on_notch_audio)
+        self._bus_session_state_cb = None
+        try:
+            from ui.event_bus import get_ui_event_bus
+
+            def _on_bus_state(data):
+                if getattr(self, "_is_closed", False):
+                    return
+                if isinstance(data, dict):
+                    st = str(data.get("to") or data.get("state") or "")
+                else:
+                    st = str(data or "")
+                if st:
+                    try:
+                        self._notch_state_sig.emit(st)
+                    except RuntimeError:
+                        pass
+
+            self._bus_session_state_cb = _on_bus_state
+            get_ui_event_bus().subscribe("session.state", _on_bus_state)
+        except Exception:
+            pass
         try:
             from core.telemetry_service import get_telemetry_service, get_event_bus
             self._telemetry_svc = get_telemetry_service()
@@ -480,6 +506,13 @@ class MainWindow(
             self.bottom_chat_dock.close()
         if hasattr(self, "left_search_dock"):
             self.left_search_dock.close()
+        if getattr(self, "_bus_session_state_cb", None) is not None:
+            try:
+                from ui.event_bus import get_ui_event_bus
+                get_ui_event_bus().unsubscribe("session.state", self._bus_session_state_cb)
+            except Exception:
+                pass
+            self._bus_session_state_cb = None
         if getattr(self, "_notch", None) is not None:
             try:
                 self._notch.hide_notch()
@@ -489,6 +522,30 @@ class MainWindow(
                 pass
             self._notch = None
         super().closeEvent(event)
+
+    def _on_notch_state(self, state: str) -> None:
+        st = str(state or "").strip()
+        if not st:
+            return
+        if getattr(self, "_notch", None) is not None:
+            self._notch.set_state(st)
+
+    def _on_notch_alert(self, title: str, message: str, kind: str = "alert") -> None:
+        if getattr(self, "_notch_active", False):
+            notch = self._ensure_notch()
+            notch.show_alert(title, message, kind=kind)
+
+    def _on_notch_transcript(self, text: str) -> None:
+        if getattr(self, "_notch", None) is not None:
+            self._notch.set_transcript(text)
+
+    def _on_notch_visemes(self, frames, hop: float, at: float) -> None:
+        if getattr(self, "_notch", None) is not None and getattr(self, "_notch_active", False):
+            self._notch.push_visemes(frames, hop, at)
+
+    def _on_notch_audio(self, level: float) -> None:
+        if getattr(self, "_notch", None) is not None and getattr(self, "_notch_active", False):
+            self._notch.set_audio_level(level)
 
     def _get_mini_style(self) -> str:
         try:
@@ -1046,10 +1103,16 @@ class MainWindow(
             self.bottom_chat_dock._dock_log.append_log(text)
         asst = getattr(self, "_assistant_name", "JARVIS").upper()
         if text.startswith("You: "):
-            self.hud.set_user_text(text[5:].strip())
+            clean_u = text[5:].strip()
+            self.hud.set_user_text(clean_u)
+            if getattr(self, "_notch", None) is not None and clean_u:
+                self._notch.set_transcript(f"You: {clean_u}")
         elif text.startswith(f"{asst}: ") or text.startswith("JARVIS: "):
             idx = text.find(": ")
-            self.hud.set_reply_text(text[idx + 2 :].strip())
+            clean_r = text[idx + 2 :].strip()
+            self.hud.set_reply_text(clean_r)
+            if getattr(self, "_notch", None) is not None and clean_r:
+                self._notch.set_transcript(clean_r)
         elif any(text.startswith(p) for p in ("SYS: ", "ACT: ", "TOOL: ", "ERR: ")):
             parts = text.split(":", 1)
             if len(parts) > 1:
@@ -1060,10 +1123,14 @@ class MainWindow(
     def _on_stream_user(self, text: str):
         if hasattr(self, "hud") and hasattr(self.hud, "stream_user_text"):
             self.hud.stream_user_text(text)
+        if getattr(self, "_notch", None) is not None and str(text or "").strip():
+            self._notch.set_transcript(f"You: {str(text).strip()}")
 
     def _on_stream_reply(self, text: str):
         if hasattr(self, "hud") and hasattr(self.hud, "stream_reply_text"):
             self.hud.stream_reply_text(text)
+        if getattr(self, "_notch", None) is not None and str(text or "").strip():
+            self._notch.set_transcript(str(text).strip())
 
     def mousePressEvent(self, e):
         if self._handle_mouse_press(e):
