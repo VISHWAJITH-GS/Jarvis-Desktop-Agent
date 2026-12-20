@@ -426,8 +426,9 @@ def format_visual_content_html(raw_text: str) -> str:
 
 class ScreenGlowOverlay(QWidget):
     """
-    Full-screen transparent HUD overlay that illuminates a glowing red border around
-    the edges of the screen whenever JARVIS observes or captures the display.
+    Full-screen transparent HUD overlay that illuminates glowing red edges
+    emanating from both sides of the top-center Notch and meeting at bottom-center
+    whenever JARVIS observes or captures the display.
     """
 
     def __init__(self, parent=None):
@@ -443,6 +444,15 @@ class ScreenGlowOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
 
         self._glow_alpha = 0
+        self._trace_progress = 0.0
+        self._trace_start_t = 0.0
+        self._trace_duration_s = 0.55
+        self._notch_half_w = 90.0
+
+        self._trace_timer = QTimer(self)
+        self._trace_timer.setInterval(16)
+        self._trace_timer.timeout.connect(self._on_trace_tick)
+
         self._fade_timer = QTimer(self)
         self._fade_timer.timeout.connect(self._on_fade_step)
         self._auto_hide_timer = QTimer(self)
@@ -451,72 +461,156 @@ class ScreenGlowOverlay(QWidget):
 
         self.reposition()
 
-    def reposition(self):
-        screen = QApplication.primaryScreen().geometry()
-        self.setGeometry(screen)
+    def reposition(self, target_screen=None, notch_half_w: float | None = None):
+        scr = target_screen or QApplication.primaryScreen()
+        if scr is not None:
+            self.setGeometry(scr.geometry())
+        if notch_half_w is not None:
+            self._notch_half_w = max(20.0, float(notch_half_w))
 
-    def trigger_glow(self, duration_ms: int = 2500):
-        """Trigger glowing red screen edges for duration_ms."""
-        self.reposition()
+    def trigger_glow(self, duration_ms: int = 2500, target_screen=None, notch_half_w: float | None = None):
+        """Trigger animated red edge beams from both sides of the Notch to bottom-center."""
+        self.reposition(target_screen=target_screen, notch_half_w=notch_half_w)
         self._glow_alpha = 255
+        self._trace_progress = 0.0
+        self._trace_start_t = time.monotonic()
         self.show()
         self.raise_()
         self.update()
         self._fade_timer.stop()
-        self._auto_hide_timer.start(duration_ms)
+        self._trace_timer.start()
+        self._auto_hide_timer.start(max(600, int(duration_ms)))
 
     def hide_glow(self):
+        self._trace_timer.stop()
         self._fade_timer.start(30)
+
+    def _on_trace_tick(self):
+        el = time.monotonic() - self._trace_start_t
+        raw = min(1.0, max(0.0, el / max(0.1, self._trace_duration_s)))
+        self._trace_progress = 1.0 - (1.0 - raw) ** 3
+        if raw >= 1.0:
+            self._trace_timer.stop()
+        self.update()
 
     def _on_fade_step(self):
         self._glow_alpha = max(0, self._glow_alpha - 25)
         if self._glow_alpha <= 0:
             self._fade_timer.stop()
+            self._trace_timer.stop()
             self.hide()
         self.update()
+
+    @staticmethod
+    def _slice_polyline(pts: list[tuple[float, float]], target_dist: float) -> list[tuple[float, float]]:
+        if not pts:
+            return []
+        out = [pts[0]]
+        rem = max(0.0, float(target_dist))
+        for i in range(1, len(pts)):
+            x0, y0 = pts[i - 1]
+            x1, y1 = pts[i]
+            seg = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
+            if seg <= 1e-6:
+                continue
+            if rem >= seg:
+                out.append((x1, y1))
+                rem -= seg
+            else:
+                u = rem / seg
+                out.append((x0 + (x1 - x0) * u, y0 + (y1 - y0) * u))
+                break
+        return out
+
+    @staticmethod
+    def _polyline_length(pts: list[tuple[float, float]]) -> float:
+        tot = 0.0
+        for i in range(1, len(pts)):
+            dx = pts[i][0] - pts[i - 1][0]
+            dy = pts[i][1] - pts[i - 1][1]
+            tot += (dx * dx + dy * dy) ** 0.5
+        return tot
 
     def paintEvent(self, event):
         if not self.isVisible() or self._glow_alpha <= 0:
             return
 
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        if not painter.isActive():
+            return
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            w = float(self.width())
+            h = float(self.height())
+            if w <= 20 or h <= 20:
+                return
+            alpha = self._glow_alpha
+            cx = w * 0.5
+            start_off = min(self._notch_half_w, w * 0.30)
 
-        w = self.width()
-        h = self.height()
-        alpha = self._glow_alpha
+            # Symmetric beams starting at both sides of top-center notch and meeting at bottom center
+            left_full = [
+                (cx - start_off, 1.0),
+                (1.0, 1.0),
+                (1.0, h - 2.0),
+                (cx, h - 2.0),
+            ]
+            right_full = [
+                (cx + start_off, 1.0),
+                (w - 2.0, 1.0),
+                (w - 2.0, h - 2.0),
+                (cx, h - 2.0),
+            ]
 
-        # Draw multi-layered glowing border from outer boundary inward
-        layers = [
-            (0, 3, QColor(255, 23, 68, min(255, int(alpha * 1.0)))),  # crisp core border
-            (3, 3, QColor(255, 23, 68, min(255, int(alpha * 0.70)))),  # intense inner glow
-            (6, 4, QColor(255, 23, 68, min(255, int(alpha * 0.40)))),  # soft halo
-            (10, 6, QColor(255, 23, 68, min(255, int(alpha * 0.18)))),  # diffused atmospheric glow
-            (16, 8, QColor(255, 23, 68, min(255, int(alpha * 0.08)))),  # outermost ambient glow
-        ]
+            branch_len = self._polyline_length(left_full)
+            prog = max(0.04, min(1.0, self._trace_progress if self._trace_progress > 0.0 else 1.0))
+            traced_dist = branch_len * prog
+            left_pts = self._slice_polyline(left_full, traced_dist)
+            right_pts = self._slice_polyline(right_full, traced_dist)
 
-        for offset, stroke, color in layers:
-            pen = QPen(color, stroke)
-            painter.setPen(pen)
+            paths = []
+            tips = []
+            for pts in (left_pts, right_pts):
+                if len(pts) >= 2:
+                    pth = QPainterPath()
+                    pth.moveTo(pts[0][0], pts[0][1])
+                    for px, py in pts[1:]:
+                        pth.lineTo(px, py)
+                    paths.append(pth)
+                    tips.append(pts[-1])
+
+            layers = [
+                (16.0, int(alpha * 0.10)),
+                (10.0, int(alpha * 0.22)),
+                (6.0, int(alpha * 0.45)),
+                (3.0, int(alpha * 0.85)),
+            ]
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(offset, offset, w - 2 * offset - 1, h - 2 * offset - 1)
+            for stroke, la in layers:
+                pen = QPen(
+                    QColor(255, 23, 68, min(255, la)),
+                    stroke,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+                painter.setPen(pen)
+                for pth in paths:
+                    painter.drawPath(pth)
 
-        # Top-center cybernetic HUD indicator pill
-        pill_w = 260
-        pill_h = 24
-        px = (w - pill_w) // 2
-        py = 6
-
-        # Draw pill background
-        painter.setPen(QPen(QColor(255, 23, 68, min(255, int(alpha * 0.85))), 1))
-        painter.setBrush(QColor(18, 3, 6, min(240, int(alpha * 0.95))))
-        painter.drawRoundedRect(px, py, pill_w, pill_h, 4, 4)
-
-        # Draw indicator text
-        painter.setPen(QColor(255, 255, 255, alpha))
-        painter.setFont(QFont("Montserrat", 8, QFont.Weight.Bold))
-        painter.drawText(px, py, pill_w, pill_h, Qt.AlignmentFlag.AlignCenter, "◉ VISION ACTIVE  -  DISPLAY")
-        painter.end()
+            # Bright leading sparks along edges; converge flash at bottom-center when met
+            for tx, ty in tips:
+                rad = 26.0 if prog >= 0.94 else 18.0
+                rg = QRadialGradient(tx, ty, rad)
+                rg.setColorAt(0.0, QColor(255, 230, 235, min(255, alpha)))
+                rg.setColorAt(0.35, QColor(255, 23, 68, min(255, int(alpha * 0.85))))
+                rg.setColorAt(1.0, QColor(255, 23, 68, 0))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(rg)
+                painter.drawEllipse(int(tx - rad), int(ty - rad), int(rad * 2), int(rad * 2))
+        finally:
+            if painter.isActive():
+                painter.end()
 
 
 class LeftSearchDock(_FramelessWindowResizeMixin, QWidget):

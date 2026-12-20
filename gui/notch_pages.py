@@ -94,11 +94,11 @@ def open_url_in_allowed_browser(url: str) -> tuple[bool, str]:
     except Exception:
         pass
 
-    # 1. Try ProviderManager (handles Ego & CDP Chrome safely, explicitly blocks Edge)
+    # 1. Try BrowserProviderManager (handles Ego & CDP Chrome safely, explicitly blocks Edge)
     try:
-        from actions.browser.provider_manager import ProviderManager
+        from actions.browser.provider_manager import BrowserProviderManager
 
-        pm = ProviderManager.get_instance()
+        pm = BrowserProviderManager.get_instance()
         res = pm.open_url(target, new_tab=True, foreground=True, timeout=4.0)
         if getattr(res, "success", False):
             return (True, target)
@@ -351,10 +351,11 @@ class _ClickableCard(QFrame):
 
 
 class HomePage(QWidget):
-    """3-card Home overview matching Home.png (Screen Time, System, Focus)."""
+    """Home overview: 12h clock (top-left), CPU & RAM (top-right), Screen Time & Focus cards, and bottom JARVIS chat input."""
 
     navigate_requested = pyqtSignal(str)
     focus_toggle_requested = pyqtSignal()
+    chat_submitted = pyqtSignal(str)
     _data_sig = pyqtSignal(object)
 
     def __init__(self, focus_ctrl: FocusController, scale: float = 1.0, parent: Optional[QWidget] = None):
@@ -378,103 +379,151 @@ class HomePage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(round(6 * sc))
         ic = QLabel()
-        ic.setFixedSize(round(14 * sc), round(14 * sc))
+        ic.setFixedSize(round(13 * sc), round(13 * sc))
         ic.setProperty("icon_name", icon_name)
         row.addWidget(ic)
         lbl = QLabel(title.upper())
-        lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc)), QFont.Weight.DemiBold))
+        lbl.setFont(QFont("Montserrat", max(7, round(8.0 * sc)), QFont.Weight.DemiBold))
         row.addWidget(lbl, stretch=1)
         return (row, ic, lbl)
 
     def _build_ui(self) -> None:
         sc = self._sc
-        root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(round(10 * sc))
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(round(7 * sc))
 
-        # ── Card 1: Screen Time
-        self._st_card = _ClickableCard(sc)
-        self._st_card.clicked.connect(lambda: self.navigate_requested.emit("screen_time"))
-        st_l = QVBoxLayout(self._st_card)
-        st_l.setContentsMargins(round(12 * sc), round(10 * sc), round(12 * sc), round(10 * sc))
-        st_l.setSpacing(round(6 * sc))
+        # ── Top Row: 12h Local Time (left) + CPU/RAM usage in top-right corner
+        top_row = QHBoxLayout()
+        top_row.setSpacing(round(10 * sc))
 
-        st_hdr, self._st_ic, self._st_hdr_lbl = self._card_header("screen_time", "Screen Time")
-        st_l.addLayout(st_hdr)
+        time_col = QVBoxLayout()
+        time_col.setSpacing(round(1 * sc))
+        self._clock_lbl = QLabel(self._format_12h_now())
+        self._clock_lbl.setFont(QFont("Montserrat", max(14, round(20 * sc)), QFont.Weight.Bold))
+        time_col.addWidget(self._clock_lbl)
 
-        self._st_total_lbl = QLabel("0m")
-        self._st_total_lbl.setFont(QFont("Montserrat", max(14, round(21 * sc)), QFont.Weight.Bold))
-        st_l.addWidget(self._st_total_lbl)
+        self._reply_lbl = QLabel("Ready to assist")
+        self._reply_lbl.setFont(QFont("Montserrat", max(7, round(8.2 * sc))))
+        time_col.addWidget(self._reply_lbl)
+        top_row.addLayout(time_col, stretch=1)
 
-        app_row = QHBoxLayout()
-        app_row.setSpacing(round(6 * sc))
-        self._st_app_badge = QLabel("A")
-        self._st_app_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._st_app_badge.setFixedSize(round(16 * sc), round(16 * sc))
-        self._st_app_badge.setFont(QFont("Montserrat", max(6, round(7.5 * sc)), QFont.Weight.Bold))
-        app_row.addWidget(self._st_app_badge)
-        self._st_top_app_lbl = QLabel("Collecting activity…")
-        self._st_top_app_lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
-        app_row.addWidget(self._st_top_app_lbl, stretch=1)
-        st_l.addLayout(app_row)
-
-        self._st_chart = MiniWeekBarChart(scale=sc, show_labels=False)
-        self._st_chart.setFixedHeight(round(36 * sc))
-        st_l.addWidget(self._st_chart)
-        root.addWidget(self._st_card, stretch=1)
-
-        # ── Card 2: System
+        # Compact CPU & RAM pill in the right top corner
         self._sys_card = _ClickableCard(sc)
         self._sys_card.clicked.connect(lambda: self.navigate_requested.emit("system"))
-        sy_l = QVBoxLayout(self._sys_card)
-        sy_l.setContentsMargins(round(12 * sc), round(10 * sc), round(12 * sc), round(10 * sc))
-        sy_l.setSpacing(round(6 * sc))
+        sy_l = QHBoxLayout(self._sys_card)
+        sy_l.setContentsMargins(round(8 * sc), round(4 * sc), round(8 * sc), round(4 * sc))
+        sy_l.setSpacing(round(8 * sc))
+        self._sys_cpu_ring = RingGauge("CPU", "--%", scale=sc * 0.85, stroke_px=3.4, value_font_px=7.8)
+        self._sys_ram_ring = RingGauge("RAM", "--%", scale=sc * 0.85, stroke_px=3.4, value_font_px=7.8)
+        for rg in (self._sys_cpu_ring, self._sys_ram_ring):
+            rg.setFixedSize(round(40 * sc), round(44 * sc))
+            sy_l.addWidget(rg)
+        top_row.addWidget(self._sys_card, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        outer.addLayout(top_row)
 
-        sy_hdr, self._sy_ic, self._sy_hdr_lbl = self._card_header("settings", "System")
-        sy_l.addLayout(sy_hdr)
-        sy_l.addStretch(1)
+        # ── Middle Row: Screen Time + Focus cards
+        cards_row = QHBoxLayout()
+        cards_row.setSpacing(round(9 * sc))
 
-        rings_row = QHBoxLayout()
-        rings_row.setSpacing(round(4 * sc))
-        self._sys_cpu_ring = RingGauge("CPU", "--%", scale=sc, stroke_px=3.6, value_font_px=8.2)
-        self._sys_ram_ring = RingGauge("RAM", "--%", scale=sc, stroke_px=3.6, value_font_px=8.2)
-        self._sys_disk_ring = RingGauge("DISK", "--%", scale=sc, stroke_px=3.6, value_font_px=8.2)
-        for rg in (self._sys_cpu_ring, self._sys_ram_ring, self._sys_disk_ring):
-            rg.setFixedSize(round(50 * sc), round(66 * sc))
-            rings_row.addWidget(rg)
-        sy_l.addLayout(rings_row)
-        sy_l.addStretch(1)
-        root.addWidget(self._sys_card, stretch=1)
+        # Card 1: Screen Time
+        self._st_card = _ClickableCard(sc)
+        self._st_card.clicked.connect(lambda: self.navigate_requested.emit("screen_time"))
+        st_l = QHBoxLayout(self._st_card)
+        st_l.setContentsMargins(round(11 * sc), round(8 * sc), round(11 * sc), round(8 * sc))
+        st_l.setSpacing(round(8 * sc))
 
-        # ── Card 3: Focus
+        st_left = QVBoxLayout()
+        st_left.setSpacing(round(3 * sc))
+        st_hdr, self._st_ic, self._st_hdr_lbl = self._card_header("screen_time", "Screen Time")
+        st_left.addLayout(st_hdr)
+
+        self._st_total_lbl = QLabel("0m")
+        self._st_total_lbl.setFont(QFont("Montserrat", max(13, round(17 * sc)), QFont.Weight.Bold))
+        st_left.addWidget(self._st_total_lbl)
+
+        app_row = QHBoxLayout()
+        app_row.setSpacing(round(5 * sc))
+        self._st_app_badge = QLabel("A")
+        self._st_app_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._st_app_badge.setFixedSize(round(15 * sc), round(15 * sc))
+        self._st_app_badge.setFont(QFont("Montserrat", max(6, round(7.0 * sc)), QFont.Weight.Bold))
+        app_row.addWidget(self._st_app_badge)
+        self._st_top_app_lbl = QLabel("Collecting…")
+        self._st_top_app_lbl.setFont(QFont("Montserrat", max(7, round(8.0 * sc))))
+        app_row.addWidget(self._st_top_app_lbl, stretch=1)
+        st_left.addLayout(app_row)
+        st_l.addLayout(st_left, stretch=1)
+
+        self._st_chart = MiniWeekBarChart(scale=sc, show_labels=False)
+        self._st_chart.setFixedSize(round(78 * sc), round(46 * sc))
+        st_l.addWidget(self._st_chart, alignment=Qt.AlignmentFlag.AlignBottom)
+        cards_row.addWidget(self._st_card, stretch=1)
+
+        # Card 2: Focus
         self._foc_card = _ClickableCard(sc)
         self._foc_card.clicked.connect(lambda: self.navigate_requested.emit("timers"))
         fc_l = QVBoxLayout(self._foc_card)
-        fc_l.setContentsMargins(round(12 * sc), round(10 * sc), round(12 * sc), round(10 * sc))
-        fc_l.setSpacing(round(6 * sc))
+        fc_l.setContentsMargins(round(11 * sc), round(8 * sc), round(11 * sc), round(8 * sc))
+        fc_l.setSpacing(round(4 * sc))
 
         fc_hdr, self._fc_ic, self._fc_hdr_lbl = self._card_header("timers", "Focus")
         fc_l.addLayout(fc_hdr)
-        fc_l.addStretch(1)
 
         mid_row = QHBoxLayout()
         mid_row.setSpacing(round(8 * sc))
         txt_col = QVBoxLayout()
-        txt_col.setSpacing(round(2 * sc))
+        txt_col.setSpacing(round(1 * sc))
         self._foc_time_lbl = QLabel("25:00")
-        self._foc_time_lbl.setFont(QFont("Montserrat", max(14, round(20 * sc)), QFont.Weight.Bold))
+        self._foc_time_lbl.setFont(QFont("Montserrat", max(13, round(17 * sc)), QFont.Weight.Bold))
         txt_col.addWidget(self._foc_time_lbl)
         self._foc_status_lbl = QLabel("Ready")
-        self._foc_status_lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+        self._foc_status_lbl.setFont(QFont("Montserrat", max(7, round(8.0 * sc))))
         txt_col.addWidget(self._foc_status_lbl)
         mid_row.addLayout(txt_col, stretch=1)
 
-        self._foc_btn = _icon_circle_btn(38, sc)
+        self._foc_btn = _icon_circle_btn(34, sc)
         self._foc_btn.clicked.connect(self._on_focus_btn)
         mid_row.addWidget(self._foc_btn)
         fc_l.addLayout(mid_row)
-        fc_l.addStretch(1)
-        root.addWidget(self._foc_card, stretch=1)
+        cards_row.addWidget(self._foc_card, stretch=1)
+        outer.addLayout(cards_row, stretch=1)
+
+        # ── Bottom Row: Chat text box with JARVIS
+        chat_row = QHBoxLayout()
+        chat_row.setSpacing(round(6 * sc))
+        self._chat_input = QLineEdit()
+        self._chat_input.setPlaceholderText("Message JARVIS…")
+        self._chat_input.setFixedHeight(round(28 * sc))
+        self._chat_input.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+        self._chat_input.returnPressed.connect(self._on_chat_submit)
+        chat_row.addWidget(self._chat_input, stretch=1)
+
+        self._btn_chat_send = QPushButton("Send")
+        self._btn_chat_send.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_chat_send.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_chat_send.setFixedHeight(round(28 * sc))
+        self._btn_chat_send.setFont(QFont("Montserrat", max(7, round(8.5 * sc)), QFont.Weight.Bold))
+        self._btn_chat_send.clicked.connect(self._on_chat_submit)
+        chat_row.addWidget(self._btn_chat_send)
+        outer.addLayout(chat_row)
+
+    @staticmethod
+    def _format_12h_now() -> str:
+        return datetime.now().strftime("%I:%M %p").lstrip("0")
+
+    def set_transcript(self, text: str) -> None:
+        clean = " ".join(str(text or "").splitlines()).strip()
+        if clean:
+            self._reply_lbl.setText(clean if len(clean) <= 52 else clean[:51] + "…")
+
+    def _on_chat_submit(self) -> None:
+        txt = (self._chat_input.text() or "").strip()
+        if not txt:
+            return
+        self._chat_input.clear()
+        self.set_transcript(f"You: {txt}")
+        self.chat_submitted.emit(txt)
 
     def _on_focus_btn(self) -> None:
         self._focus.toggle_focus()
@@ -487,17 +536,17 @@ class HomePage(QWidget):
         time_str, status_str, is_running = self._focus.home_status()
         self._foc_time_lbl.setText(time_str)
         self._foc_status_lbl.setText(status_str)
-        isz = round(14 * sc)
+        isz = round(13 * sc)
         icon_name = "pause" if is_running else "play"
         if is_running:
             self._foc_btn.setIcon(get_notch_icon(icon_name, pal.pill_active_fg_hex, size=isz))
             self._foc_btn.setStyleSheet(
-                f"QPushButton {{ background: {pal.pill_active_css}; border: none; border-radius: {round(19 * sc)}px; }}"
+                f"QPushButton {{ background: {pal.pill_active_css}; border: none; border-radius: {round(17 * sc)}px; }}"
             )
         else:
             self._foc_btn.setIcon(get_notch_icon(icon_name, pal.text_hex, size=isz))
             self._foc_btn.setStyleSheet(
-                f"QPushButton {{ background: {pal.pill_bg_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(19 * sc)}px; }}"
+                f"QPushButton {{ background: {pal.pill_bg_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(17 * sc)}px; }}"
                 f"QPushButton:hover {{ border-color: {pal.accent_hex}; }}"
             )
         self._foc_btn.setIconSize(QSize(isz, isz))
@@ -505,12 +554,14 @@ class HomePage(QWidget):
     def _on_tick(self) -> None:
         if not self._active:
             return
+        self._clock_lbl.setText(self._format_12h_now())
         self._sync_focus_card()
         self.refresh_async()
 
     def set_active(self, active: bool) -> None:
         self._active = bool(active)
         if active:
+            self._clock_lbl.setText(self._format_12h_now())
             self._sync_focus_card()
             self.refresh_async()
             if not self._tick.isActive():
@@ -527,17 +578,12 @@ class HomePage(QWidget):
             snap: dict[str, Any] = {}
             try:
                 from gui.base import _metrics
-                import psutil
 
                 m = _metrics.snapshot()
                 snap["cpu"] = float(m.get("cpu", 0.0))
                 snap["mem"] = float(m.get("mem", 0.0))
-                try:
-                    snap["disk"] = float(psutil.disk_usage(os.path.abspath(os.sep)).percent)
-                except Exception:
-                    snap["disk"] = 0.0
             except Exception:
-                snap["cpu"] = snap["mem"] = snap["disk"] = 0.0
+                snap["cpu"] = snap["mem"] = 0.0
 
             try:
                 from services.screen_time import get_screen_time_tracker
@@ -559,10 +605,8 @@ class HomePage(QWidget):
             return
         cpu = max(0.0, min(100.0, float(snap.get("cpu", 0.0))))
         mem = max(0.0, min(100.0, float(snap.get("mem", 0.0))))
-        disk = max(0.0, min(100.0, float(snap.get("disk", 0.0))))
         self._sys_cpu_ring.set_value(cpu / 100.0, f"{cpu:.0f}%", label="CPU")
         self._sys_ram_ring.set_value(mem / 100.0, f"{mem:.0f}%", label="RAM")
-        self._sys_disk_ring.set_value(disk / 100.0, f"{disk:.0f}%", label="DISK")
 
         st = snap.get("st") or {}
         if st:
@@ -571,10 +615,10 @@ class HomePage(QWidget):
             if top:
                 name = str(top.get("name") or "")
                 self._st_app_badge.setText(name[:1].upper() or "A")
-                self._st_top_app_lbl.setText(name if len(name) <= 19 else name[:18] + "…")
+                self._st_top_app_lbl.setText(name if len(name) <= 18 else name[:17] + "…")
             elif not st.get("enabled", True):
                 self._st_app_badge.setText("○")
-                self._st_top_app_lbl.setText("Tracking off in Settings")
+                self._st_top_app_lbl.setText("Tracking off")
             else:
                 self._st_app_badge.setText("•")
                 self._st_top_app_lbl.setText("No activity yet")
@@ -586,15 +630,13 @@ class HomePage(QWidget):
     def apply_external_system(self, sdata: dict) -> None:
         cpu = max(0.0, min(100.0, float(sdata.get("cpu", 0.0))))
         mem = max(0.0, min(100.0, float(sdata.get("mem", 0.0))))
-        disk = max(0.0, min(100.0, float(sdata.get("disk", 0.0))))
         self._sys_cpu_ring.set_value(cpu / 100.0, f"{cpu:.0f}%", label="CPU")
         self._sys_ram_ring.set_value(mem / 100.0, f"{mem:.0f}%", label="RAM")
-        self._sys_disk_ring.set_value(disk / 100.0, f"{disk:.0f}%", label="DISK")
 
     def retheme(self) -> None:
         pal = notch_palette()
         sc = self._sc
-        card_rad = round(14 * sc)
+        card_rad = round(13 * sc)
         card_css = (
             f"_ClickableCard {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {card_rad}px; }}"
             f"_ClickableCard:hover {{ background: {pal.card_hover_css}; border-color: {pal.accent_hex}; }}"
@@ -602,25 +644,26 @@ class HomePage(QWidget):
         for card in (self._st_card, self._sys_card, self._foc_card):
             card.setStyleSheet(card_css)
 
-        isz = round(13 * sc)
-        for ic_lbl, hdr_lbl in ((self._st_ic, self._st_hdr_lbl), (self._sy_ic, self._sy_hdr_lbl), (self._fc_ic, self._fc_hdr_lbl)):
+        isz = round(12 * sc)
+        for ic_lbl, hdr_lbl in ((self._st_ic, self._st_hdr_lbl), (self._fc_ic, self._fc_hdr_lbl)):
             iname = str(ic_lbl.property("icon_name") or "home")
             ic_lbl.setPixmap(get_notch_icon(iname, pal.text_dim_hex, size=isz).pixmap(isz, isz))
             hdr_lbl.setStyleSheet(f"color: {pal.text_dim_hex}; background: transparent; border: none;")
 
-        for big in (self._st_total_lbl, self._foc_time_lbl):
+        for big in (self._clock_lbl, self._st_total_lbl, self._foc_time_lbl):
             big.setStyleSheet(f"color: {pal.text_hex}; background: transparent; border: none;")
-        for dim in (self._st_top_app_lbl, self._foc_status_lbl):
+        for dim in (self._reply_lbl, self._st_top_app_lbl, self._foc_status_lbl):
             dim.setStyleSheet(f"color: {pal.text_dim_hex}; background: transparent; border: none;")
         self._st_app_badge.setStyleSheet(
             f"background: {pal.accent_ghost_hex}; color: {pal.accent_hex}; "
             f"border: 1px solid {pal.card_border_css}; border-radius: {round(4 * sc)}px;"
         )
+        self._chat_input.setStyleSheet(_input_css(sc, radius=11))
+        self._btn_chat_send.setStyleSheet(_pill_btn_css(sc, active=True, radius=11))
         self._sync_focus_card()
         self._st_chart.update()
         self._sys_cpu_ring.update()
         self._sys_ram_ring.update()
-        self._sys_disk_ring.update()
 
 
 # ── 2. System Page ───────────────────────────────────────────────────────────
@@ -2475,7 +2518,7 @@ class ClockPage(QWidget):
         super().__init__(parent)
         self._sc = max(0.5, float(scale))
         self._active = False
-        self._use_24h = True
+        self._use_24h = False
         self._show_secs = False
         self._world_clocks: list[dict[str, str]] = []
         self._settings_open = False
@@ -2496,7 +2539,7 @@ class ClockPage(QWidget):
             from memory.config_manager import get_notch_settings
 
             cfg = get_notch_settings()
-            self._use_24h = bool(cfg.get("clock_24h", True))
+            self._use_24h = bool(cfg.get("clock_24h", False))
             self._show_secs = bool(cfg.get("clock_seconds", False))
             self._world_clocks = [dict(c) for c in (cfg.get("world_clocks") or [])]
         except Exception:
@@ -3016,7 +3059,7 @@ class LinksPage(QWidget):
 
         # Derive subtle tile background variants from C.PRI shifted around hue wheel cleanly
         base_col = QColor(pal.accent)
-        bh, bs, _ = base_col.getHslF()
+        bh, bs, _, _ = base_col.getHslF()
 
         for idx, item in enumerate(self._links):
             title = str(item.get("title") or "Link")

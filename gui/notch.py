@@ -279,6 +279,7 @@ class NotchWidget(QWidget):
     """
 
     restore_requested = pyqtSignal()
+    expand_hud_requested = pyqtSignal()
     mute_toggled = pyqtSignal()
     sleep_wake_requested = pyqtSignal()
     stop_requested = pyqtSignal()
@@ -632,8 +633,8 @@ class NotchWidget(QWidget):
         self._btn_pin = _hbtn("Pin panel open")
         self._btn_pin.clicked.connect(self._toggle_pin)
 
-        self._btn_settings = _hbtn("Notch settings")
-        self._btn_settings.clicked.connect(self._toggle_settings_overlay)
+        self._btn_settings = _hbtn("Expand full JARVIS HUD")
+        self._btn_settings.clicked.connect(self._on_settings_expand_clicked)
 
         self._btn_close = _hbtn("Collapse to notch")
         self._btn_close.clicked.connect(self._on_close_clicked)
@@ -761,6 +762,9 @@ class NotchWidget(QWidget):
             w = HomePage(self._ensure_focus_ctrl(), scale=sc)
             w.navigate_requested.connect(lambda target: self.set_page(target, animate=True))
             w.focus_toggle_requested.connect(self._sync_focus_completion_timer)
+            w.chat_submitted.connect(self._on_home_chat_submitted)
+            if self._transcript:
+                w.set_transcript(self._transcript)
         elif page_id == "system":
             w = SystemPage(scale=sc)
         elif page_id == "notes":
@@ -997,6 +1001,29 @@ class NotchWidget(QWidget):
         if self._pinned:
             self._leave_timer.stop()
         self._restyle_chrome()
+
+    def _on_settings_expand_clicked(self) -> None:
+        self._pinned = False
+        self._overlay_mode = None
+        self._release_text_input_focus()
+        self.expand_hud_requested.emit()
+
+    def _on_home_chat_submitted(self, text: str) -> None:
+        clean = str(text or "").strip()
+        if not clean:
+            return
+        win = self._main_win
+        if win is not None:
+            try:
+                if hasattr(win, "_log"):
+                    win._log.append_log(f"You: {clean}")
+                if hasattr(win, "hud"):
+                    win.hud.set_user_text(clean)
+                cb = getattr(win, "on_text_command", None)
+                if cb:
+                    threading.Thread(target=cb, args=(clean,), daemon=True, name="notch-chat-send").start()
+            except Exception as exc:
+                logger.debug("Home chat submit error: %s", exc)
 
     def _on_close_clicked(self) -> None:
         self._pinned = False
@@ -1590,6 +1617,9 @@ class NotchWidget(QWidget):
                 self._speech_text = ""
             else:
                 self._speech_text = clean
+            hw = self._page_widgets.get("home")
+            if hw is not None and hasattr(hw, "set_transcript"):
+                hw.set_transcript(clean)
             if self._state == "SPEAKING" and self._progress < 0.05:
                 self._sync_collapsed_width(animate=True)
             self.update()

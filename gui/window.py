@@ -602,6 +602,7 @@ class MainWindow(
                 assistant_name=getattr(self, "_assistant_name", "JARVIS"),
             )
             notch.restore_requested.connect(lambda: self.toggle_minimize_top(False))
+            notch.expand_hud_requested.connect(self._expand_hud_from_notch)
             notch.mute_toggled.connect(self._toggle_mute)
             notch.sleep_wake_requested.connect(self._tap_wake_manual)
             notch.stop_requested.connect(self._do_interrupt)
@@ -654,6 +655,12 @@ class MainWindow(
             self.hud._update_conversation_geometry()
             self.hud.update()
         self.update()
+
+    def _expand_hud_from_notch(self) -> None:
+        """Restore full JARVIS HUD and expand its Intelligence Matrix drawer."""
+        self.toggle_minimize_top(False)
+        if hasattr(self, "_toggle_expanded"):
+            self._toggle_expanded(True)
 
     def toggle_minimize_top(self, mini: bool | None = None):
         """
@@ -1005,7 +1012,13 @@ class MainWindow(
 
     def _on_screen_glow(self, duration_ms: int = 2500):
         if hasattr(self, "_screen_glow_overlay"):
-            self._screen_glow_overlay.trigger_glow(duration_ms)
+            notch = getattr(self, "_notch", None)
+            if getattr(self, "_notch_active", False) and notch is not None:
+                scr = notch._target_screen()
+                half_w = max(40.0, float(notch.width()) * 0.5 - 6.0)
+                self._screen_glow_overlay.trigger_glow(duration_ms, target_screen=scr, notch_half_w=half_w)
+            else:
+                self._screen_glow_overlay.trigger_glow(duration_ms)
 
     def _update_dots_overlay_position(self):
         if hasattr(self, "_dots_overlay") and self._dots_overlay.isVisible():

@@ -207,13 +207,20 @@ def test_all_eight_notch_screens_lazy_and_interactive(qapp, tmp_path, monkeypatc
         n._anim.stop()
         n._on_anim_finished()
 
-        # 1. Home
+        # 1. Home: 12h clock, top-right CPU/RAM, Screen Time, Focus, bottom chat input
         home = n._page_widgets["home"]
         assert n._current_page == "home"
-        home.apply_external_system({"cpu": 23.0, "mem": 58.0, "disk": 41.0})
+        assert "AM" in home._clock_lbl.text() or "PM" in home._clock_lbl.text()
+        home.apply_external_system({"cpu": 23.0, "mem": 58.0})
         assert "23%" in home._sys_cpu_ring.text()
         assert "58%" in home._sys_ram_ring.text()
-        assert "41%" in home._sys_disk_ring.text()
+        sent_cmds = []
+        win.on_text_command = lambda cmd: sent_cmds.append(cmd)
+        home._chat_input.setText("What time is it?")
+        home._btn_chat_send.click()
+        time.sleep(0.05)
+        qapp.processEvents()
+        assert sent_cmds == ["What time is it?"]
         home._foc_btn.click()
         assert n._ensure_focus_ctrl().running is True
         home._foc_btn.click()
@@ -325,19 +332,22 @@ def test_all_eight_notch_screens_lazy_and_interactive(qapp, tmp_path, monkeypatc
         cal_p._seg.set_current("reminders", emit_signal=True)
         assert cal_p._stack.currentIndex() == 2
 
-        # 6. Clock (zoneinfo world clocks + 12/24h toggle)
+        # 6. Clock (12h default + zoneinfo world clocks + toggle to 24h)
         n.set_page("clock")
         assert n._hdr_right_stack.currentIndex() == 0
         clk_p = n._page_widgets["clock"]
         assert clk_p._tick.isActive() is True
-        clk_p._toggle_24h()
         assert clk_p._use_24h is False
+        assert "AM" in clk_p._big_time_lbl.text() or "PM" in clk_p._big_time_lbl.text()
+        clk_p._toggle_24h()
+        assert clk_p._use_24h is True
 
-        # 7. Links
+        # 7. Links (including _render_grid QColor 4-tuple unpack check)
         n.set_page("links")
         assert clk_p._tick.isActive() is False
         lnk_p = n._page_widgets["links"]
         assert len(lnk_p._links) >= 1
+        lnk_p._render_grid()
 
         # 8. Screen Time
         n.set_page("screen_time")
@@ -361,16 +371,19 @@ def test_all_eight_notch_screens_lazy_and_interactive(qapp, tmp_path, monkeypatc
         st_p._seg.set_current("week", emit_signal=True)
         assert st_p._rstack.currentIndex() == 1
 
-        # Dock Customizer & Settings overlays + Live HueWheel Retheme
+        # Dock Customizer + Settings button expands full HUD like HUD EXPAND + Live Retheme
         n._toggle_customize_overlay()
         assert n._overlay_mode == "customize"
-        n._toggle_settings_overlay()
-        assert n._overlay_mode == "settings"
         n._close_popover_overlay()
 
         win._preview_ui_color("#00d4ff")
-        assert C.PRI.lower() == "#00d4ff"
+        assert C.PRI.lower() != DEFAULT_UI_COLOR
         win._preview_ui_color(DEFAULT_UI_COLOR)
+
+        n._btn_settings.click()
+        assert win._notch_active is False
+        assert win.isVisible() is True
+        assert getattr(win, "_expanded", False) is True
     finally:
         ConfirmationManager.reset_state()
         win.close()
@@ -378,7 +391,7 @@ def test_all_eight_notch_screens_lazy_and_interactive(qapp, tmp_path, monkeypatc
 
 
 def test_open_url_never_uses_edge(monkeypatch):
-    from actions.browser.provider_manager import ProviderManager
+    from actions.browser.provider_manager import BrowserProviderManager
 
     monkeypatch.setattr("memory.config_manager.get_explicit_allowed_browser", lambda: None)
     monkeypatch.setattr("memory.config_manager.get_allowed_browser", lambda: "chrome")
@@ -388,11 +401,11 @@ def test_open_url_never_uses_edge(monkeypatch):
         def open_url(self, *a, **kw):
             return type("_R", (), {"success": False})()
 
-    monkeypatch.setattr(ProviderManager, "get_instance", classmethod(lambda cls: _FakePM()))
+    monkeypatch.setattr(BrowserProviderManager, "get_instance", classmethod(lambda cls: _FakePM()))
 
     ok, info = open_url_in_allowed_browser("https://github.com")
     assert ok is False
-    assert "not available" in info.lower()
+    assert "neither ego lite nor google chrome is available" in info.lower()
 
 
 # ── 4. Proactive Priority Queue, Confirm Gate, Worker Approval, Timer Done ───

@@ -2516,7 +2516,7 @@ DEFAULT_NOTCH_SETTINGS: dict[str, Any] = {
     "break_minutes": 5,
     "focus_sessions": 4,
     "hydration_minutes": 45,
-    "clock_24h": True,
+    "clock_24h": False,
     "clock_seconds": False,
     "world_clocks": [
         {"city": "New York", "tz": "America/New_York"},
@@ -2535,7 +2535,7 @@ def get_notch_settings() -> dict[str, Any]:
         "break_minutes": 5,
         "focus_sessions": 4,
         "hydration_minutes": 45,
-        "clock_24h": True,
+        "clock_24h": False,
         "clock_seconds": False,
         "world_clocks": [dict(c) for c in DEFAULT_NOTCH_SETTINGS["world_clocks"]],
     }
