@@ -213,21 +213,22 @@ def state_visual_spec(
         return StateVisual(
             state=st,
             label="Thinking" if st == "THINKING" else "Processing",
-            notch_color=accent,
+            notch_color="#38bdf8",
             dot_color="#38bdf8",
-            bar_color=accent,
+            bar_color="#7dd3fc",
             anim_mode="shimmer",
             dot_alpha=1.0,
             bar_reactive=False,
         )
 
     if st in ("ACTING", "VERIFYING", "EXECUTING"):
+        green = (getattr(C, "GREEN", "#00ffaa") or "#00ffaa").strip()
         return StateVisual(
             state=st,
             label=st.capitalize(),
-            notch_color=accent,
-            dot_color=accent,
-            bar_color=accent,
+            notch_color=green,
+            dot_color=green,
+            bar_color=green,
             anim_mode="steady",
             dot_alpha=1.0,
             bar_reactive=False,
@@ -237,12 +238,12 @@ def state_visual_spec(
         return StateVisual(
             state="SPEAKING",
             label="Speaking",
-            notch_color=accent,
-            dot_color=accent,
-            bar_color=accent,
+            notch_color="#ffd700",
+            dot_color="#ffd700",
+            bar_color="#ffd700",
             anim_mode="viseme",
             dot_alpha=1.0,
-            bar_reactive=True,
+            bar_reactive=False,
         )
 
     if st == "SLEEPING":
@@ -1984,14 +1985,30 @@ class NotchWidget(QWidget):
             path = self._build_shape_path(w, h)
             vis = state_visual_spec(self._state, muted=self._muted)
 
-            bg_col = QColor(8, 8, 11, 246)
-            border_col = QColor(vis.notch_color)
+            state_col = QColor(vis.notch_color)
             if self._proactive_mode in ("confirm", "waiting_approval"):
-                border_col = QColor("#ff3344") if "HIGH" in self._confirm_tier else qcol(C.ACC)
-            border_col.setAlpha(215 if self._progress > 0.2 or vis.anim_mode not in ("dim", "idle") else 160)
+                state_col = QColor("#ff3344") if "HIGH" in self._confirm_tier else qcol(C.ACC)
+
+            # Deep obsidian base tinted smoothly by the active state's color
+            base_r, base_g, base_b = 8, 8, 12
+            if vis.anim_mode in ("dim", "idle"):
+                tint_mix = 0.06
+            elif vis.anim_mode == "muted":
+                tint_mix = 0.08
+            else:
+                tint_mix = 0.16 if self._progress < 0.4 else 0.11
+            bg_col = QColor(
+                int(base_r + (state_col.red() - base_r) * tint_mix),
+                int(base_g + (state_col.green() - base_g) * tint_mix),
+                int(base_b + (state_col.blue() - base_b) * tint_mix),
+                246,
+            )
+
+            border_col = QColor(state_col)
+            border_col.setAlpha(225 if self._progress > 0.2 or vis.anim_mode not in ("dim", "idle") else 165)
 
             p.setBrush(bg_col)
-            p.setPen(QPen(border_col, 1.35))
+            p.setPen(QPen(border_col, 1.45))
             p.drawPath(path)
 
             self._paint_dot_and_bars(p, w, h)
@@ -2046,11 +2063,7 @@ class NotchWidget(QWidget):
             p.drawLine(QPointF(dot_x - slash_r, dot_y + slash_r), QPointF(dot_x + slash_r, dot_y - slash_r))
 
         if self._progress < 0.45:
-            show_bars = (not self._muted) and (
-                vis.anim_mode in ("pulse", "viseme", "shimmer")
-                or self._audio_level > 0.01
-                or self._visemes is not None
-            )
+            show_bars = (not self._muted) and (vis.anim_mode == "pulse")
             bx0 = w - ear_pad - 12.0 * sc
             if show_bars:
                 bar_col = QColor(vis.bar_color)
@@ -2071,7 +2084,7 @@ class NotchWidget(QWidget):
                     p.drawRoundedRect(QRectF(bx, by, bar_w, bh), bar_w * 0.5, bar_w * 0.5)
 
             text_left = dot_x + 11.0 * sc
-            text_right = (bx0 - 8.0 * sc) if show_bars else (w - ear_pad - 12.0 * sc)
+            text_right = (bx0 - 8.0 * sc) if show_bars else (w - ear_pad - 14.0 * sc)
             text_w = max(20.0 * sc, text_right - text_left)
             text_rect = QRectF(text_left, 0.0, text_w, h)
 
@@ -2085,7 +2098,7 @@ class NotchWidget(QWidget):
             if spoken:
                 font = QFont("Montserrat", max(7, round(8.2 * sc)), QFont.Weight.DemiBold)
                 p.setFont(font)
-                p.setPen(QColor(getattr(C, "TEXT", "#f4f4f5")))
+                p.setPen(QColor(vis.dot_color))
                 elided = p.fontMetrics().elidedText(spoken, Qt.TextElideMode.ElideLeft, int(text_w))
                 p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
             else:
@@ -2093,10 +2106,10 @@ class NotchWidget(QWidget):
                 p.setFont(font)
                 if vis.anim_mode in ("dim", "muted"):
                     txt_col = QColor(getattr(C, "TEXT_DIM", "#8a8a95"))
-                elif vis.anim_mode == "error":
-                    txt_col = QColor(vis.dot_color)
-                else:
+                elif vis.anim_mode == "idle":
                     txt_col = QColor(getattr(C, "TEXT", "#f4f4f5"))
+                else:
+                    txt_col = QColor(vis.dot_color)
                 p.setPen(txt_col)
                 title_rect = text_rect if show_bars else QRectF(ear_pad + 18.0 * sc, 0.0, w - 2.0 * (ear_pad + 18.0 * sc), h)
                 p.drawText(title_rect, Qt.AlignmentFlag.AlignCenter, self._assistant_name)

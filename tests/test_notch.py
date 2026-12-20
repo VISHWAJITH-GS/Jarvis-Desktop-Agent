@@ -67,11 +67,20 @@ def qapp():
 def test_state_visual_mapping_all_session_states(state, expected_anim):
     vis = state_visual_spec(state, muted=False, accent_hex="#00d4ff", pri_dim_hex="#006680", error_hex="#ff1744")
     assert vis.anim_mode == expected_anim
-    if expected_anim in ("pulse", "steady", "viseme"):
+    if state == SessionState.LISTENING.value:
         assert vis.dot_color == "#00d4ff"
         assert vis.notch_color == "#00d4ff"
-    if state == SessionState.SPEAKING.value:
         assert vis.bar_reactive is True
+    if state == SessionState.THINKING.value:
+        assert vis.dot_color == "#38bdf8"
+        assert vis.notch_color == "#38bdf8"
+    if state in (SessionState.ACTING.value, SessionState.VERIFYING.value):
+        assert vis.notch_color == C.GREEN
+        assert vis.dot_color == C.GREEN
+    if state == SessionState.SPEAKING.value:
+        assert vis.dot_color == "#ffd700"
+        assert vis.notch_color == "#ffd700"
+        assert vis.bar_reactive is False
     if state == SessionState.ERROR.value:
         assert vis.dot_color == "#ff1744"
         assert vis.notch_color == "#ff1744"
