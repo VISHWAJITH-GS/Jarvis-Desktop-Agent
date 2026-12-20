@@ -35,6 +35,7 @@ from PyQt6.QtGui import (
     QColor,
     QCursor,
     QFont,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -42,6 +43,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -145,8 +147,11 @@ PEEK_W = 380
 PEEK_H = 110
 CONFIRM_H = 132
 
-EXPAND_ANIM_MS = 250
-COLLAPSE_ANIM_MS = 200
+EXPAND_ANIM_MS = 320
+COLLAPSE_ANIM_MS = 280
+WIDTH_ANIM_MS = 240
+COLOR_ANIM_MS = 240
+PULSE_ANIM_MS = 420
 LEAVE_DEBOUNCE_MS = 400
 PROACTIVE_IDLE_MS = 4000
 
@@ -395,6 +400,13 @@ class NotchWidget(QWidget):
         self._transcript = ""
         self._speech_text = ""
         self._progress = 0.0
+        self._cur_collapsed_w = float(COLLAPSED_W)
+        self._trans_pulse = 0.0
+        self._trans_dir = 1.0  # 1.0 = expanding, -1.0 = shrinking
+        _init_col = QColor(state_visual_spec(self._state, muted=self._muted).notch_color)
+        self._cur_state_col = QColor(_init_col)
+        self._from_state_col = QColor(_init_col)
+        self._to_state_col = QColor(_init_col)
         self._expanded_target = False
         self._notch_active = False
         self._closed = False
@@ -441,6 +453,25 @@ class NotchWidget(QWidget):
         self._anim.valueChanged.connect(self._on_anim_value)
         self._anim.finished.connect(self._on_anim_finished)
 
+        # Smooth collapsed width animation (180 <-> 320 when speaking)
+        self._width_anim = QVariantAnimation(self)
+        self._width_anim.setDuration(WIDTH_ANIM_MS)
+        self._width_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._width_anim.valueChanged.connect(self._on_width_anim_value)
+        self._width_anim.finished.connect(self._on_width_anim_finished)
+
+        # Smooth state color interpolation
+        self._color_anim = QVariantAnimation(self)
+        self._color_anim.setDuration(COLOR_ANIM_MS)
+        self._color_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._color_anim.valueChanged.connect(self._on_color_anim_value)
+
+        # Subtle flare / shimmer pulse triggered on expand & collapse
+        self._pulse_anim = QVariantAnimation(self)
+        self._pulse_anim.setDuration(PULSE_ANIM_MS)
+        self._pulse_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._pulse_anim.valueChanged.connect(self._on_pulse_anim_value)
+
         # Mouse leave debounce
         self._leave_timer = QTimer(self)
         self._leave_timer.setSingleShot(True)
@@ -458,9 +489,9 @@ class NotchWidget(QWidget):
         self._confirm_timer.setInterval(1000)
         self._confirm_timer.timeout.connect(self._on_confirm_tick)
 
-        # FX animation timer (30fps when pulsing/shimmering/speaking)
+        # FX animation timer (60fps when pulsing/shimmering/speaking)
         self._fx_timer = QTimer(self)
-        self._fx_timer.setInterval(33)
+        self._fx_timer.setInterval(16)
         self._fx_timer.timeout.connect(self._on_fx_tick)
 
         # Live refresh timer for expanded pages only (stopped when collapsed!)
@@ -508,6 +539,9 @@ class NotchWidget(QWidget):
         self._content_root = QWidget(self)
         self._content_root.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._content_root.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._content_opacity = QGraphicsOpacityEffect(self._content_root)
+        self._content_opacity.setOpacity(0.0)
+        self._content_root.setGraphicsEffect(self._content_opacity)
 
         root = QVBoxLayout(self._content_root)
         root.setContentsMargins(round(14 * sc), round(7 * sc), round(14 * sc), round(6 * sc))
@@ -1377,6 +1411,71 @@ class NotchWidget(QWidget):
             self._pinned_screen = screen
         self._apply_geometry()
 
+    def _target_collapsed_w(self) -> int:
+        return SPEAKING_COLLAPSED_W if (self._state == "SPEAKING" and self._speech_text) else COLLAPSED_W
+
+    def _sync_collapsed_width(self, animate: bool = True) -> None:
+        target = float(self._target_collapsed_w())
+        if not animate or not self.isVisible():
+            self._width_anim.stop()
+            self._cur_collapsed_w = target
+            self._apply_geometry()
+            return
+        if abs(target - self._cur_collapsed_w) < 1.0:
+            return
+        self._width_anim.stop()
+        self._width_anim.setStartValue(float(self._cur_collapsed_w))
+        self._width_anim.setEndValue(target)
+        self._width_anim.start()
+
+    def _on_width_anim_value(self, val) -> None:
+        self._cur_collapsed_w = float(val)
+        self._apply_geometry()
+        self.update()
+
+    def _on_width_anim_finished(self) -> None:
+        self._cur_collapsed_w = float(self._target_collapsed_w())
+        self._apply_geometry()
+        self.update()
+
+    def _animate_state_color(self) -> None:
+        vis = state_visual_spec(self._state, muted=self._muted)
+        target = QColor(vis.notch_color)
+        if not self.isVisible():
+            self._color_anim.stop()
+            self._cur_state_col = QColor(target)
+            return
+        self._from_state_col = QColor(self._cur_state_col)
+        self._to_state_col = QColor(target)
+        self._color_anim.stop()
+        self._color_anim.setStartValue(0.0)
+        self._color_anim.setEndValue(1.0)
+        self._color_anim.start()
+
+    def _on_color_anim_value(self, val) -> None:
+        t = max(0.0, min(1.0, float(val)))
+        c0, c1 = self._from_state_col, self._to_state_col
+        self._cur_state_col = QColor(
+            int(c0.red() + (c1.red() - c0.red()) * t),
+            int(c0.green() + (c1.green() - c0.green()) * t),
+            int(c0.blue() + (c1.blue() - c0.blue()) * t),
+        )
+        self.update()
+
+    def _trigger_trans_pulse(self, expanding: bool) -> None:
+        self._trans_dir = 1.0 if expanding else -1.0
+        if not self.isVisible():
+            self._trans_pulse = 0.0
+            return
+        self._pulse_anim.stop()
+        self._pulse_anim.setStartValue(1.0)
+        self._pulse_anim.setEndValue(0.0)
+        self._pulse_anim.start()
+
+    def _on_pulse_anim_value(self, val) -> None:
+        self._trans_pulse = max(0.0, min(1.0, float(val)))
+        self.update()
+
     def _apply_geometry(self, *_args) -> None:
         scr = self._target_screen()
         if scr is not None:
@@ -1387,23 +1486,27 @@ class NotchWidget(QWidget):
             srect = (0, 0, 1920, 1080)
 
         exp_h = CONFIRM_H if self._proactive_mode in ("confirm", "waiting_approval") else PEEK_H
-        col_w = SPEAKING_COLLAPSED_W if (self._state == "SPEAKING" and self._speech_text) else COLLAPSED_W
         x, y, w, h = compute_notch_geometry(
             srect,
             self._progress,
             scale=self._scale,
             style=self._style,
             expanded_h=exp_h,
-            collapsed_w=col_w,
+            collapsed_w=round(self._cur_collapsed_w),
         )
         self.setGeometry(x, y, w, h)
         if hasattr(self, "_content_root"):
             self._content_root.setGeometry(0, 0, w, h)
 
     def _sync_peek_visibility(self) -> None:
-        show_peek = self._progress >= 0.55
+        p = self._progress
+        show_peek = p >= 0.42
         if hasattr(self, "_content_root"):
             self._content_root.setVisible(show_peek)
+        if hasattr(self, "_content_opacity"):
+            fade = max(0.0, min(1.0, (p - 0.42) / 0.48))
+            self._content_opacity.setOpacity(fade)
+            self._content_opacity.setEnabled(fade < 0.995)
 
     # ── Lifecycle & Show / Hide ──────────────────────────────────────────────
 
@@ -1413,6 +1516,8 @@ class NotchWidget(QWidget):
         self._notch_active = True
         self._progress = 0.0
         self._expanded_target = False
+        self._cur_collapsed_w = float(self._target_collapsed_w())
+        self._cur_state_col = QColor(state_visual_spec(self._state, muted=self._muted).notch_color)
         self._apply_geometry()
         self._sync_peek_visibility()
         self.show()
@@ -1423,6 +1528,9 @@ class NotchWidget(QWidget):
         self._notch_active = False
         self._pinned_screen = None
         self._anim.stop()
+        self._width_anim.stop()
+        self._color_anim.stop()
+        self._pulse_anim.stop()
         self._leave_timer.stop()
         self._proactive_timer.stop()
         self._confirm_timer.stop()
@@ -1432,6 +1540,7 @@ class NotchWidget(QWidget):
         self._proactive_mode = None
         self._alert_queue.clear()
         self._progress = 0.0
+        self._trans_pulse = 0.0
         self._expanded_target = False
         self.hide()
 
@@ -1466,10 +1575,13 @@ class NotchWidget(QWidget):
         self._expanded_target = True
         self._anim.stop()
         self._anim.setDuration(EXPAND_ANIM_MS)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutBack)
+        curve = QEasingCurve(QEasingCurve.Type.OutBack)
+        curve.setOvershoot(0.95)
+        self._anim.setEasingCurve(curve)
         self._anim.setStartValue(float(self._progress))
         self._anim.setEndValue(1.0)
         self._anim.start()
+        self._trigger_trans_pulse(expanding=True)
 
     def collapse(self, force: bool = False) -> None:
         if not force and self._proactive_mode in ("confirm", "waiting_approval"):
@@ -1481,10 +1593,11 @@ class NotchWidget(QWidget):
         self._expanded_target = False
         self._anim.stop()
         self._anim.setDuration(COLLAPSE_ANIM_MS)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._anim.setStartValue(float(self._progress))
         self._anim.setEndValue(0.0)
         self._anim.start()
+        self._trigger_trans_pulse(expanding=False)
 
     def _on_anim_value(self, val) -> None:
         self._progress = float(val)
@@ -1494,6 +1607,7 @@ class NotchWidget(QWidget):
 
     def _on_anim_finished(self) -> None:
         self._progress = 1.0 if self._expanded_target else 0.0
+        self._cur_collapsed_w = float(self._target_collapsed_w())
         self._apply_geometry()
         self._sync_peek_visibility()
         self.update()
@@ -1591,13 +1705,15 @@ class NotchWidget(QWidget):
             self._awake = True
         self._refresh_header_and_buttons()
         self._update_fx_timer()
-        self._apply_geometry()
+        self._animate_state_color()
+        self._sync_collapsed_width(animate=True)
         self.update()
 
     def set_muted(self, muted: bool) -> None:
         self._muted = bool(muted)
         self._refresh_header_and_buttons()
         self._update_fx_timer()
+        self._animate_state_color()
         self.update()
 
     def set_awake(self, awake: bool) -> None:
@@ -1620,7 +1736,7 @@ class NotchWidget(QWidget):
             if hasattr(self, "_transcript_lbl"):
                 self._transcript_lbl.setText(clean[:160])
             if self._state == "SPEAKING" and self._progress < 0.05:
-                self._apply_geometry()
+                self._sync_collapsed_width(animate=True)
             self.update()
 
     def set_audio_level(self, level: float) -> None:
@@ -1855,6 +1971,7 @@ class NotchWidget(QWidget):
 
     def retheme(self) -> None:
         """Apply live accent updates from gui/theme.py C."""
+        self._animate_state_color()
         self._refresh_header_and_buttons()
         self._rebuild_page_dots()
         if hasattr(self, "_pro_body_card"):
@@ -1985,7 +2102,7 @@ class NotchWidget(QWidget):
             path = self._build_shape_path(w, h)
             vis = state_visual_spec(self._state, muted=self._muted)
 
-            state_col = QColor(vis.notch_color)
+            state_col = QColor(self._cur_state_col)
             if self._proactive_mode in ("confirm", "waiting_approval"):
                 state_col = QColor("#ff3344") if "HIGH" in self._confirm_tier else qcol(C.ACC)
 
@@ -1997,18 +2114,43 @@ class NotchWidget(QWidget):
                 tint_mix = 0.08
             else:
                 tint_mix = 0.16 if self._progress < 0.4 else 0.11
+            tint_mix += 0.07 * self._trans_pulse
             bg_col = QColor(
-                int(base_r + (state_col.red() - base_r) * tint_mix),
-                int(base_g + (state_col.green() - base_g) * tint_mix),
-                int(base_b + (state_col.blue() - base_b) * tint_mix),
+                min(255, int(base_r + (state_col.red() - base_r) * tint_mix)),
+                min(255, int(base_g + (state_col.green() - base_g) * tint_mix)),
+                min(255, int(base_b + (state_col.blue() - base_b) * tint_mix)),
                 246,
             )
 
+            p.setBrush(bg_col)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawPath(path)
+
+            # Expand / collapse light sweep sheen across the pill
+            if self._trans_pulse > 0.01:
+                p.save()
+                p.setClipPath(path)
+                sweep_prog = (1.0 - self._trans_pulse) if self._trans_dir > 0 else self._trans_pulse
+                sx = (sweep_prog * 1.4 - 0.2) * w
+                grad = QLinearGradient(sx - w * 0.25, 0.0, sx + w * 0.25, h)
+                c_mid = QColor(state_col)
+                c_mid.setAlpha(int(64 * self._trans_pulse))
+                grad.setColorAt(0.0, QColor(0, 0, 0, 0))
+                grad.setColorAt(0.5, c_mid)
+                grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+                p.fillPath(path, grad)
+                p.restore()
+
+                halo_col = QColor(state_col)
+                halo_col.setAlpha(int(105 * self._trans_pulse))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(halo_col, (3.4 if self._scale >= 1.0 else 2.8) * self._trans_pulse))
+                p.drawPath(path)
+
             border_col = QColor(state_col)
             border_col.setAlpha(225 if self._progress > 0.2 or vis.anim_mode not in ("dim", "idle") else 165)
-
-            p.setBrush(bg_col)
-            p.setPen(QPen(border_col, 1.45))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(border_col, 1.45 + 0.55 * self._trans_pulse))
             p.drawPath(path)
 
             self._paint_dot_and_bars(p, w, h)
@@ -2022,27 +2164,32 @@ class NotchWidget(QWidget):
         now = time.time()
         ear_pad = 10.0 * sc
 
-        if self._progress < 0.55:
-            dot_x = ear_pad + 14.0 * sc
-            dot_y = h * 0.5
-        else:
-            dot_x = ear_pad + 10.0 * sc
-            dot_y = 14.0 * sc
+        p_norm = max(0.0, min(1.0, self._progress))
+        dot_x = ear_pad + (14.0 - 4.0 * p_norm) * sc
+        dot_y = (h * 0.5) + (14.0 * sc - h * 0.5) * p_norm
 
         dot_col = QColor(vis.dot_color)
         alpha = vis.dot_alpha
-        dot_r = 4.0 * sc
+        dot_r = (4.0 * sc) * (1.0 + 0.35 * math.sin(math.pi * self._trans_pulse))
 
         if vis.anim_mode == "pulse":
             pulse = 0.5 + 0.5 * math.sin(now * 4.2)
             alpha = 0.55 + 0.45 * pulse
-            dot_r = (3.6 + 1.1 * pulse) * sc
+            dot_r = ((3.6 + 1.1 * pulse) * sc) * (1.0 + 0.30 * math.sin(math.pi * self._trans_pulse))
         elif vis.anim_mode == "shimmer":
             shimmer = 0.5 + 0.5 * math.sin(now * 7.0)
             dot_col = QColor("#7dd3fc") if shimmer > 0.45 else qcol(C.PRI)
             alpha = 0.70 + 0.30 * shimmer
         elif vis.anim_mode == "error":
             alpha = 1.0 if int(now * 4) % 2 == 0 else 0.55
+
+        if self._trans_pulse > 0.02:
+            rip_r = dot_r * (1.2 + 2.5 * (1.0 - self._trans_pulse))
+            rip_col = QColor(dot_col)
+            rip_col.setAlpha(int(145 * self._trans_pulse))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(rip_col, 1.3 * sc))
+            p.drawEllipse(QPointF(dot_x, dot_y), rip_r, rip_r)
 
         if vis.anim_mode != "muted":
             halo = QColor(dot_col)
@@ -2062,12 +2209,13 @@ class NotchWidget(QWidget):
             p.setPen(QPen(QColor("#d4d4d8"), 1.5 * sc, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawLine(QPointF(dot_x - slash_r, dot_y + slash_r), QPointF(dot_x + slash_r, dot_y - slash_r))
 
-        if self._progress < 0.45:
+        collapsed_fade = max(0.0, min(1.0, 1.0 - (p_norm / 0.45)))
+        if collapsed_fade > 0.01:
             show_bars = (not self._muted) and (vis.anim_mode == "pulse")
             bx0 = w - ear_pad - 12.0 * sc
             if show_bars:
                 bar_col = QColor(vis.bar_color)
-                bar_col.setAlpha(235)
+                bar_col.setAlpha(int(235 * collapsed_fade))
                 p.setBrush(bar_col)
                 p.setPen(Qt.PenStyle.NoPen)
 
@@ -2080,13 +2228,14 @@ class NotchWidget(QWidget):
                 for i, lv in enumerate(self._bar_levels):
                     bh = max(3.0 * sc, max_bh * max(0.16, min(1.0, float(lv))))
                     bx = bx0 + i * (bar_w + bar_gap)
-                    by = (h * 0.5) - bh * 0.5
+                    by = (h * 0.5) - bh * 0.5 - (3.0 * sc * (1.0 - collapsed_fade))
                     p.drawRoundedRect(QRectF(bx, by, bar_w, bh), bar_w * 0.5, bar_w * 0.5)
 
             text_left = dot_x + 11.0 * sc
             text_right = (bx0 - 8.0 * sc) if show_bars else (w - ear_pad - 14.0 * sc)
             text_w = max(20.0 * sc, text_right - text_left)
-            text_rect = QRectF(text_left, 0.0, text_w, h)
+            y_shift = -4.0 * sc * (1.0 - collapsed_fade)
+            text_rect = QRectF(text_left, y_shift, text_w, h)
 
             spoken = ""
             if vis.anim_mode == "viseme":
@@ -2098,7 +2247,9 @@ class NotchWidget(QWidget):
             if spoken:
                 font = QFont("Montserrat", max(7, round(8.2 * sc)), QFont.Weight.DemiBold)
                 p.setFont(font)
-                p.setPen(QColor(vis.dot_color))
+                col = QColor(vis.dot_color)
+                col.setAlpha(int(255 * collapsed_fade))
+                p.setPen(col)
                 elided = p.fontMetrics().elidedText(spoken, Qt.TextElideMode.ElideLeft, int(text_w))
                 p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
             else:
@@ -2110,6 +2261,7 @@ class NotchWidget(QWidget):
                     txt_col = QColor(getattr(C, "TEXT", "#f4f4f5"))
                 else:
                     txt_col = QColor(vis.dot_color)
+                txt_col.setAlpha(int(255 * collapsed_fade))
                 p.setPen(txt_col)
-                title_rect = text_rect if show_bars else QRectF(ear_pad + 18.0 * sc, 0.0, w - 2.0 * (ear_pad + 18.0 * sc), h)
+                title_rect = text_rect if show_bars else QRectF(ear_pad + 18.0 * sc, y_shift, w - 2.0 * (ear_pad + 18.0 * sc), h)
                 p.drawText(title_rect, Qt.AlignmentFlag.AlignCenter, self._assistant_name)

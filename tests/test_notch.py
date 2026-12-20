@@ -440,28 +440,51 @@ def test_collapsed_idle_label_listening_equalizer_and_speaking_text(qapp):
 
         # Idle shows JARVIS at standard collapsed width
         notch.set_state("IDLE")
+        notch._width_anim.stop()
+        notch._on_width_anim_finished()
         assert notch.width() == COLLAPSED_W
         assert notch._assistant_name == "JARVIS"
         notch.repaint()
 
         # Listening shows equalizer bars that react to audio level
         notch.set_state("LISTENING")
+        notch._width_anim.stop()
+        notch._on_width_anim_finished()
         assert notch.width() == COLLAPSED_W
         notch.set_audio_level(0.7)
         notch._on_fx_tick()
         assert max(notch._bar_levels) > 0.25
         notch.repaint()
 
-        # Speaking widens collapsed pill and displays live spoken text
+        # Speaking widens collapsed pill smoothly and displays live spoken text
         notch.set_state("SPEAKING")
         notch.set_transcript("Opening Spotify now")
         assert notch._speech_text == "Opening Spotify now"
+        notch._width_anim.stop()
+        notch._on_width_anim_finished()
         assert notch.width() == SPEAKING_COLLAPSED_W
         notch.repaint()
+
+        # Expand / shrink triggers smooth flare pulse + opacity cross-fade
+        notch.expand()
+        assert notch._pulse_anim.state() == notch._pulse_anim.State.Running
+        notch._on_pulse_anim_value(0.6)
+        notch.repaint()
+        notch._anim.stop()
+        notch._on_anim_finished()
+        assert notch._content_opacity.opacity() == pytest.approx(1.0)
+
+        notch.collapse()
+        assert notch._pulse_anim.state() == notch._pulse_anim.State.Running
+        notch._anim.stop()
+        notch._on_anim_finished()
+        assert notch._content_opacity.opacity() == pytest.approx(0.0)
 
         # Returning to IDLE clears transient speech text and restores compact width
         notch.set_state("IDLE")
         assert notch._speech_text == ""
+        notch._width_anim.stop()
+        notch._on_width_anim_finished()
         assert notch.width() == COLLAPSED_W
         notch.repaint()
     finally:
@@ -530,28 +553,51 @@ def test_collapsed_idle_label_listening_equalizer_and_speaking_text(qapp):
 
         # Idle shows JARVIS at standard collapsed width
         notch.set_state("IDLE")
+        notch._width_anim.stop()
+        notch._on_width_anim_finished()
         assert notch.width() == COLLAPSED_W
         assert notch._assistant_name == "JARVIS"
         notch.repaint()
 
         # Listening shows equalizer bars that react to audio level
         notch.set_state("LISTENING")
+        notch._width_anim.stop()
+        notch._on_width_anim_finished()
         assert notch.width() == COLLAPSED_W
         notch.set_audio_level(0.7)
         notch._on_fx_tick()
         assert max(notch._bar_levels) > 0.25
         notch.repaint()
 
-        # Speaking widens collapsed pill and displays live spoken text
+        # Speaking widens collapsed pill smoothly and displays live spoken text
         notch.set_state("SPEAKING")
         notch.set_transcript("Opening Spotify now")
         assert notch._speech_text == "Opening Spotify now"
+        notch._width_anim.stop()
+        notch._on_width_anim_finished()
         assert notch.width() == SPEAKING_COLLAPSED_W
         notch.repaint()
+
+        # Expand / shrink triggers smooth flare pulse + opacity cross-fade
+        notch.expand()
+        assert notch._pulse_anim.state() == notch._pulse_anim.State.Running
+        notch._on_pulse_anim_value(0.6)
+        notch.repaint()
+        notch._anim.stop()
+        notch._on_anim_finished()
+        assert notch._content_opacity.opacity() == pytest.approx(1.0)
+
+        notch.collapse()
+        assert notch._pulse_anim.state() == notch._pulse_anim.State.Running
+        notch._anim.stop()
+        notch._on_anim_finished()
+        assert notch._content_opacity.opacity() == pytest.approx(0.0)
 
         # Returning to IDLE clears transient speech text and restores compact width
         notch.set_state("IDLE")
         assert notch._speech_text == ""
+        notch._width_anim.stop()
+        notch._on_width_anim_finished()
         assert notch.width() == COLLAPSED_W
         notch.repaint()
     finally:
