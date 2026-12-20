@@ -296,6 +296,9 @@ class WindowPanelsMixin:
 
     def _show_slide_alert(self, title: str, message: str):
         if getattr(self, "_notch_active", False):
+            # Out of scope for notch: AI coding / Antigravity status
+            if str(title or "").strip().upper().startswith("ANTIGRAVITY"):
+                return
             self._ensure_notch().show_alert(title, message, kind="alert")
             return
         if getattr(self, "_slide_alert", None) is None:

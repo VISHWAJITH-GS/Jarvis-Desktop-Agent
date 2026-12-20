@@ -1223,7 +1223,6 @@ class WindowAudioMixin:
         self._combo_mini_style = QComboBox()
         self._combo_mini_style.setStyleSheet(self._combo_clock_style.styleSheet())
         self._combo_mini_style.addItem("Notch", "notch")
-        self._combo_mini_style.addItem("Island", "island")
         self._combo_mini_style.addItem("Orb", "orb")
         try:
             from memory.config_manager import get_mini_style
@@ -1479,11 +1478,6 @@ class WindowAudioMixin:
                 self._wake_pill.setChecked(not curr)
 
     def _toggle_expanded(self, state: bool | None = None):
-        if getattr(self, "_notch_active", False) and getattr(self, "_notch", None) is not None:
-            want = (not self._notch._matrix_expanded) if state is None else bool(state)
-            self._notch.set_matrix_expanded(want)
-            return
-
         if state is None:
             self._expanded = not self._expanded
         else:

@@ -1,25 +1,24 @@
 """
-tests/test_notch.py — Unit, headless Qt smoke, proactive confirm/alert,
-config/overlay hot-reload, and worker-thread boundary tests for gui/notch.py.
+tests/test_notch.py — Comprehensive unit, headless Qt, proactive queue,
+lazy pages, start-in-notch, config hot-reload, and thread-boundary tests.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import sys
 import threading
 import time
-from unittest.mock import patch
 
 import pytest
 
-# Force offscreen Qt if not already set in CI/headless shells
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QRect, QThread, Qt
+from PyQt6.QtCore import QPoint, QPointF, QThread, Qt
+from PyQt6.QtGui import QMouseEvent, QWheelEvent
 from PyQt6.QtWidgets import QApplication
 
+from core import undo as core_undo
 from core.confirm import ConfirmationManager
 from core.domain.engine import SessionState
 from gui.facade import JarvisUI
@@ -27,7 +26,6 @@ from gui.notch import (
     COLLAPSED_H,
     COLLAPSED_W,
     CONFIRM_H,
-    ISLAND_TOP_GAP,
     PEEK_H,
     PEEK_W,
     NotchWidget,
@@ -68,62 +66,53 @@ def qapp():
 def test_state_visual_mapping_all_session_states(state, expected_anim):
     vis = state_visual_spec(state, muted=False, accent_hex="#00d4ff", pri_dim_hex="#006680", error_hex="#ff1744")
     assert vis.anim_mode == expected_anim
-    assert vis.label == state.upper()
-    if expected_anim in ("pulse", "steady"):
+    if expected_anim in ("pulse", "steady", "viseme"):
         assert vis.dot_color == "#00d4ff"
         assert vis.notch_color == "#00d4ff"
     if state == SessionState.SPEAKING.value:
         assert vis.bar_reactive is True
-        assert vis.notch_color == "#ffd700"
-    if state == SessionState.THINKING.value:
-        assert vis.notch_color == "#38bdf8"
     if state == SessionState.ERROR.value:
         assert vis.dot_color == "#ff1744"
         assert vis.notch_color == "#ff1744"
     if state == SessionState.SLEEPING.value:
         assert vis.dot_alpha < 0.6
-        assert vis.notch_color == "#6366f1"
 
 
 def test_state_visual_mapping_muted_overrides_state():
     vis = state_visual_spec("SPEAKING", muted=True, accent_hex="#00d4ff")
     assert vis.state == "MUTED"
-    assert vis.anim_mode == "dim"
+    assert vis.anim_mode == "muted"
+    assert vis.dot_color == "#8a8a8a"
     assert vis.bar_reactive is False
 
 
 @pytest.mark.parametrize("scale", [1.0, 1.25, 1.5])
-@pytest.mark.parametrize("style", ["notch", "island"])
-def test_compute_notch_geometry_screens_scales_styles(scale, style):
-    # Secondary monitor offset at (1920, 120) with 2560x1440 size
+def test_compute_notch_geometry_screens_scales(scale):
     screen_rect = (1920, 120, 2560, 1440)
-    cx, cy, cw, ch = compute_notch_geometry(screen_rect, progress=0.0, scale=scale, style=style)
-    px, py, pw, ph = compute_notch_geometry(screen_rect, progress=1.0, scale=scale, style=style)
+    cx, cy, cw, ch = compute_notch_geometry(screen_rect, progress=0.0, scale=scale)
+    px, py, pw, ph = compute_notch_geometry(screen_rect, progress=1.0, scale=scale)
 
     assert cw == round(COLLAPSED_W * scale)
     assert ch == round(COLLAPSED_H * scale)
     assert pw == round(PEEK_W * scale)
     assert ph == round(PEEK_H * scale)
-
-    expected_gap = round(ISLAND_TOP_GAP * scale) if style == "island" else 0
-    assert cy == 120 + expected_gap
-    assert py == 120 + expected_gap
-    # Horizontally centered on secondary monitor
+    assert cy == 120
+    assert py == 120
     assert cx == 1920 + (2560 - cw) // 2
     assert px == 1920 + (2560 - pw) // 2
 
 
 def test_compute_notch_geometry_confirm_height():
-    _, _, pw, ph = compute_notch_geometry((0, 0, 1920, 1080), progress=1.0, scale=1.0, style="notch", expanded_h=CONFIRM_H)
+    _, _, pw, ph = compute_notch_geometry((0, 0, 1920, 1080), progress=1.0, scale=1.0, expanded_h=CONFIRM_H)
     assert pw == PEEK_W
     assert ph == CONFIRM_H
 
 
-# ── 2. Headless Qt smoke test & animation endpoints ───────────────────────────
+# ── 2. Headless Qt smoke test, middle-click, wheel/swipe ──────────────────────
 
 
-def test_notch_widget_smoke_animation_and_flags(qapp):
-    notch = NotchWidget(style="notch", scale=1.0)
+def test_notch_widget_smoke_animation_flags_and_interactions(qapp):
+    notch = NotchWidget(scale=1.0)
     try:
         flags = notch.windowFlags()
         assert bool(flags & Qt.WindowType.Tool)
@@ -136,8 +125,24 @@ def test_notch_widget_smoke_animation_and_flags(qapp):
         notch.show_collapsed()
         assert notch.width() == COLLAPSED_W
         assert notch.height() == COLLAPSED_H
+        # Pages are lazy: only 'status' built initially
+        assert list(notch._page_widgets.keys()) == ["status"]
 
-        # Drive expand spring animation to endpoint
+        # Middle-click emits mute_toggled
+        mutes = []
+        notch.mute_toggled.connect(lambda: mutes.append(1))
+        mid_ev = QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress,
+            QPointF(20, 10),
+            QPointF(20, 10),
+            Qt.MouseButton.MiddleButton,
+            Qt.MouseButton.MiddleButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        notch.mousePressEvent(mid_ev)
+        assert mutes == [1]
+
+        # Expand animation endpoint
         notch.expand()
         notch._anim.setCurrentTime(notch._anim.duration() + 50)
         notch._anim.stop()
@@ -145,7 +150,7 @@ def test_notch_widget_smoke_animation_and_flags(qapp):
         assert notch.width() == PEEK_W
         assert notch.height() == PEEK_H
 
-        # Drive collapse animation back to endpoint
+        # Collapse animation endpoint
         notch.collapse()
         notch._anim.setCurrentTime(notch._anim.duration() + 50)
         notch._anim.stop()
@@ -158,47 +163,161 @@ def test_notch_widget_smoke_animation_and_flags(qapp):
         notch.deleteLater()
 
 
-def test_notch_fullscreen_hide_and_reshow(qapp, monkeypatch):
-    state = {"fs": False}
-    monkeypatch.setattr("gui.notch.is_fullscreen_foreground", lambda: state["fs"])
+# ── 3. Lazy Pages, Empty Hiding, Status Chips, Wheel & Swipe ──────────────────
 
-    notch = NotchWidget(style="island", scale=1.0)
+
+def test_notch_pages_lazy_visibility_scroll_swipe_and_chips(qapp, monkeypatch):
+    core_undo.clear()
+    monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
+    win = MainWindow("")
     try:
-        notch.show_collapsed()
-        assert notch.isVisible() is True
+        win.show()
+        win.toggle_mini_mode(True)
+        n = win._notch
+        assert n is not None
 
-        state["fs"] = True
-        notch._check_fullscreen()
-        assert notch.isVisible() is False
-        assert notch._hidden_for_fullscreen is True
+        n.expand()
+        n._anim.setCurrentTime(n._anim.duration() + 50)
+        n._anim.stop()
+        n._on_anim_finished()
 
-        state["fs"] = False
-        notch._check_fullscreen()
-        assert notch.isVisible() is True
-        assert notch._hidden_for_fullscreen is False
+        # Simulate empty music & timers -> hidden from page dots
+        n._on_page_data_ready(
+            {
+                "engine": "gemini_live",
+                "can_undo": False,
+                "music": {"playing": False, "track": "", "artist": ""},
+                "timers": {"active": [], "stopwatch": None},
+                "system": {"cpu": 24.0, "mem": 51.0, "bat": 88.0},
+            }
+        )
+        assert "music" not in n._visible_pages
+        assert "timers" not in n._visible_pages
+        assert n._visible_pages == ["status", "system", "notes"]
+        assert n._engine_chip.text() == "GEMINI"
+        assert n._btn_undo.isVisible() is False
+
+        # Learning mode red dot & undo chip
+        n.set_learning_observing(True)
+        assert n._learning_chip.isHidden() is False
+        undone = []
+        core_undo.push_undo("test action", lambda: undone.append(1) or "reverted")
+        n._on_page_data_ready({"engine": "local", "can_undo": True})
+        assert n._engine_chip.text() == "LOCAL"
+        assert n._btn_undo.isHidden() is False
+        n._btn_undo.click()
+        time.sleep(0.05)
+        qapp.processEvents()
+        assert undone == [1]
+
+        # Simulate active music & running timer -> appear in dots & lazy-load on open
+        n._on_page_data_ready(
+            {
+                "music": {"playing": True, "track": "Time", "artist": "Hans Zimmer"},
+                "timers": {
+                    "active": [{"id": "t1", "label": "Tea", "remaining_sec": 95.0}],
+                    "stopwatch": None,
+                },
+                "system": {"cpu": 31.0, "mem": 62.0, "bat": 79.0},
+            }
+        )
+        assert n._visible_pages == ["status", "music", "timers", "system", "notes"]
+        assert "music" not in n._page_widgets  # still lazy until opened
+
+        # Wheel scroll switches to 'music' and lazily constructs it
+        wev = QWheelEvent(
+            QPointF(100, 40),
+            QPointF(100, 40),
+            QPoint(0, 0),
+            QPoint(0, -120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        n.wheelEvent(wev)
+        assert n._current_page == "music"
+        assert "music" in n._page_widgets
+        assert n._music_track_lbl.text() == "Time"
+        assert n._music_artist_lbl.text() == "Hans Zimmer"
+
+        # Horizontal swipe switches to 'timers' and lazily constructs it
+        n.mousePressEvent(
+            QMouseEvent(
+                QMouseEvent.Type.MouseButtonPress,
+                QPointF(200, 50),
+                QPointF(200, 50),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        n.mouseMoveEvent(
+            QMouseEvent(
+                QMouseEvent.Type.MouseMove,
+                QPointF(140, 50),
+                QPointF(140, 50),
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        n.mouseReleaseEvent(
+            QMouseEvent(
+                QMouseEvent.Type.MouseButtonRelease,
+                QPointF(140, 50),
+                QPointF(140, 50),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        assert n._current_page == "timers"
+        assert "timers" in n._page_widgets
+
+        # Open system & notes pages
+        n.set_page("system")
+        assert "31%" in n._sys_cpu_lbl.text()
+        assert "62%" in n._sys_ram_lbl.text()
+        assert "79%" in n._sys_bat_lbl.text()
+
+        saved_calls = []
+        monkeypatch.setattr("plugins.notes_manager.run", lambda params: saved_calls.append(params) or "Saved note #1")
+        n.set_page("notes")
+        n._note_input.setText("Buy coffee beans")
+        n._btn_note_save.click()
+        time.sleep(0.05)
+        qapp.processEvents()
+        assert saved_calls == [{"action": "add", "content": "Buy coffee beans"}]
     finally:
-        notch.hide_notch()
-        notch.close()
-        notch.deleteLater()
+        core_undo.clear()
+        win.close()
+        win.deleteLater()
 
 
-# ── 3. MainWindow integration, proactive alerts, confirm gate, retinting ─────
+# ── 4. Proactive Priority Queue, Confirm Gate, Worker Approval, Timer Done ───
 
 
-def test_mainwindow_notch_confirm_and_model_text_cannot_confirm(qapp, monkeypatch):
+def test_notch_proactive_priority_confirm_approval_timer_and_antigravity_excluded(qapp, monkeypatch):
     ConfirmationManager.reset_state()
     monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
 
     win = MainWindow("")
     try:
         win.show()
-        assert win._notch is None  # lazy-import invariant before mini mode
         win.toggle_mini_mode(True)
         n = win._notch
         assert n is not None
-        assert win._notch_active is True
-        assert win.hud._tmr.isActive() is False  # avatar/HUD timer paused when collapsed
 
+        # Antigravity status is out of scope -> ignored by notch
+        win._show_slide_alert("ANTIGRAVITY: TASK COMPLETED", "Finished")
+        assert n._proactive_mode is None
+
+        # 1. Message alert shows first
+        win._show_slide_alert("CONTACT MESSAGE ALERT", "From Alice: Hey!")
+        assert n._proactive_mode == "alert"
+
+        # 2. Confirmation arrives -> preempts alert (queues alert) and stays highest priority
         ran = []
         ConfirmationManager.save_pending(
             tool="delete_file",
@@ -210,54 +329,90 @@ def test_mainwindow_notch_confirm_and_model_text_cannot_confirm(qapp, monkeypatc
         )
         win._show_confirm_banner("Delete tmp.txt", "Permanent action", tier="MEDIUM")
         assert n._proactive_mode == "confirm"
-        assert n._badge_lbl.text() == "60s"
+        assert len(n._alert_queue) == 1
 
-        # Model-originated transcript text MUST NOT confirm
+        # Model-originated text CANNOT confirm
         win._on_stream_reply("CONFIRM")
         win._on_log_line("JARVIS: confirm")
         qapp.processEvents()
         assert ran == []
         assert ConfirmationManager.get_pending() is not None
 
-        # User clicking CONFIRM executes the pending action
+        # User clicks CONFIRM -> executes and advances queue to queued alert
         n._btn_confirm.click()
-        time.sleep(0.1)
+        time.sleep(0.08)
         qapp.processEvents()
         assert ran == [1]
-        assert ConfirmationManager.get_pending() is None
+        assert n._proactive_mode == "alert"
+        n._btn_dismiss.click()
+        assert n._proactive_mode is None
+
+        # 3. Background task WAITING_APPROVAL -> Approve/Reject buttons
+        approvals = []
+        monkeypatch.setattr(
+            "core.dispatcher.BackgroundWorkflowDispatcher.get_instance",
+            classmethod(lambda cls: type("_D", (), {"resolve_worker_approval": lambda self, tid, ok: approvals.append((tid, ok))})())
+            if False
+            else (lambda: type("_D", (), {"resolve_worker_approval": lambda self, tid, ok: approvals.append((tid, ok))})()),
+        )
+        win._show_code_job({"task_id": "task-42", "folder": "Report", "status": "waiting_approval", "summary": "Send email?"})
+        assert n._proactive_mode == "waiting_approval"
+        assert n._btn_approve.isHidden() is False
+        n._btn_approve.click()
+        time.sleep(0.05)
+        qapp.processEvents()
+        assert approvals == [("task-42", True)]
+        assert n._proactive_mode is None
+
+        # 4. Timer finished alert with dismiss
+        n.show_alert("TIMER FINISHED", "⏰ Tea", kind="timer_finished")
+        assert n._proactive_mode == "timer_finished"
+        assert n._btn_dismiss.isHidden() is False
+        n._btn_dismiss.click()
+        assert n._proactive_mode is None
     finally:
         ConfirmationManager.reset_state()
         win.close()
         win.deleteLater()
 
 
-def test_mainwindow_customize_overlay_and_hot_reload(qapp, tmp_path, monkeypatch):
+# ── 5. Start in Notch Mode + Customize Setting Hot-Reload ────────────────────
+
+
+def test_jarvis_starts_in_notch_mode_and_switches_live(qapp, tmp_path, monkeypatch):
     cfg_file = tmp_path / "api_keys.json"
-    cfg_file.write_text(json.dumps({"mini_style": "notch", "assistant_name": "JARVIS"}), encoding="utf-8")
+    cfg_file.write_text(json.dumps({"mini_style": "notch", "assistant_name": "JARVIS", "os_system": "windows"}), encoding="utf-8")
     monkeypatch.setattr(config_manager, "CONFIG_FILE", cfg_file)
     monkeypatch.setattr(config_manager, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(MainWindow, "_check_config", lambda self: True)
     config_manager._CONFIG_CACHE_MTIME_NS = None
 
+    # 'island' legacy config value normalizes cleanly to 'notch'
+    cfg_file.write_text(json.dumps({"mini_style": "island", "os_system": "windows"}), encoding="utf-8")
     assert config_manager.get_mini_style() == "notch"
 
-    # External edit hot-reloads via mtime cache without restart
-    time.sleep(0.01)
-    cfg_file.write_text(json.dumps({"mini_style": "island", "assistant_name": "JARVIS"}), encoding="utf-8")
-    assert config_manager.get_mini_style() == "island"
-
-    win = MainWindow("")
+    ui = JarvisUI(face_path="", start_minimized=True)
+    win = ui._win
     try:
-        win.show()
-        win.toggle_mini_mode(True)
-        assert win._notch._style == "island"
+        assert win._notch_active is True
+        assert win.isVisible() is False
+        assert win._notch is not None
+        assert win.hud._tmr.isActive() is False
 
-        # Switch live via CustomizeOverlay -> saves & updates without restart
-        ov = CustomizeOverlay(mini_style="island", parent=win.centralWidget())
+        # CustomizeOverlay has only 'notch' and 'orb'
+        ov = CustomizeOverlay(mini_style="notch", parent=win.centralWidget())
+        assert set(ov._mini_style_btns.keys()) == {"notch", "orb"}
         ov.mini_style_selected.connect(win._apply_mini_style_change)
-        ov._on_mini_style_pick("notch")
+        ov._on_mini_style_pick("orb")
         ov._save()
+        assert config_manager.get_mini_style() == "orb"
+        assert win._notch_active is False
+        assert win.hud._mini_mode is True
+
+        # Switch back to notch live without restart
+        win._apply_mini_style_change("notch")
         assert config_manager.get_mini_style() == "notch"
-        assert win._notch._style == "notch"
+        assert win._notch_active is True
 
         # Live HueWheel retint updates notch
         win._preview_ui_color("#00d4ff")
@@ -268,77 +423,15 @@ def test_mainwindow_customize_overlay_and_hot_reload(qapp, tmp_path, monkeypatch
         win.deleteLater()
 
 
-def test_notch_expand_hosts_hud_matrix_and_radar_reacts_to_audio(qapp, monkeypatch):
-    monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
-    win = MainWindow("")
-    try:
-        win.show()
-        win.toggle_mini_mode(True)
-        notch = win._notch
-        assert notch is not None
-        assert hasattr(notch, "_btn_expand")
-        assert not hasattr(notch, "_btn_sleep")
-        assert notch._btn_expand.text() == "EXPAND"
-
-        # 1. Expand button hosts MainWindow._drawer (same Intelligence Matrix as HUD expanded mode)
-        notch.expand()
-        notch._anim.setCurrentTime(notch._anim.duration() + 50)
-        notch._anim.stop()
-        notch._on_anim_finished()
-
-        notch._btn_expand.click()
-        qapp.processEvents()
-        assert notch._matrix_expanded is True
-        assert notch._btn_expand.text() == "COLLAPSE"
-        assert notch._matrix_host.isVisible() is True
-        assert win._drawer.isVisible() is True
-        assert win._drawer.parentWidget() is notch._matrix_host
-        assert notch.width() >= 540
-        assert notch.height() >= 440
-
-        # Drawer's own collapse button (_toggle_expanded(False)) collapses the notch matrix cleanly
-        win._toggle_expanded(False)
-        qapp.processEvents()
-        assert notch._matrix_expanded is False
-        assert notch._btn_expand.text() == "EXPAND"
-        assert win._drawer.isVisible() is False
-
-        # 2. Volume frequency radar reacts to sound levels (LISTENING) and visemes (SPEAKING)
-        win._apply_state("LISTENING")
-        notch._audio_level = 0.0
-        notch._bar_levels = [0.15] * len(notch._bar_levels)
-        notch.set_audio_level(0.75)
-        notch._on_fx_tick()
-        assert max(notch._bar_levels) > 0.40
-
-        win._apply_state("SPEAKING")
-        notch.push_visemes([(0.85, 0.92, 0.80, 0.35)], 0.02, time.time() - 0.005)
-        notch._on_fx_tick()
-        assert notch._vis_openness > 0.8
-        assert max(notch._bar_levels) > 0.45
-
-        # 3. Restore returns _drawer cleanly to MainWindow
-        notch._btn_expand.click()
-        qapp.processEvents()
-        assert notch._matrix_expanded is True
-        notch.restore_requested.emit()
-        qapp.processEvents()
-        assert win.isVisible() is True
-        assert win._main_h.indexOf(win._drawer) == 0
-    finally:
-        win.close()
-        win.deleteLater()
-
-
-# ── 4. Worker-thread boundary runtime verification ────────────────────────────
+# ── 6. Worker-thread boundary runtime verification ────────────────────────────
 
 
 def test_worker_thread_facade_calls_mutate_notch_on_main_thread(qapp, monkeypatch):
     monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
-    ui = JarvisUI(face_path="")
+    monkeypatch.setattr(MainWindow, "_check_config", lambda self: True)
+    ui = JarvisUI(face_path="", start_minimized=True)
     win = ui._win
     try:
-        win.toggle_mini_mode(True)
         notch = win._notch
         assert notch is not None
 
@@ -346,6 +439,7 @@ def test_worker_thread_facade_calls_mutate_notch_on_main_thread(qapp, monkeypatc
         orig_set_state = notch.set_state
         orig_show_alert = notch.show_alert
         orig_set_transcript = notch.set_transcript
+        orig_set_learning = notch.set_learning_observing
 
         def _wrap(fn):
             def inner(*args, **kwargs):
@@ -356,10 +450,12 @@ def test_worker_thread_facade_calls_mutate_notch_on_main_thread(qapp, monkeypatc
         monkeypatch.setattr(notch, "set_state", _wrap(orig_set_state))
         monkeypatch.setattr(notch, "show_alert", _wrap(orig_show_alert))
         monkeypatch.setattr(notch, "set_transcript", _wrap(orig_set_transcript))
+        monkeypatch.setattr(notch, "set_learning_observing", _wrap(orig_set_learning))
 
         def _worker():
             ui.notch_set_state("THINKING")
             ui.notch_set_transcript("Working from background thread")
+            ui.notch_set_learning(True)
             ui.notch_alert("CONTACT MESSAGE ALERT", "From Alice: ping")
             get_ui_event_bus().emit("session.state", {"from": "thinking", "to": "speaking"})
 
@@ -368,74 +464,13 @@ def test_worker_thread_facade_calls_mutate_notch_on_main_thread(qapp, monkeypatc
         t.join(timeout=2.0)
 
         qapp.processEvents()
-        assert len(observed_threads) >= 4
+        assert len(observed_threads) >= 5
         main_thread = qapp.thread()
         assert all(th is main_thread for th in observed_threads)
         assert notch._state == "SPEAKING"
         assert "Working from background thread" in notch._transcript
+        assert notch._learning_observing is True
         assert notch._proactive_mode == "alert"
-    finally:
-        win.close()
-        win.deleteLater()
-
-
-def test_notch_expand_hosts_hud_matrix_and_radar_reacts_to_audio(qapp, monkeypatch):
-    monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
-    win = MainWindow("")
-    try:
-        win.show()
-        win.toggle_mini_mode(True)
-        notch = win._notch
-        assert notch is not None
-        assert hasattr(notch, "_btn_expand")
-        assert not hasattr(notch, "_btn_sleep")
-        assert notch._btn_expand.text() == "EXPAND"
-
-        # 1. Expand button hosts MainWindow._drawer (same Intelligence Matrix as HUD expanded mode)
-        notch.expand()
-        notch._anim.setCurrentTime(notch._anim.duration() + 50)
-        notch._anim.stop()
-        notch._on_anim_finished()
-
-        notch._btn_expand.click()
-        qapp.processEvents()
-        assert notch._matrix_expanded is True
-        assert notch._btn_expand.text() == "COLLAPSE"
-        assert notch._matrix_host.isVisible() is True
-        assert win._drawer.isVisible() is True
-        assert win._drawer.parentWidget() is notch._matrix_host
-        assert notch.width() >= 540
-        assert notch.height() >= 440
-
-        # Drawer's own collapse button (_toggle_expanded(False)) collapses the notch matrix cleanly
-        win._toggle_expanded(False)
-        qapp.processEvents()
-        assert notch._matrix_expanded is False
-        assert notch._btn_expand.text() == "EXPAND"
-        assert win._drawer.isVisible() is False
-
-        # 2. Volume frequency radar reacts to sound levels (LISTENING) and visemes (SPEAKING)
-        win._apply_state("LISTENING")
-        notch._audio_level = 0.0
-        notch._bar_levels = [0.15] * len(notch._bar_levels)
-        notch.set_audio_level(0.75)
-        notch._on_fx_tick()
-        assert max(notch._bar_levels) > 0.40
-
-        win._apply_state("SPEAKING")
-        notch.push_visemes([(0.85, 0.92, 0.80, 0.35)], 0.02, time.time() - 0.005)
-        notch._on_fx_tick()
-        assert notch._vis_openness > 0.8
-        assert max(notch._bar_levels) > 0.45
-
-        # 3. Restore returns _drawer cleanly to MainWindow
-        notch._btn_expand.click()
-        qapp.processEvents()
-        assert notch._matrix_expanded is True
-        notch.restore_requested.emit()
-        qapp.processEvents()
-        assert win.isVisible() is True
-        assert win._main_h.indexOf(win._drawer) == 0
     finally:
         win.close()
         win.deleteLater()

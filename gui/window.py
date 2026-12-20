@@ -115,6 +115,7 @@ class MainWindow(
     _notch_transcript_sig = pyqtSignal(str)  # Thread-safe notch transcript line
     _notch_visemes_sig = pyqtSignal(object, float, float)  # (frames, hop, at)
     _notch_audio_sig = pyqtSignal(float)  # Thread-safe audio level for notch bars
+    _notch_learning_sig = pyqtSignal(bool)  # Thread-safe skill learning observing indicator
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -370,6 +371,8 @@ class MainWindow(
         self._notch_transcript_sig.connect(self._on_notch_transcript)
         self._notch_visemes_sig.connect(self._on_notch_visemes)
         self._notch_audio_sig.connect(self._on_notch_audio)
+        self._notch_learning_sig.connect(self._on_notch_learning)
+        self._start_minimized_after_setup = False
         self._bus_session_state_cb = None
         try:
             from ui.event_bus import get_ui_event_bus
@@ -521,7 +524,6 @@ class MainWindow(
             except Exception:
                 pass
             self._notch = None
-        self.restore_drawer_to_window()
         super().closeEvent(event)
 
     def _on_notch_state(self, state: str) -> None:
@@ -548,6 +550,22 @@ class MainWindow(
         if getattr(self, "_notch", None) is not None and getattr(self, "_notch_active", False):
             self._notch.set_audio_level(level)
 
+    def _on_notch_learning(self, observing: bool) -> None:
+        if getattr(self, "_notch", None) is not None:
+            self._notch.set_learning_observing(observing)
+
+    def _on_notch_worker_approval(self, task_id: str, approved: bool) -> None:
+        """Resolve background worker WAITING_APPROVAL from user notch button click."""
+        if not task_id:
+            return
+        def _work():
+            try:
+                from core.dispatcher import BackgroundWorkflowDispatcher
+                BackgroundWorkflowDispatcher.get_instance().resolve_worker_approval(task_id, bool(approved))
+            except Exception:
+                pass
+        threading.Thread(target=_work, daemon=True, name="notch-worker-approval").start()
+
     def _get_mini_style(self) -> str:
         try:
             from memory.config_manager import get_mini_style
@@ -573,50 +591,9 @@ class MainWindow(
             notch.sleep_wake_requested.connect(self._tap_wake_manual)
             notch.stop_requested.connect(self._do_interrupt)
             notch.confirm_answered.connect(self._on_confirm_answered)
+            notch.worker_approval_answered.connect(self._on_notch_worker_approval)
             self._notch = notch
         return self._notch
-
-    def attach_drawer_to_notch(self, host_layout: QVBoxLayout) -> bool:
-        """Temporarily host the Intelligence Matrix (_drawer) inside the expanded notch."""
-        drawer = getattr(self, "_drawer", None)
-        if drawer is None or host_layout is None:
-            return False
-        try:
-            if hasattr(self, "_main_h") and self._main_h is not None:
-                self._main_h.removeWidget(drawer)
-            if host_layout.indexOf(drawer) == -1:
-                host_layout.addWidget(drawer, stretch=1)
-            drawer.setVisible(True)
-            self._expanded = True
-            if hasattr(self, "_refresh_brain_btn"):
-                self._refresh_brain_btn()
-            if hasattr(self, "_drawer_tabs"):
-                idx = self._drawer_tabs.currentIndex()
-                if idx == 2 and hasattr(self, "_refresh_audio_tab"):
-                    self._refresh_audio_tab()
-                elif idx == 4 and hasattr(self, "_refresh_tasks_tab"):
-                    self._refresh_tasks_tab()
-                elif idx == 5 and hasattr(self, "_agents_tab"):
-                    self._agents_tab.refresh()
-            return True
-        except Exception:
-            return False
-
-    def restore_drawer_to_window(self) -> None:
-        """Return _drawer from the notch back to MainWindow._main_h."""
-        drawer = getattr(self, "_drawer", None)
-        if drawer is None:
-            return
-        try:
-            if getattr(self, "_notch", None) is not None and hasattr(self._notch, "_matrix_layout"):
-                self._notch._matrix_layout.removeWidget(drawer)
-            if hasattr(self, "_main_h") and self._main_h is not None:
-                if self._main_h.indexOf(drawer) == -1:
-                    self._main_h.insertWidget(0, drawer, stretch=1)
-            drawer.setVisible(False)
-            self._expanded = False
-        except Exception:
-            pass
 
     def _restore_from_notch(self) -> None:
         """Hide the notch and restore MainWindow to its previous normal geometry."""
@@ -631,7 +608,6 @@ class MainWindow(
 
         if getattr(self, "_notch", None) is not None:
             self._notch.hide_notch()
-        self.restore_drawer_to_window()
 
         self._notch_active = False
         self._is_minimized_top = False

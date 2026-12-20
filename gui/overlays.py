@@ -272,7 +272,7 @@ class CustomizeOverlay(QWidget):
     """Floating overlay — change assistant name, user name, UI colour, voice, and mini style."""
 
     saved = pyqtSignal(str, str, str, str)  # assistant_name, user_name, ui_color, voice
-    mini_style_selected = pyqtSignal(str)  # "notch" | "island" | "orb"
+    mini_style_selected = pyqtSignal(str)  # "notch" | "orb"
     _OW, _OH = 400, 560
 
     def __init__(self, assistant_name="JARVIS", user_name="", ui_color=DEFAULT_UI_COLOR, voice="", mini_style="", parent=None):
@@ -356,7 +356,7 @@ class CustomizeOverlay(QWidget):
         lay.addLayout(voice_row)
         self._refresh_voice_btns()
 
-        # ── Minimized style — Notch / Island / Orb ───────────────────────────
+        # ── Minimized style — Notch / Orb ────────────────────────────────────
         from memory.config_manager import DEFAULT_MINI_STYLE, MINI_STYLES, get_mini_style
 
         lay.addSpacing(2)
@@ -365,8 +365,8 @@ class CustomizeOverlay(QWidget):
         self._sel_mini_style = cur_ms if cur_ms in MINI_STYLES else DEFAULT_MINI_STYLE
         self._mini_style_btns: dict[str, QPushButton] = {}
         ms_row = QHBoxLayout()
-        ms_row.setSpacing(4)
-        for _ms in ("notch", "island", "orb"):
+        ms_row.setSpacing(6)
+        for _ms in ("notch", "orb"):
             b = QPushButton(_ms.upper())
             b.setCheckable(True)
             b.setFixedHeight(26)

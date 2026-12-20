@@ -113,7 +113,7 @@ def _apply_ui_scale() -> None:
 
 
 class JarvisUI:
-    def __init__(self, face_path: str, size=None):
+    def __init__(self, face_path: str, size=None, start_minimized: bool = True):
         _apply_ui_scale()
         self._is_closed = False
         self._app = QApplication.instance() or QApplication(sys.argv)
@@ -123,6 +123,11 @@ class JarvisUI:
         self._win = MainWindow(face_path)
         self.root = _RootShim(self._app, self)
         self._win.show()
+        if start_minimized and self._win._get_mini_style() != "orb":
+            if getattr(self._win, "_ready", False):
+                self._win.toggle_minimize_top(True)
+            else:
+                self._win._start_minimized_after_setup = True
 
     def _is_alive(self) -> bool:
         if getattr(self, "_is_closed", False):
@@ -464,6 +469,15 @@ class JarvisUI:
             if not self._is_alive():
                 return
             self._win._notch_transcript_sig.emit(str(text or ""))
+        except (RuntimeError, AttributeError):
+            pass
+
+    def notch_set_learning(self, observing: bool) -> None:
+        """Thread-safe: show/hide red learning indicator dot on the expanded Notch."""
+        try:
+            if not self._is_alive():
+                return
+            self._win._notch_learning_sig.emit(bool(observing))
         except (RuntimeError, AttributeError):
             pass
 

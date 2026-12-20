@@ -616,7 +616,7 @@ class WindowControlsMixin:
                 self._combo_mini_style.setCurrentIndex(idx)
                 self._combo_mini_style.blockSignals(False)
 
-        if getattr(self, "_notch", None) is not None and norm in ("notch", "island"):
+        if getattr(self, "_notch", None) is not None and norm == "notch":
             self._notch.set_style(norm)
 
         if getattr(self, "_is_minimized_top", False):
@@ -1183,5 +1183,8 @@ class WindowControlsMixin:
         self._apply_state("LISTENING")
         self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
+        if getattr(self, "_start_minimized_after_setup", False) and self._get_mini_style() != "orb":
+            self._start_minimized_after_setup = False
+            self.toggle_minimize_top(True)
 
 

@@ -10,9 +10,9 @@ This document explains how JARVIS renders its desktop HUD, enforces Qt thread sa
 
 | Module | Responsibility |
 |---|---|
-| `gui/facade.py` | `JarvisUI` — thread-safe public API (`write_log`, `show_content`, `show_quiz`, `show_review`, `show_video`, `set_state`, `sync_mute_state`, `show_screen_glow`, `show_slide_alert`, `show_task_progress`, `notch_set_state`, `notch_alert`, `notch_set_transcript`) and DPI auto-scaling (`_auto_ui_scale`, `_apply_ui_scale`). |
+| `gui/facade.py` | `JarvisUI` — thread-safe public API (`write_log`, `show_content`, `show_quiz`, `show_review`, `show_video`, `set_state`, `sync_mute_state`, `show_screen_glow`, `show_slide_alert`, `show_task_progress`, `notch_set_state`, `notch_alert`, `notch_set_transcript`, `notch_set_learning`) and DPI auto-scaling (`_auto_ui_scale`, `_apply_ui_scale`). |
 | `gui/window.py`, `gui/window_*.py` | `MainWindow` — frameless resizable window, media playback (`QMediaPlayer` / `QGraphicsVideoItem`), audio controls, panel management, and `pyqtSignal` slots. |
-| `gui/notch.py` | `NotchWidget` — top-center macOS Notch / Dynamic Island minimized mode (`mini_style`: `notch`, `island`, `orb` fallback), lazy-imported when `mini_style != "orb"`. |
+| `gui/notch.py` | `NotchWidget` — top-center macOS Notch minimized interface (`mini_style`: `notch` default, `orb` legacy fallback), lazy-imported when `mini_style != "orb"`. |
 | `gui/hud.py` | `HudCanvas` and `HudConversationWidget` (streaming user/assistant transcript with top/bottom gradient fade `HudFadeOverlay`). |
 | `gui/docks.py` | `BottomChatDock`, `LeftSearchDock`, `MinimizedDisplaysDock`, `MinimizedDisplayPill`. |
 | `gui/overlays.py`, `gui/settings_overlays.py`, `gui/providers_panel.py` | `SetupOverlay`, `CustomizeOverlay` (HueWheel accent retinting), `PluginManagerOverlay`, `PermissionsDrawerOverlay`, `MemoryOverlay`, `AudioDeviceOverlay`, `ProvidersOverlay`, `ConfirmBanner`, `RemoteKeyOverlay`. |
@@ -25,14 +25,14 @@ This document explains how JARVIS renders its desktop HUD, enforces Qt thread sa
 - Worker threads call methods on `player` (`JarvisUI`), which only emit `pyqtSignal`s on `MainWindow` (e.g., `show_content` → `_content_sig` → `_show_content` slot).
 - `JarvisUI` also exposes `_RootShim` (`mainloop()` calling `QApplication.exec()`) for lifecycle compatibility.
 
-### Minimized Notch / Dynamic Island Mode (`gui/notch.py`, `mini_style`)
-- Configured via `mini_style` in `config/api_keys.json` (`notch` default, `island`, or `orb` legacy 58×58 bottom-left reactor fallback; mtime-cached hot-reload in `memory/config_manager.py`, selectable in `CustomizeOverlay` and Settings tab without restart).
-- **Three levels**:
-  1. **Collapsed** (~180×30 px, top-center of `MainWindow`'s monitor): `QPainterPath` pill with state-tinted glass gradient/border (`LISTENING` accent, `SPEAKING` gold, `THINKING` light blue, `SLEEPING` dim indigo, `MUTED` gray, `ERROR` red), audio-reactive concentric radar dot, and multi-band volume frequency radar bars (reacting to mic levels and viseme energy/openness/formant/tilt; live `C` palette retinting). `HudCanvas` paint timer is paused while collapsed.
-  2. **Peek (hover)** (~380×110 px, `QVariantAnimation` + `QEasingCurve.OutBack`, 400 ms leave debounce): state label, last transcript line, and no-focus buttons (`MIC`/`MUTED`, `EXPAND`/`COLLAPSE`, `STOP`, `HUD`). Clicking `EXPAND` expands the notch to host the full **JARVIS Intelligence Matrix** (`MainWindow._drawer` with all 6 tabs: `CHAT LOG`, `TELEMETRY`, `AUDIO CORE`, `SETTINGS`, `TASKS`, `AGENTS`).
-  3. **Full HUD (click)**: hides the notch, resumes the HUD paint timer, and restores `MainWindow` to its previous geometry.
-- **Proactive expansion**: auto-expands for `ContactWatcher` alerts and `show_task_progress` / `WAITING_APPROVAL` (~4 s auto-collapse) and for pending confirmations (`PendingAction` CONFIRM / CANCEL + 60 s countdown, staying expanded until resolved or expired via the same user-only `ConfirmationManager.resolve_by_button` path as `ConfirmBanner`).
-- **Desktop safety**: `WA_ShowWithoutActivating` + Windows `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (never steals focus), `WDA_EXCLUDEFROMCAPTURE` (absent from screen captures), and hides automatically when `SHQueryUserNotificationState` reports a fullscreen app/game.
+### Minimized Notch Mode (`gui/notch.py`, `mini_style`)
+- Configured via `mini_style` in `config/api_keys.json` (`notch` default, or `orb` legacy 58×58 bottom-left reactor fallback; mtime-cached hot-reload in `memory/config_manager.py`, selectable in `CustomizeOverlay` and Settings tab without restart). JARVIS starts directly in notch mode when configured.
+- **Three sizes**:
+  1. **Collapsed** (~180×30 px, flush top-center of `MainWindow`'s monitor): `QPainterPath` pill with **only** the state dot (pulse in `LISTENING`, shimmer in `THINKING`, steady in `ACTING`/`VERIFYING`, lip-sync bars in `SPEAKING`, dim in `SLEEPING`, struck-grey dot in `MUTED`, red in `ERROR`) — no text. `HudCanvas` paint timer is paused while collapsed.
+  2. **Expanded / Peek** (~380×110 px, `QVariantAnimation` + `QEasingCurve.OutBack`, 400 ms leave debounce): swipe/scroll pages with page dots (`status` always first with state label, transcript line, `MIC`/`MUTED`, `SLEEP`/`WAKE`, `STOP`, `HUD`, plus `GEMINI`/`LOCAL`, learning red dot, and `UNDO` chips; lazy-loaded `music`, `timers`, `system`, `notes` pages hidden from dots when empty).
+  3. **Full HUD (click)**: hides the notch, resumes the HUD paint timer, and restores `MainWindow` to its previous size and position. Middle-click mutes/unmutes the mic.
+- **Proactive priority queue**: confirmation request (highest priority: `CONFIRM` / `CANCEL` + 60 s countdown via user-only `ConfirmationManager.resolve_by_button`), `ContactWatcher` message alerts, background worker `WAITING_APPROVAL` (`APPROVE` / `REJECT`), and timer-finished alerts (`DISMISS`).
+- **Desktop safety**: `WA_ShowWithoutActivating` + Windows `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (never steals focus) and `WDA_EXCLUDEFROMCAPTURE` (absent from screen captures). Uses the current `C` palette accent from HueWheel live.
 
 ---
 

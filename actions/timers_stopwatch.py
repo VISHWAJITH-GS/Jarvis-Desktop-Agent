@@ -115,6 +115,11 @@ def _on_timer_finished(timer_id: str, label: str, player: Any = None) -> None:
             logger.error("Failed to mark timer %s completed: %s", timer_id, e)
 
     msg = f"⏰ Timer finished: '{label}'"
+    if player and hasattr(player, "notch_alert"):
+        try:
+            player.notch_alert("TIMER FINISHED", f"⏰ {label}", kind="timer_finished")
+        except Exception:
+            pass
     if player and hasattr(player, "write_log"):
         try:
             player.write_log(msg)
@@ -129,6 +134,11 @@ def _on_timer_finished(timer_id: str, label: str, player: Any = None) -> None:
         daemon=True,
         name=f"timer-alarm-{timer_id}",
     ).start()
+
+
+def stop_alarm() -> None:
+    """Stop any currently ringing timer alarm beep loop."""
+    _ALARM_STOP_EVENT.set()
 
 
 def timer_set(

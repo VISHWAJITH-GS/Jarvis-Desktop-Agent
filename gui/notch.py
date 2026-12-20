@@ -1,12 +1,13 @@
 """
-gui/notch.py — macOS Notch / Dynamic Island minimized mode for JARVIS (PyQt6).
+gui/notch.py — macOS Notch minimized interface for JARVIS (PyQt6).
 
 Hard invariants:
 - Created and mutated ONLY on the Qt main thread.
 - Never steals focus (WA_ShowWithoutActivating + WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).
 - Excluded from screen capture on Windows (WDA_EXCLUDEFROMCAPTURE = 0x11).
-- No OpenGL, no new dependencies, no blocking I/O in paint/hover handlers.
+- No OpenGL, no new dependencies, no blocking work in paint or hover handlers.
 - Lazy-imported only when `mini_style != "orb"`.
+- Pages are built lazily on first open and hidden from dots when empty.
 """
 
 from __future__ import annotations
@@ -14,14 +15,15 @@ from __future__ import annotations
 import math
 import os
 import sys
+import threading
 import time
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 from PyQt6.QtCore import (
     QEasingCurve,
+    QPoint,
     QPointF,
-    QRect,
     QRectF,
     QSize,
     Qt,
@@ -33,7 +35,6 @@ from PyQt6.QtGui import (
     QColor,
     QCursor,
     QFont,
-    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -42,7 +43,9 @@ from PyQt6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -58,27 +61,17 @@ COLLAPSED_H = 30
 PEEK_W = 380
 PEEK_H = 110
 CONFIRM_H = 132
-EXPANDED_DEFAULT_W = 860
-EXPANDED_DEFAULT_H = 540
-ISLAND_TOP_GAP = 6
 
 EXPAND_ANIM_MS = 250
-COLLAPSE_ANIM_MS = 220
+COLLAPSE_ANIM_MS = 200
 LEAVE_DEBOUNCE_MS = 400
 PROACTIVE_IDLE_MS = 4000
-
-VALID_NOTCH_STYLES = ("notch", "island")
 
 # Windows API constants
 _GWL_EXSTYLE = -20
 _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_NOACTIVATE = 0x08000000
 _WDA_EXCLUDEFROMCAPTURE = 0x00000011
-
-# SHQueryUserNotificationState values indicating fullscreen app/game
-_QUNS_BUSY = 2
-_QUNS_RUNNING_D3D_FULL_SCREEN = 3
-_QUNS_PRESENTATION_MODE = 4
 
 
 # ── Pure Data & Mapping Functions (No Qt Objects) ────────────────────────────
@@ -91,7 +84,7 @@ class StateVisual:
     notch_color: str
     dot_color: str
     bar_color: str
-    anim_mode: str  # "pulse" | "shimmer" | "steady" | "viseme" | "dim" | "error" | "idle"
+    anim_mode: str  # "pulse" | "shimmer" | "steady" | "viseme" | "dim" | "muted" | "error" | "idle"
     dot_alpha: float
     bar_reactive: bool
 
@@ -112,19 +105,19 @@ def state_visual_spec(
     if muted or st == "MUTED":
         return StateVisual(
             state="MUTED",
-            label="MUTED",
+            label="Muted",
             notch_color="#8a8a8a",
             dot_color="#8a8a8a",
             bar_color="#6e6e6e",
-            anim_mode="dim",
-            dot_alpha=0.55,
+            anim_mode="muted",
+            dot_alpha=0.60,
             bar_reactive=False,
         )
 
     if st == "LISTENING":
         return StateVisual(
             state="LISTENING",
-            label="LISTENING",
+            label="Listening",
             notch_color=accent,
             dot_color=accent,
             bar_color=accent,
@@ -136,10 +129,10 @@ def state_visual_spec(
     if st in ("THINKING", "PROCESSING"):
         return StateVisual(
             state=st,
-            label=st,
-            notch_color="#38bdf8",
+            label="Thinking" if st == "THINKING" else "Processing",
+            notch_color=accent,
             dot_color="#38bdf8",
-            bar_color="#7dd3fc",
+            bar_color=accent,
             anim_mode="shimmer",
             dot_alpha=1.0,
             bar_reactive=False,
@@ -148,7 +141,7 @@ def state_visual_spec(
     if st in ("ACTING", "VERIFYING", "EXECUTING"):
         return StateVisual(
             state=st,
-            label=st,
+            label=st.capitalize(),
             notch_color=accent,
             dot_color=accent,
             bar_color=accent,
@@ -160,10 +153,10 @@ def state_visual_spec(
     if st == "SPEAKING":
         return StateVisual(
             state="SPEAKING",
-            label="SPEAKING",
-            notch_color="#ffd700",
-            dot_color="#ffd700",
-            bar_color="#ffd700",
+            label="Speaking",
+            notch_color=accent,
+            dot_color=accent,
+            bar_color=accent,
             anim_mode="viseme",
             dot_alpha=1.0,
             bar_reactive=True,
@@ -172,19 +165,19 @@ def state_visual_spec(
     if st == "SLEEPING":
         return StateVisual(
             state="SLEEPING",
-            label="SLEEPING",
-            notch_color="#6366f1",
-            dot_color="#6366f1",
-            bar_color="#4f46e5",
+            label="Sleeping",
+            notch_color=dim,
+            dot_color=dim,
+            bar_color=dim,
             anim_mode="dim",
-            dot_alpha=0.45,
+            dot_alpha=0.40,
             bar_reactive=False,
         )
 
     if st in ("ERROR", "INTERRUPTED"):
         return StateVisual(
             state=st,
-            label=st,
+            label="Error" if st == "ERROR" else "Interrupted",
             notch_color=err,
             dot_color=err,
             bar_color=err,
@@ -193,10 +186,9 @@ def state_visual_spec(
             bar_reactive=False,
         )
 
-    # IDLE / STANDBY / RECONNECTING / unknown
     return StateVisual(
         state=st if st in ("IDLE", "STANDBY", "RECONNECTING") else "IDLE",
-        label=st if st in ("IDLE", "STANDBY", "RECONNECTING") else "IDLE",
+        label=st.capitalize() if st in ("IDLE", "STANDBY", "RECONNECTING") else "Idle",
         notch_color=dim,
         dot_color=accent,
         bar_color=dim,
@@ -212,53 +204,23 @@ def compute_notch_geometry(
     scale: float = 1.0,
     style: str = "notch",
     expanded_h: Optional[int] = None,
-    expanded_w: Optional[int] = None,
 ) -> Tuple[int, int, int, int]:
-    """Pure geometry calculator returning (x, y, w, h) for the notch/island.
-
-    Args:
-        screen_rect: (left, top, width, height) of target monitor.
-        progress: 0.0 (collapsed) to 1.0 (expanded peek/matrix); OutBack may overshoot >1.0 slightly.
-        scale: UI scale factor (>0).
-        style: "notch" (top-attached, 0 gap) or "island" (floating, 6 px * scale gap).
-        expanded_h: Optional expanded base height (defaults to PEEK_H=110).
-        expanded_w: Optional expanded base width (defaults to PEEK_W=380).
-    """
+    """Pure geometry calculator returning (x, y, w, h) flush at top-center."""
     sx, sy, sw, _sh = screen_rect
     sc = max(0.5, float(scale or 1.0))
     t = max(0.0, float(progress))
-    norm_style = str(style or "notch").strip().lower()
-    if norm_style not in VALID_NOTCH_STYLES:
-        norm_style = "notch"
 
     cw = round(COLLAPSED_W * sc)
     ch = round(COLLAPSED_H * sc)
-    pw = round((expanded_w if expanded_w is not None else PEEK_W) * sc)
+    pw = round(PEEK_W * sc)
     ph = round((expanded_h if expanded_h is not None else PEEK_H) * sc)
 
     w = max(round(120 * sc), round(cw + (pw - cw) * t))
     h = max(round(24 * sc), round(ch + (ph - ch) * t))
 
     x = int(sx + (sw - w) // 2)
-    gap = round(ISLAND_TOP_GAP * sc) if norm_style == "island" else 0
-    y = int(sy + gap)
+    y = int(sy)
     return (x, y, w, h)
-
-
-def is_fullscreen_foreground() -> bool:
-    """Return True if a Windows fullscreen app, game, or presentation is foreground."""
-    if sys.platform != "win32":
-        return False
-    try:
-        import ctypes
-
-        state = ctypes.c_int(0)
-        rc = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
-        if rc == 0 and state.value in (_QUNS_BUSY, _QUNS_RUNNING_D3D_FULL_SCREEN, _QUNS_PRESENTATION_MODE):
-            return True
-    except Exception:
-        pass
-    return False
 
 
 def _apply_win32_window_policies(hwnd: int) -> None:
@@ -285,21 +247,37 @@ def _apply_win32_window_policies(hwnd: int) -> None:
         pass
 
 
-# ── Notch / Dynamic Island Widget ────────────────────────────────────────────
+def _parse_track_artist(raw_title: str) -> tuple[str, str]:
+    """Split 'Artist - Track' cleanly for music display."""
+    txt = str(raw_title or "").strip()
+    if not txt or txt.lower() in ("none / paused", "spotify", "spotify free", "spotify premium"):
+        return ("", "")
+    if " - " in txt:
+        a, b = txt.split(" - ", 1)
+        return (b.strip(), a.strip())
+    return (txt, "")
+
+
+# ── Notch Widget ─────────────────────────────────────────────────────────────
 
 
 class NotchWidget(QWidget):
-    """Top-center macOS Notch / Dynamic Island widget for minimized JARVIS.
+    """Top-center macOS-style Notch for minimized JARVIS.
 
     Must only be created and mutated on the Qt main thread.
     """
 
     restore_requested = pyqtSignal()
     mute_toggled = pyqtSignal()
-    expand_toggled = pyqtSignal(bool)
     sleep_wake_requested = pyqtSignal()
     stop_requested = pyqtSignal()
     confirm_answered = pyqtSignal(bool)
+    worker_approval_answered = pyqtSignal(str, bool)  # (task_id, approved)
+    _page_data_sig = pyqtSignal(object)
+    _note_saved_sig = pyqtSignal(str)
+    _undo_done_sig = pyqtSignal(str)
+
+    PAGE_ORDER = ("status", "music", "timers", "system", "notes")
 
     def __init__(
         self,
@@ -312,7 +290,7 @@ class NotchWidget(QWidget):
         super().__init__(parent)
         self._main_win = main_win
         self._assistant_name = (assistant_name or "JARVIS").strip().upper()
-        self._style = style if style in VALID_NOTCH_STYLES else "notch"
+        self._style = "notch"
         self._scale = self._resolve_scale(scale)
 
         self.setWindowFlags(
@@ -332,67 +310,92 @@ class NotchWidget(QWidget):
         self._transcript = ""
         self._progress = 0.0
         self._expanded_target = False
-        self._matrix_expanded = False
-        self._hidden_for_fullscreen = False
         self._notch_active = False
+        self._closed = False
+        self._learning_observing = False
 
-        # Proactive / Confirm state
-        self._proactive_mode: Optional[str] = None  # None | "alert" | "task" | "confirm"
+        # Proactive & priority queue state
+        self._proactive_mode: Optional[str] = None
+        self._alert_queue: list[dict[str, Any]] = []
         self._alert_title = ""
         self._alert_message = ""
+        self._approval_task_id = ""
         self._confirm_title = ""
         self._confirm_detail = ""
         self._confirm_tier = "MEDIUM"
         self._confirm_remaining = 60
         self._confirm_button_done = False
 
-        # Audio & viseme state for volume frequency radar
+        # Pages state (lazy-built on first open)
+        self._current_page = "status"
+        self._visible_pages: list[str] = ["status", "system", "notes"]
+        self._page_widgets: dict[str, QWidget] = {}
+        self._page_snapshots: dict[str, Any] = {
+            "music": {"playing": False, "track": "", "artist": ""},
+            "timers": {"active": [], "stopwatch": None},
+            "system": {"cpu": 0.0, "mem": 0.0, "bat": None},
+            "engine": "gemini_live",
+            "can_undo": False,
+        }
+        self._drag_origin: Optional[QPoint] = None
+        self._swiped = False
+
+        # Audio / lip-sync radar state
         self._audio_level = 0.0
-        self._visemes = None  # (frames, t0, hop)
+        self._visemes = None
         self._vis_openness = 0.0
         self._vis_form = 0.0
         self._vis_tilt = 0.0
-        self._radar_phase = 0.0
-        self._wave = [0.0] * 12
-        self._bar_levels = [0.15] * 12
+        self._bar_levels = [0.16] * 7
 
-        # Single spring animation (0 -> 1)
+        # Spring expand/collapse animation
         self._anim = QVariantAnimation(self)
         self._anim.setStartValue(0.0)
         self._anim.setEndValue(0.0)
         self._anim.valueChanged.connect(self._on_anim_value)
         self._anim.finished.connect(self._on_anim_finished)
 
-        # Debounce timer for mouse leave (no flicker)
+        # Mouse leave debounce
         self._leave_timer = QTimer(self)
         self._leave_timer.setSingleShot(True)
         self._leave_timer.setInterval(LEAVE_DEBOUNCE_MS)
         self._leave_timer.timeout.connect(self._on_leave_timeout)
 
-        # Auto-collapse timer for proactive non-confirm alerts
+        # Proactive 4s auto-collapse
         self._proactive_timer = QTimer(self)
         self._proactive_timer.setSingleShot(True)
         self._proactive_timer.setInterval(PROACTIVE_IDLE_MS)
         self._proactive_timer.timeout.connect(self._on_proactive_timeout)
 
-        # 1-second confirm countdown timer
+        # 60s confirm countdown
         self._confirm_timer = QTimer(self)
         self._confirm_timer.setInterval(1000)
         self._confirm_timer.timeout.connect(self._on_confirm_tick)
 
-        # Animation tick timer for state dot pulse / shimmer / viseme bars
+        # FX animation timer (30fps when pulsing/shimmering/speaking)
         self._fx_timer = QTimer(self)
         self._fx_timer.setInterval(33)
         self._fx_timer.timeout.connect(self._on_fx_tick)
 
-        # Fullscreen foreground monitor timer (only runs while notch is active)
-        self._fs_timer = QTimer(self)
-        self._fs_timer.setInterval(1000)
-        self._fs_timer.timeout.connect(self._check_fullscreen)
+        # Live refresh timer for expanded pages only (stopped when collapsed!)
+        self._page_poll_timer = QTimer(self)
+        self._page_poll_timer.setInterval(1500)
+        self._page_poll_timer.timeout.connect(self._refresh_pages_async)
+
+        self._note_clear_timer = QTimer(self)
+        self._note_clear_timer.setSingleShot(True)
+        self._note_clear_timer.setInterval(2000)
+        self._note_clear_timer.timeout.connect(self._clear_note_status)
 
         self._screen_conn_screen = None
         self._pinned_screen = None
         self._win_handle_connected = False
+        self._poll_inflight = False
+        self._poll_thread: Optional[threading.Thread] = None
+
+        self._page_data_sig.connect(self._on_page_data_ready)
+        self._note_saved_sig.connect(self._on_note_saved)
+        self._undo_done_sig.connect(self._on_undo_done)
 
         self._build_peek_ui()
         self._apply_geometry()
@@ -412,72 +415,139 @@ class NotchWidget(QWidget):
         except Exception:
             return 1.0
 
+    # ── UI Builders (Status + Proactive + Lazy Pages) ────────────────────────
+
     def _build_peek_ui(self) -> None:
         sc = self._scale
         self._content_root = QWidget(self)
         self._content_root.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._content_root.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-        root_lay = QVBoxLayout(self._content_root)
-        m_h = round(16 * sc)
-        m_top = round(8 * sc)
-        m_bot = round(10 * sc)
-        root_lay.setContentsMargins(m_h, m_top, m_h, m_bot)
-        root_lay.setSpacing(round(5 * sc))
+        root = QVBoxLayout(self._content_root)
+        root.setContentsMargins(round(14 * sc), round(7 * sc), round(14 * sc), round(6 * sc))
+        root.setSpacing(round(3 * sc))
 
-        # Top row: state label (left) + countdown/close badge (right, leaving room for dot & bars)
+        self._stack = QStackedWidget(self._content_root)
+        self._stack.setStyleSheet("background: transparent;")
+        root.addWidget(self._stack, stretch=1)
+
+        # Stack 0: Status page (always present)
+        self._status_page = self._build_status_page()
+        self._page_widgets["status"] = self._status_page
+        self._stack.addWidget(self._status_page)
+
+        # Stack 1: Dedicated Proactive Overlay View
+        self._proactive_page = self._build_proactive_page()
+        self._stack.addWidget(self._proactive_page)
+
+        # Bottom page dots row
+        self._dots_row = QWidget(self._content_root)
+        self._dots_row.setFixedHeight(round(10 * sc))
+        self._dots_row.setStyleSheet("background: transparent;")
+        self._dots_lay = QHBoxLayout(self._dots_row)
+        self._dots_lay.setContentsMargins(0, 0, 0, 0)
+        self._dots_lay.setSpacing(round(5 * sc))
+        self._dots_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self._dots_row)
+
+        self._rebuild_page_dots()
+        self._restyle_buttons()
+
+    def _btn_style(self, active: bool = False, danger: bool = False) -> str:
+        if danger:
+            return (
+                f"QPushButton {{ background: rgba(255, 23, 68, 0.14); color: {C.MUTED_C}; "
+                f"border: 1px solid {C.MUTED_C}; border-radius: 4px; padding: 2px 6px; }}"
+                f"QPushButton:hover {{ background: rgba(255, 23, 68, 0.30); color: #ffffff; }}"
+            )
+        if active:
+            return (
+                f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI}; "
+                f"border: 1px solid {C.PRI}; border-radius: 4px; padding: 2px 6px; }}"
+            )
+        return (
+            f"QPushButton {{ background: rgba(255, 255, 255, 0.06); color: {C.TEXT}; "
+            f"border: 1px solid {C.BORDER_B}; border-radius: 4px; padding: 2px 6px; }}"
+            f"QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; color: #ffffff; }}"
+        )
+
+    def _build_status_page(self) -> QWidget:
+        sc = self._scale
+        w = QWidget()
+        w.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(round(4 * sc))
+
+        # Top row: state label + status chips (engine, learning dot, undo)
         hdr = QHBoxLayout()
-        hdr.setContentsMargins(round(16 * sc), 0, round(38 * sc), 0)
-        hdr.setSpacing(round(6 * sc))
+        hdr.setContentsMargins(round(14 * sc), 0, 0, 0)
+        hdr.setSpacing(round(5 * sc))
 
-        self._state_lbl = QLabel("LISTENING")
-        self._state_lbl.setFont(keena_font(max(7, round(8 * sc)), True, 1.0))
+        self._state_lbl = QLabel("Listening")
+        self._state_lbl.setFont(keena_font(max(7, round(8.5 * sc)), True, 0.8))
         self._state_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        self._state_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         hdr.addWidget(self._state_lbl, stretch=1)
 
-        self._badge_lbl = QLabel("")
-        self._badge_lbl.setFont(QFont("Montserrat", max(7, round(8 * sc)), QFont.Weight.Bold))
-        self._badge_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        self._badge_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._badge_lbl.hide()
-        hdr.addWidget(self._badge_lbl)
-        root_lay.addLayout(hdr)
+        self._learning_chip = QLabel("● REC")
+        self._learning_chip.setFont(QFont("Montserrat", max(6, round(6.5 * sc)), QFont.Weight.Bold))
+        self._learning_chip.setStyleSheet(
+            "color: #ff3344; background: rgba(255, 51, 68, 0.14); "
+            "border: 1px solid rgba(255, 51, 68, 0.5); border-radius: 3px; padding: 1px 4px;"
+        )
+        self._learning_chip.hide()
+        hdr.addWidget(self._learning_chip)
 
-        # Middle: transcript / alert / confirm detail line
-        self._body_lbl = QLabel("Ready")
-        self._body_lbl.setFont(QFont("Montserrat", max(8, round(9 * sc))))
-        self._body_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-        self._body_lbl.setWordWrap(True)
-        self._body_lbl.setMaximumHeight(round(40 * sc))
-        self._body_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        root_lay.addWidget(self._body_lbl, stretch=0)
+        self._engine_chip = QLabel("GEMINI")
+        self._engine_chip.setFont(QFont("Montserrat", max(6, round(6.5 * sc)), QFont.Weight.Bold))
+        self._engine_chip.setStyleSheet(
+            f"color: {C.TEXT_DIM}; background: rgba(255, 255, 255, 0.05); "
+            f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 1px 4px;"
+        )
+        hdr.addWidget(self._engine_chip)
 
-        # Bottom row 1: Standard Peek Controls
-        self._controls_row = QWidget(self._content_root)
-        self._controls_row.setStyleSheet("background: transparent;")
-        c_lay = QHBoxLayout(self._controls_row)
-        c_lay.setContentsMargins(0, 0, 0, 0)
-        c_lay.setSpacing(round(5 * sc))
+        self._btn_undo = QPushButton("UNDO")
+        self._btn_undo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_undo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_undo.setFixedHeight(round(17 * sc))
+        self._btn_undo.setFont(QFont("Montserrat", max(6, round(6.5 * sc)), QFont.Weight.Bold))
+        self._btn_undo.clicked.connect(self._on_undo_clicked)
+        self._btn_undo.hide()
+        hdr.addWidget(self._btn_undo)
+
+        lay.addLayout(hdr)
+
+        # Middle: latest transcript line
+        self._transcript_lbl = QLabel("Ready")
+        self._transcript_lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+        self._transcript_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        self._transcript_lbl.setWordWrap(True)
+        self._transcript_lbl.setMaximumHeight(round(34 * sc))
+        lay.addWidget(self._transcript_lbl, stretch=1)
+
+        # Bottom quick buttons: mute/unmute, sleep/wake, stop, open full HUD
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(round(5 * sc))
 
         def _mk_btn(text: str, tip: str, icon_name: str = "") -> QPushButton:
             b = QPushButton(text)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setToolTip(tip)
-            b.setFixedHeight(round(24 * sc))
-            b.setFont(QFont("Montserrat", max(7, round(7.5 * sc)), QFont.Weight.Bold))
+            b.setFixedHeight(round(22 * sc))
+            b.setFont(QFont("Montserrat", max(7, round(7.2 * sc)), QFont.Weight.Bold))
             if icon_name:
-                b.setIcon(get_uicon(icon_name, color=C.PRI, size=max(10, round(11 * sc))))
-                b.setIconSize(QSize(max(10, round(11 * sc)), max(10, round(11 * sc))))
-            c_lay.addWidget(b)
+                b.setIcon(get_uicon(icon_name, color=C.PRI, size=max(9, round(10.5 * sc))))
+                b.setIconSize(QSize(max(9, round(10.5 * sc)), max(9, round(10.5 * sc))))
+            row.addWidget(b)
             return b
 
         self._btn_mute = _mk_btn("MIC", "Mute / Unmute microphone", "circle-microphone")
         self._btn_mute.clicked.connect(self.mute_toggled.emit)
 
-        self._btn_expand = _mk_btn("EXPAND", "Expand JARVIS Intelligence Matrix", "angle-small-down")
-        self._btn_expand.clicked.connect(self.toggle_matrix_expanded)
+        self._btn_sleep = _mk_btn("SLEEP", "Sleep / Wake assistant")
+        self._btn_sleep.clicked.connect(self.sleep_wake_requested.emit)
 
         self._btn_stop = _mk_btn("STOP", "Stop / Interrupt")
         self._btn_stop.clicked.connect(self.stop_requested.emit)
@@ -485,92 +555,586 @@ class NotchWidget(QWidget):
         self._btn_open = _mk_btn("HUD", "Open full JARVIS HUD")
         self._btn_open.clicked.connect(self.restore_requested.emit)
 
-        root_lay.addWidget(self._controls_row)
+        lay.addLayout(row)
+        return w
 
-        # Matrix host container (populated when EXPAND is clicked)
-        self._matrix_host = QWidget(self._content_root)
-        self._matrix_host.setStyleSheet("background: transparent;")
-        self._matrix_layout = QVBoxLayout(self._matrix_host)
-        self._matrix_layout.setContentsMargins(0, round(4 * sc), 0, 0)
-        self._matrix_layout.setSpacing(0)
-        self._matrix_host.hide()
-        root_lay.addWidget(self._matrix_host, stretch=1)
+    def _build_proactive_page(self) -> QWidget:
+        sc = self._scale
+        w = QWidget()
+        w.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(round(4 * sc))
 
-        # Bottom row 2: Confirm Controls (shown ONLY during pending confirmation)
-        self._confirm_row = QWidget(self._content_root)
-        self._confirm_row.setStyleSheet("background: transparent;")
-        cf_lay = QHBoxLayout(self._confirm_row)
-        cf_lay.setContentsMargins(0, 0, 0, 0)
-        cf_lay.setSpacing(round(8 * sc))
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(round(14 * sc), 0, 0, 0)
+        self._pro_title_lbl = QLabel("ALERT")
+        self._pro_title_lbl.setFont(keena_font(max(7, round(8.5 * sc)), True, 0.8))
+        self._pro_title_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        hdr.addWidget(self._pro_title_lbl, stretch=1)
 
-        self._btn_confirm = QPushButton("CONFIRM")
-        self._btn_confirm.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_confirm.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._btn_confirm.setFixedHeight(round(26 * sc))
-        self._btn_confirm.setFont(QFont("Montserrat", max(7, round(8 * sc)), QFont.Weight.Bold))
+        self._badge_lbl = QLabel("")
+        self._badge_lbl.setFont(QFont("Montserrat", max(7, round(8 * sc)), QFont.Weight.Bold))
+        self._badge_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        self._badge_lbl.hide()
+        hdr.addWidget(self._badge_lbl)
+        lay.addLayout(hdr)
+
+        self._pro_body_lbl = QLabel("")
+        self._pro_body_lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+        self._pro_body_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        self._pro_body_lbl.setWordWrap(True)
+        self._pro_body_lbl.setMaximumHeight(round(42 * sc))
+        lay.addWidget(self._pro_body_lbl, stretch=1)
+
+        self._pro_btns_row = QHBoxLayout()
+        self._pro_btns_row.setSpacing(round(6 * sc))
+
+        def _pbtn(txt: str) -> QPushButton:
+            b = QPushButton(txt)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedHeight(round(24 * sc))
+            b.setFont(QFont("Montserrat", max(7, round(7.8 * sc)), QFont.Weight.Bold))
+            self._pro_btns_row.addWidget(b, stretch=1)
+            return b
+
+        self._btn_confirm = _pbtn("CONFIRM")
         self._btn_confirm.clicked.connect(lambda: self._on_user_confirm_click(True))
-        cf_lay.addWidget(self._btn_confirm, stretch=1)
 
-        self._btn_cancel = QPushButton("CANCEL")
-        self._btn_cancel.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._btn_cancel.setFixedHeight(round(26 * sc))
-        self._btn_cancel.setFont(QFont("Montserrat", max(7, round(8 * sc)), QFont.Weight.Bold))
+        self._btn_cancel = _pbtn("CANCEL")
         self._btn_cancel.clicked.connect(lambda: self._on_user_confirm_click(False))
-        cf_lay.addWidget(self._btn_cancel, stretch=1)
 
-        self._confirm_row.hide()
-        root_lay.addWidget(self._confirm_row)
+        self._btn_approve = _pbtn("APPROVE")
+        self._btn_approve.clicked.connect(lambda: self._on_user_approval_click(True))
 
-        self._restyle_buttons()
+        self._btn_reject = _pbtn("REJECT")
+        self._btn_reject.clicked.connect(lambda: self._on_user_approval_click(False))
 
-    def _restyle_buttons(self) -> None:
-        vis = state_visual_spec(self._state, muted=self._muted)
-        st_col = vis.notch_color
-        base_btn = (
-            f"QPushButton {{ background: rgba(255, 255, 255, 0.06); color: {C.TEXT}; "
-            f"border: 1px solid {C.BORDER_B}; border-radius: 5px; padding: 2px 7px; }}"
-            f"QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {st_col}; color: #ffffff; }}"
-        )
-        self._btn_open.setStyleSheet(base_btn)
+        self._btn_dismiss = _pbtn("DISMISS")
+        self._btn_dismiss.clicked.connect(self._dismiss_proactive_alert)
 
-        if self._matrix_expanded:
-            self._btn_expand.setText("COLLAPSE")
-            self._btn_expand.setIcon(get_uicon("angle-small-up", color=st_col, size=max(10, round(11 * self._scale))))
-            self._btn_expand.setStyleSheet(
-                f"QPushButton {{ background: {C.PRI_GHO}; color: #ffffff; "
-                f"border: 1px solid {st_col}; border-radius: 5px; padding: 2px 7px; }}"
-            )
+        lay.addLayout(self._pro_btns_row)
+        return w
+
+    # ── Lazy Page Builders (built only when first opened) ────────────────────
+
+    def _ensure_page_widget(self, page_id: str) -> QWidget:
+        if page_id in self._page_widgets:
+            return self._page_widgets[page_id]
+
+        if page_id == "music":
+            w = self._build_music_page()
+        elif page_id == "timers":
+            w = self._build_timers_page()
+        elif page_id == "system":
+            w = self._build_system_page()
+        elif page_id == "notes":
+            w = self._build_notes_page()
         else:
-            self._btn_expand.setText("EXPAND")
-            self._btn_expand.setIcon(get_uicon("angle-small-down", color=st_col, size=max(10, round(11 * self._scale))))
-            self._btn_expand.setStyleSheet(base_btn)
+            return self._status_page
 
-        self._btn_stop.setStyleSheet(
-            f"QPushButton {{ background: rgba(255, 23, 68, 0.14); color: {C.MUTED_C}; "
-            f"border: 1px solid {C.MUTED_C}; border-radius: 5px; padding: 2px 7px; }}"
-            f"QPushButton:hover {{ background: rgba(255, 23, 68, 0.30); color: #ffffff; }}"
-        )
+        self._page_widgets[page_id] = w
+        self._stack.addWidget(w)
+        return w
 
-        if self._muted:
-            self._btn_mute.setText("MUTED")
-            self._btn_mute.setIcon(get_uicon("microphone-slash", color=C.MUTED_C, size=max(10, round(11 * self._scale))))
-            self._btn_mute.setStyleSheet(
-                f"QPushButton {{ background: rgba(80, 10, 20, 210); color: {C.MUTED_C}; "
-                f"border: 1px solid {C.MUTED_C}; border-radius: 5px; padding: 2px 7px; }}"
+    def _build_music_page(self) -> QWidget:
+        sc = self._scale
+        w = QWidget()
+        w.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(round(3 * sc))
+
+        hdr = QLabel("♫  NOW PLAYING")
+        hdr.setFont(keena_font(max(7, round(8 * sc)), True, 0.8))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(hdr)
+
+        self._music_track_lbl = QLabel("No music playing")
+        self._music_track_lbl.setFont(QFont("Montserrat", max(8, round(9 * sc)), QFont.Weight.Bold))
+        self._music_track_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        lay.addWidget(self._music_track_lbl)
+
+        self._music_artist_lbl = QLabel("")
+        self._music_artist_lbl.setFont(QFont("Montserrat", max(7, round(8 * sc))))
+        self._music_artist_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(self._music_artist_lbl)
+
+        row = QHBoxLayout()
+        row.setSpacing(round(4 * sc))
+
+        def _mbtn(lbl: str, action: str) -> QPushButton:
+            b = QPushButton(lbl)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedHeight(round(22 * sc))
+            b.setFont(QFont("Montserrat", max(7, round(7.5 * sc)), QFont.Weight.Bold))
+            b.setStyleSheet(self._btn_style())
+            b.clicked.connect(lambda _=False, act=action: self._run_media_action(act))
+            row.addWidget(b)
+            return b
+
+        self._btn_prev = _mbtn("⏮", "previous")
+        self._btn_playpause = _mbtn("⏯", "toggle_play")
+        self._btn_next = _mbtn("⏭", "next")
+        self._btn_vdown = _mbtn("VOL-", "volume_down")
+        self._btn_vup = _mbtn("VOL+", "volume_up")
+        lay.addLayout(row)
+        return w
+
+    def _build_timers_page(self) -> QWidget:
+        sc = self._scale
+        w = QWidget()
+        w.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(round(4 * sc))
+
+        hdr = QLabel("⏱  TIMERS & STOPWATCH")
+        hdr.setFont(keena_font(max(7, round(8 * sc)), True, 0.8))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(hdr)
+
+        self._timers_list_lay = QVBoxLayout()
+        self._timers_list_lay.setSpacing(round(3 * sc))
+        lay.addLayout(self._timers_list_lay, stretch=1)
+        return w
+
+    def _build_system_page(self) -> QWidget:
+        sc = self._scale
+        w = QWidget()
+        w.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(round(6 * sc))
+
+        hdr = QLabel("◈  SYSTEM VITALS")
+        hdr.setFont(keena_font(max(7, round(8 * sc)), True, 0.8))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(hdr)
+
+        row = QHBoxLayout()
+        row.setSpacing(round(8 * sc))
+        self._sys_cpu_lbl = QLabel("CPU\n--%")
+        self._sys_ram_lbl = QLabel("RAM\n--%")
+        self._sys_bat_lbl = QLabel("BAT\n--")
+        for lbl in (self._sys_cpu_lbl, self._sys_ram_lbl, self._sys_bat_lbl):
+            lbl.setFont(QFont("Montserrat", max(8, round(9 * sc)), QFont.Weight.Bold))
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setStyleSheet(
+                f"color: {C.TEXT}; background: rgba(255, 255, 255, 0.05); "
+                f"border: 1px solid {C.BORDER}; border-radius: 5px; padding: 6px 4px;"
             )
-        else:
-            self._btn_mute.setText("MIC")
-            self._btn_mute.setIcon(get_uicon("circle-microphone", color=st_col, size=max(10, round(11 * self._scale))))
-            self._btn_mute.setStyleSheet(base_btn)
+            row.addWidget(lbl, stretch=1)
+        lay.addLayout(row, stretch=1)
+        return w
 
-        border_col = "#ff3344" if "HIGH" in self._confirm_tier else C.ACC
-        self._btn_confirm.setStyleSheet(
-            f"QPushButton {{ background: rgba(255, 107, 0, 0.18); color: {border_col}; "
-            f"border: 1px solid {border_col}; border-radius: 5px; padding: 2px 10px; }}"
-            f"QPushButton:hover {{ background: rgba(255, 107, 0, 0.35); color: #ffffff; }}"
+    def _build_notes_page(self) -> QWidget:
+        sc = self._scale
+        w = QWidget()
+        w.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(round(4 * sc))
+
+        hdr_row = QHBoxLayout()
+        hdr = QLabel("✎  QUICK NOTE")
+        hdr.setFont(keena_font(max(7, round(8 * sc)), True, 0.8))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        hdr_row.addWidget(hdr, stretch=1)
+
+        self._note_status_lbl = QLabel("")
+        self._note_status_lbl.setFont(QFont("Montserrat", max(6, round(7 * sc))))
+        self._note_status_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
+        hdr_row.addWidget(self._note_status_lbl)
+        lay.addLayout(hdr_row)
+
+        self._note_input = QLineEdit()
+        self._note_input.setPlaceholderText("Note text (or paste clipboard)…")
+        self._note_input.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._note_input.setFixedHeight(round(24 * sc))
+        self._note_input.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+        self._note_input.setStyleSheet(
+            f"QLineEdit {{ background: rgba(255,255,255,0.06); color: {C.TEXT}; "
+            f"border: 1px solid {C.BORDER_B}; border-radius: 4px; padding: 2px 6px; }}"
         )
-        self._btn_cancel.setStyleSheet(base_btn)
+        lay.addWidget(self._note_input)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(round(6 * sc))
+
+        self._btn_note_paste = QPushButton("PASTE")
+        self._btn_note_paste.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_note_paste.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_note_paste.setFixedHeight(round(22 * sc))
+        self._btn_note_paste.setFont(QFont("Montserrat", max(7, round(7.2 * sc)), QFont.Weight.Bold))
+        self._btn_note_paste.setStyleSheet(self._btn_style())
+        self._btn_note_paste.clicked.connect(self._on_note_paste)
+        btn_row.addWidget(self._btn_note_paste)
+
+        self._btn_note_save = QPushButton("SAVE NOTE")
+        self._btn_note_save.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_note_save.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_note_save.setFixedHeight(round(22 * sc))
+        self._btn_note_save.setFont(QFont("Montserrat", max(7, round(7.2 * sc)), QFont.Weight.Bold))
+        self._btn_note_save.setStyleSheet(self._btn_style(active=True))
+        self._btn_note_save.clicked.connect(self._on_note_save)
+        btn_row.addWidget(self._btn_note_save, stretch=1)
+        lay.addLayout(btn_row)
+        return w
+
+    # ── Page Navigation & Dots ───────────────────────────────────────────────
+
+    def _rebuild_page_dots(self) -> None:
+        while self._dots_lay.count():
+            item = self._dots_lay.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        show_dots = len(self._visible_pages) > 1 and self._proactive_mode is None
+        self._dots_row.setVisible(show_dots)
+        if not show_dots:
+            return
+
+        sc = self._scale
+        for pid in self._visible_pages:
+            dot = QPushButton("●")
+            dot.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            dot.setCursor(Qt.CursorShape.PointingHandCursor)
+            dot.setFixedSize(round(12 * sc), round(10 * sc))
+            dot.setFont(QFont("Montserrat", max(5, round(6.5 * sc))))
+            active = pid == self._current_page
+            dot.setStyleSheet(
+                f"QPushButton {{ background: transparent; border: none; padding: 0; "
+                f"color: {C.PRI if active else C.TEXT_DIM}; }}"
+            )
+            dot.clicked.connect(lambda _=False, p_id=pid: self.set_page(p_id))
+            self._dots_lay.addWidget(dot)
+
+    def set_page(self, page_id: str) -> None:
+        if page_id not in self._visible_pages:
+            page_id = "status"
+        self._current_page = page_id
+        if self._proactive_mode is None:
+            w = self._ensure_page_widget(page_id)
+            self._stack.setCurrentWidget(w)
+            self._apply_page_snapshot(page_id)
+        self._rebuild_page_dots()
+
+    def _step_page(self, delta: int) -> None:
+        if self._proactive_mode is not None or len(self._visible_pages) <= 1:
+            return
+        try:
+            idx = self._visible_pages.index(self._current_page)
+        except ValueError:
+            idx = 0
+        nxt = self._visible_pages[(idx + delta) % len(self._visible_pages)]
+        self.set_page(nxt)
+
+    def _apply_page_snapshot(self, page_id: str) -> None:
+        snap = self._page_snapshots
+        if page_id == "music" and "music" in self._page_widgets:
+            m = snap["music"]
+            self._music_track_lbl.setText(m.get("track") or "No music playing")
+            self._music_artist_lbl.setText(m.get("artist") or m.get("source") or "")
+        elif page_id == "timers" and "timers" in self._page_widgets:
+            self._render_timers_page(snap["timers"])
+        elif page_id == "system" and "system" in self._page_widgets:
+            s = snap["system"]
+            self._sys_cpu_lbl.setText(f"CPU\n{s.get('cpu', 0.0):.0f}%")
+            self._sys_ram_lbl.setText(f"RAM\n{s.get('mem', 0.0):.0f}%")
+            bat = s.get("bat")
+            self._sys_bat_lbl.setText(f"BAT\n{bat:.0f}%" if bat is not None else "BAT\nAC")
+
+    def _render_timers_page(self, tdata: dict) -> None:
+        sc = self._scale
+        while self._timers_list_lay.count():
+            item = self._timers_list_lay.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        rows_shown = 0
+        for t in (tdata.get("active") or [])[:2]:
+            rem = max(0, int(round(float(t.get("remaining_sec", 0)))))
+            mm, ss = divmod(rem, 60)
+            row_w = QWidget()
+            row_w.setStyleSheet("background: transparent;")
+            rl = QHBoxLayout(row_w)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(round(6 * sc))
+            lbl = QLabel(f"{str(t.get('label', 'Timer'))[:18]}  {mm:02d}:{ss:02d}")
+            lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc)), QFont.Weight.Bold))
+            lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+            rl.addWidget(lbl, stretch=1)
+            cbtn = QPushButton("CANCEL")
+            cbtn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            cbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+            cbtn.setFixedHeight(round(20 * sc))
+            cbtn.setFont(QFont("Montserrat", max(6, round(7 * sc)), QFont.Weight.Bold))
+            cbtn.setStyleSheet(self._btn_style(danger=True))
+            tid = str(t.get("id", ""))
+            cbtn.clicked.connect(lambda _=False, _id=tid: self._cancel_timer(_id))
+            rl.addWidget(cbtn)
+            self._timers_list_lay.addWidget(row_w)
+            rows_shown += 1
+
+        sw = tdata.get("stopwatch")
+        if sw and sw.get("state") in ("running", "stopped"):
+            row_w = QWidget()
+            row_w.setStyleSheet("background: transparent;")
+            rl = QHBoxLayout(row_w)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(round(6 * sc))
+            lbl = QLabel(f"Stopwatch  {sw.get('formatted', '00:00.00')}")
+            lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc)), QFont.Weight.Bold))
+            lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+            rl.addWidget(lbl, stretch=1)
+            act = "stop" if sw.get("state") == "running" else "reset"
+            sbtn = QPushButton("STOP" if act == "stop" else "RESET")
+            sbtn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            sbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+            sbtn.setFixedHeight(round(20 * sc))
+            sbtn.setFont(QFont("Montserrat", max(6, round(7 * sc)), QFont.Weight.Bold))
+            sbtn.setStyleSheet(self._btn_style(danger=True))
+            sbtn.clicked.connect(lambda _=False, _a=act: self._control_stopwatch(_a))
+            rl.addWidget(sbtn)
+            self._timers_list_lay.addWidget(row_w)
+            rows_shown += 1
+
+        if rows_shown == 0:
+            empty = QLabel("No active timers")
+            empty.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+            empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            self._timers_list_lay.addWidget(empty)
+
+    # ── Background Non-Blocking Page & Status Refresh ────────────────────────
+
+    def _refresh_pages_async(self) -> None:
+        if self._poll_inflight or not self._notch_active or self._closed:
+            return
+        self._poll_inflight = True
+
+        def _work():
+            snap: dict[str, Any] = {}
+            try:
+                from memory.config_manager import get_active_engine
+                snap["engine"] = get_active_engine()
+            except Exception:
+                snap["engine"] = "gemini_live"
+
+            try:
+                from core.undo import can_undo
+                snap["can_undo"] = bool(can_undo())
+            except Exception:
+                snap["can_undo"] = False
+
+            # Music check (Spotify / media)
+            music_info = {"playing": False, "track": "", "artist": "", "source": ""}
+            try:
+                from actions.media_control import get_current_playing_media
+                res = get_current_playing_media()
+                title = str((res.data or {}).get("title") or "").strip()
+                src = str((res.data or {}).get("source") or "").strip()
+                if title and src != "None":
+                    trk, art = _parse_track_artist(title)
+                    music_info = {"playing": True, "track": trk or title, "artist": art, "source": src}
+            except Exception:
+                pass
+            snap["music"] = music_info
+
+            # Timers & stopwatch check
+            timers_info: dict[str, Any] = {"active": [], "stopwatch": None}
+            try:
+                from actions import timers_stopwatch
+                with timers_stopwatch._LOCK:
+                    conn = timers_stopwatch._get_db()
+                    now_ts = time.time()
+                    rows = conn.execute(
+                        "SELECT id, label, duration_sec, ends_at FROM timers WHERE status = 'running' AND ends_at > ? ORDER BY ends_at ASC LIMIT 4",
+                        (now_ts,),
+                    ).fetchall()
+                    timers_info["active"] = [
+                        {
+                            "id": r["id"],
+                            "label": r["label"],
+                            "remaining_sec": max(0.0, float(r["ends_at"]) - now_ts),
+                        }
+                        for r in rows
+                    ]
+                    sw_row = conn.execute(
+                        "SELECT label, state, start_mono, elapsed_accum FROM stopwatches WHERE state IN ('running', 'stopped') ORDER BY updated_iso DESC LIMIT 1"
+                    ).fetchone()
+                    if sw_row:
+                        el = float(sw_row["elapsed_accum"] or 0.0)
+                        if sw_row["state"] == "running" and sw_row["start_mono"]:
+                            el += max(0.0, time.monotonic() - float(sw_row["start_mono"]))
+                        mins = int(el // 60)
+                        secs = int(el % 60)
+                        cs = int((el - int(el)) * 100)
+                        timers_info["stopwatch"] = {
+                            "label": sw_row["label"],
+                            "state": sw_row["state"],
+                            "formatted": f"{mins:02d}:{secs:02d}.{cs:02d}",
+                        }
+            except Exception:
+                pass
+            snap["timers"] = timers_info
+
+            # System vitals (CPU, RAM, Battery)
+            sys_info = {"cpu": 0.0, "mem": 0.0, "bat": None}
+            try:
+                from gui.base import _metrics
+                m = _metrics.snapshot()
+                sys_info["cpu"] = float(m.get("cpu", 0.0))
+                sys_info["mem"] = float(m.get("mem", 0.0))
+            except Exception:
+                pass
+            try:
+                import psutil
+                bat = psutil.sensors_battery()
+                if bat is not None:
+                    sys_info["bat"] = float(bat.percent)
+            except Exception:
+                pass
+            snap["system"] = sys_info
+
+            if self._closed or not self._notch_active:
+                return
+            try:
+                self._page_data_sig.emit(snap)
+            except RuntimeError:
+                pass
+
+        t = threading.Thread(target=_work, daemon=True, name="notch-page-poll")
+        self._poll_thread = t
+        t.start()
+
+    def _on_page_data_ready(self, snap: dict) -> None:
+        self._poll_inflight = False
+        if not isinstance(snap, dict):
+            return
+        self._page_snapshots.update(snap)
+
+        eng = str(snap.get("engine") or "gemini_live").lower()
+        self._engine_chip.setText("LOCAL" if "local" in eng or "ollama" in eng else "GEMINI")
+        self._btn_undo.setVisible(bool(snap.get("can_undo", False)))
+        self._learning_chip.setVisible(bool(self._learning_observing))
+
+        vis_pages = ["status"]
+        if (snap.get("music") or {}).get("playing"):
+            vis_pages.append("music")
+        t = snap.get("timers") or {}
+        if (t.get("active")) or (t.get("stopwatch") and t["stopwatch"].get("state") in ("running", "stopped")):
+            vis_pages.append("timers")
+        vis_pages.extend(["system", "notes"])
+
+        self._visible_pages = vis_pages
+        if self._current_page not in vis_pages:
+            self.set_page("status")
+        else:
+            self._apply_page_snapshot(self._current_page)
+            self._rebuild_page_dots()
+
+    # ── Page Actions (run off main thread) ───────────────────────────────────
+
+    def _on_undo_clicked(self) -> None:
+        def _work():
+            try:
+                from core.undo import undo_last
+                msg = undo_last()
+            except Exception as e:
+                msg = f"Undo error: {e}"
+            try:
+                self._undo_done_sig.emit(str(msg))
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_work, daemon=True, name="notch-undo").start()
+
+    def _on_undo_done(self, msg: str) -> None:
+        self.set_transcript(msg)
+        self._refresh_pages_async()
+
+    def _run_media_action(self, action: str) -> None:
+        def _work():
+            try:
+                from actions.media_control import media_control
+                if action == "toggle_play":
+                    playing = bool((self._page_snapshots.get("music") or {}).get("playing"))
+                    media_control({"action": "pause" if playing else "resume"})
+                else:
+                    media_control({"action": action})
+            except Exception:
+                pass
+            self._refresh_pages_async()
+
+        threading.Thread(target=_work, daemon=True, name="notch-media").start()
+
+    def _cancel_timer(self, timer_id: str) -> None:
+        def _work():
+            try:
+                from actions.timers_stopwatch import timer_cancel
+                timer_cancel(timer_id, player=getattr(self._main_win, "facade", None))
+            except Exception:
+                pass
+            self._refresh_pages_async()
+
+        threading.Thread(target=_work, daemon=True, name="notch-timer-cancel").start()
+
+    def _control_stopwatch(self, action: str) -> None:
+        def _work():
+            try:
+                from actions.timers_stopwatch import stopwatch_reset, stopwatch_stop
+                if action == "stop":
+                    stopwatch_stop()
+                else:
+                    stopwatch_reset()
+            except Exception:
+                pass
+            self._refresh_pages_async()
+
+        threading.Thread(target=_work, daemon=True, name="notch-sw-ctrl").start()
+
+    def _on_note_paste(self) -> None:
+        try:
+            cb = QApplication.clipboard()
+            if cb:
+                txt = (cb.text() or "").strip()
+                if txt:
+                    self._note_input.setText(txt[:200])
+        except Exception:
+            pass
+
+    def _on_note_save(self) -> None:
+        txt = (self._note_input.text() or "").strip()
+        if not txt:
+            return
+        self._note_input.clear()
+
+        def _work():
+            try:
+                from plugins.notes_manager import run as notes_run
+                res = notes_run({"action": "add", "content": txt})
+            except Exception as e:
+                res = f"Error: {e}"
+            try:
+                self._note_saved_sig.emit(str(res))
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_work, daemon=True, name="notch-note-save").start()
+
+    def _on_note_saved(self, msg: str) -> None:
+        if self._closed:
+            return
+        self._note_status_lbl.setText("Saved ✓")
+        self.set_transcript(msg)
+        self._note_clear_timer.start()
+
+    def _clear_note_status(self) -> None:
+        if not self._closed and hasattr(self, "_note_status_lbl"):
+            self._note_status_lbl.setText("")
 
     # ── Screen & Geometry Management ─────────────────────────────────────────
 
@@ -579,7 +1143,7 @@ class NotchWidget(QWidget):
         if app is None:
             return None
         scr = None
-        if self._pinned_screen is not None and scr is None:
+        if self._pinned_screen is not None:
             try:
                 if self._pinned_screen in app.screens():
                     scr = self._pinned_screen
@@ -587,8 +1151,7 @@ class NotchWidget(QWidget):
                 scr = None
         if scr is None and self._main_win is not None:
             try:
-                center = self._main_win.frameGeometry().center()
-                scr = app.screenAt(center)
+                scr = app.screenAt(self._main_win.frameGeometry().center())
             except Exception:
                 scr = None
             if scr is None:
@@ -603,23 +1166,17 @@ class NotchWidget(QWidget):
     def _wire_screen_signals(self, scr) -> None:
         if scr is not None and scr is not self._screen_conn_screen:
             if self._screen_conn_screen is not None:
-                try:
-                    self._screen_conn_screen.geometryChanged.disconnect(self._apply_geometry)
-                except Exception:
-                    pass
-                try:
-                    self._screen_conn_screen.logicalDotsPerInchChanged.disconnect(self._on_dpi_changed)
-                except Exception:
-                    pass
+                for sig, slot in (("geometryChanged", self._apply_geometry), ("logicalDotsPerInchChanged", self._apply_geometry)):
+                    try:
+                        getattr(self._screen_conn_screen, sig).disconnect(slot)
+                    except Exception:
+                        pass
             self._screen_conn_screen = scr
-            try:
-                scr.geometryChanged.connect(self._apply_geometry)
-            except Exception:
-                pass
-            try:
-                scr.logicalDotsPerInchChanged.connect(self._on_dpi_changed)
-            except Exception:
-                pass
+            for sig, slot in (("geometryChanged", self._apply_geometry), ("logicalDotsPerInchChanged", self._apply_geometry)):
+                try:
+                    getattr(scr, sig).connect(slot)
+                except Exception:
+                    pass
         if not self._win_handle_connected and self._main_win is not None:
             try:
                 wh = self._main_win.windowHandle()
@@ -634,9 +1191,6 @@ class NotchWidget(QWidget):
             self._pinned_screen = screen
         self._apply_geometry()
 
-    def _on_dpi_changed(self, *_args) -> None:
-        self._apply_geometry()
-
     def _apply_geometry(self, *_args) -> None:
         scr = self._target_screen()
         if scr is not None:
@@ -646,21 +1200,13 @@ class NotchWidget(QWidget):
         else:
             srect = (0, 0, 1920, 1080)
 
-        if self._matrix_expanded:
-            sw_l = srect[2] / self._scale
-            sh_l = srect[3] / self._scale
-            exp_w = min(EXPANDED_DEFAULT_W, max(540, round(sw_l - 48)))
-            exp_h = min(EXPANDED_DEFAULT_H, max(440, round(sh_l - 60)))
-        else:
-            exp_w = None
-            exp_h = CONFIRM_H if self._proactive_mode == "confirm" else PEEK_H
+        exp_h = CONFIRM_H if self._proactive_mode in ("confirm", "waiting_approval") else PEEK_H
         x, y, w, h = compute_notch_geometry(
             srect,
             self._progress,
             scale=self._scale,
             style=self._style,
             expanded_h=exp_h,
-            expanded_w=exp_w,
         )
         self.setGeometry(x, y, w, h)
         if hasattr(self, "_content_root"):
@@ -677,35 +1223,40 @@ class NotchWidget(QWidget):
         self._pinned_screen = None
         self._pinned_screen = self._target_screen()
         self._notch_active = True
-        self._hidden_for_fullscreen = False
         self._progress = 0.0
         self._expanded_target = False
         self._apply_geometry()
         self._sync_peek_visibility()
-        if not is_fullscreen_foreground():
-            self.show()
-            self.raise_()
-        else:
-            self._hidden_for_fullscreen = True
+        self.show()
+        self.raise_()
         self._update_fx_timer()
-        self._fs_timer.start()
 
     def hide_notch(self) -> None:
-        if self._matrix_expanded:
-            self.set_matrix_expanded(False, animate=False)
         self._notch_active = False
         self._pinned_screen = None
-        self._hidden_for_fullscreen = False
         self._anim.stop()
         self._leave_timer.stop()
         self._proactive_timer.stop()
         self._confirm_timer.stop()
         self._fx_timer.stop()
-        self._fs_timer.stop()
+        self._page_poll_timer.stop()
+        self._note_clear_timer.stop()
         self._proactive_mode = None
+        self._alert_queue.clear()
         self._progress = 0.0
         self._expanded_target = False
         self.hide()
+
+    def closeEvent(self, event) -> None:
+        self._closed = True
+        self.hide_notch()
+        t = self._poll_thread
+        if t is not None and t.is_alive():
+            try:
+                t.join(timeout=0.5)
+            except Exception:
+                pass
+        super().closeEvent(event)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -719,6 +1270,9 @@ class NotchWidget(QWidget):
 
     def expand(self) -> None:
         self._leave_timer.stop()
+        if not self._page_poll_timer.isActive() and self._proactive_mode is None:
+            self._refresh_pages_async()
+            self._page_poll_timer.start()
         if self._expanded_target and self._progress >= 0.99:
             return
         self._expanded_target = True
@@ -729,62 +1283,11 @@ class NotchWidget(QWidget):
         self._anim.setEndValue(1.0)
         self._anim.start()
 
-    def toggle_matrix_expanded(self) -> None:
-        self.set_matrix_expanded(not self._matrix_expanded)
-
-    def set_matrix_expanded(self, expanded: bool, animate: bool = True) -> None:
-        want = bool(expanded)
-        if want == self._matrix_expanded:
-            return
-        self._leave_timer.stop()
-        self._proactive_timer.stop()
-        self._matrix_expanded = want
-
-        if want:
-            self._proactive_mode = None
-            if hasattr(self, "_body_lbl"):
-                self._body_lbl.hide()
-            if hasattr(self, "_matrix_host"):
-                self._matrix_host.show()
-            if self._main_win is not None and hasattr(self._main_win, "attach_drawer_to_notch"):
-                self._main_win.attach_drawer_to_notch(self._matrix_layout)
-            self._expanded_target = True
-            self._progress = 1.0
-            self._sync_peek_visibility()
-            self._restyle_buttons()
-            self._apply_geometry()
-            self.expand_toggled.emit(True)
-            self.update()
-        else:
-            if hasattr(self, "_matrix_host"):
-                self._matrix_host.hide()
-            if hasattr(self, "_body_lbl"):
-                self._body_lbl.show()
-            if self._main_win is not None and hasattr(self._main_win, "restore_drawer_to_window"):
-                self._main_win.restore_drawer_to_window()
-            self._restyle_buttons()
-            self.expand_toggled.emit(False)
-            self._apply_geometry()
-            if not animate:
-                self._progress = 0.0
-                self._expanded_target = False
-                self._apply_geometry()
-                self._sync_peek_visibility()
-            else:
-                try:
-                    hovered = self.rect().contains(self.mapFromGlobal(QCursor.pos()))
-                except Exception:
-                    hovered = False
-                if not hovered:
-                    self.collapse(force=True)
-            self.update()
-
     def collapse(self, force: bool = False) -> None:
-        if not force and (self._proactive_mode == "confirm" or self._matrix_expanded):
+        if not force and self._proactive_mode in ("confirm", "waiting_approval"):
             return
-        if force and self._matrix_expanded:
-            self.set_matrix_expanded(False, animate=False)
         self._leave_timer.stop()
+        self._page_poll_timer.stop()
         if not self._expanded_target and self._progress <= 0.01:
             return
         self._expanded_target = False
@@ -807,7 +1310,7 @@ class NotchWidget(QWidget):
         self._sync_peek_visibility()
         self.update()
 
-    # ── Hover / Mouse Events ─────────────────────────────────────────────────
+    # ── Hover / Mouse / Wheel Events ─────────────────────────────────────────
 
     def enterEvent(self, event) -> None:
         self._leave_timer.stop()
@@ -817,43 +1320,79 @@ class NotchWidget(QWidget):
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
-        if self._proactive_mode != "confirm" and not self._matrix_expanded:
+        if self._proactive_mode not in ("confirm", "waiting_approval"):
             self._leave_timer.start()
         super().leaveEvent(event)
 
     def _on_leave_timeout(self) -> None:
-        if self._proactive_mode == "confirm" or self._matrix_expanded:
+        if self._proactive_mode in ("confirm", "waiting_approval"):
             return
         try:
-            pos = self.mapFromGlobal(QCursor.pos())
-            if self.rect().contains(pos):
+            if self.rect().contains(self.mapFromGlobal(QCursor.pos())):
                 return
         except Exception:
             pass
-        self._proactive_mode = None
-        self._refresh_body_text()
+        if self._proactive_mode is not None:
+            self._proactive_mode = None
+            self._switch_to_status_view()
         self.collapse()
+
+    def wheelEvent(self, event) -> None:
+        if self._progress >= 0.55 and self._proactive_mode is None and len(self._visible_pages) > 1:
+            delta = event.angleDelta().x() or event.angleDelta().y()
+            if delta > 0:
+                self._step_page(-1)
+            elif delta < 0:
+                self._step_page(1)
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self.mute_toggled.emit()
+            event.accept()
+            return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_origin = event.position().toPoint()
+            self._swiped = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if (
+            self._drag_origin is not None
+            and (event.buttons() & Qt.MouseButton.LeftButton)
+            and self._progress >= 0.55
+            and self._proactive_mode is None
+            and not self._swiped
+        ):
+            dx = event.position().toPoint().x() - self._drag_origin.x()
+            if abs(dx) >= 32:
+                self._swiped = True
+                self._step_page(-1 if dx > 0 else 1)
+        super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            was_swiped = self._swiped
+            self._drag_origin = None
+            self._swiped = False
+            if was_swiped:
+                event.accept()
+                return
             child = self.childAt(event.position().toPoint())
-            # Clicking empty notch surface (not a button, not confirm/matrix mode) restores full HUD
-            if child is None and self._proactive_mode != "confirm" and not self._matrix_expanded:
+            if not isinstance(child, (QPushButton, QLineEdit)) and self._proactive_mode not in ("confirm", "waiting_approval"):
                 self.restore_requested.emit()
                 event.accept()
                 return
         super().mouseReleaseEvent(event)
 
-    # ── State, Audio, Visemes, Transcript, Proactive Alerts ──────────────────
+    # ── State, Audio, Visemes, Transcript ────────────────────────────────────
 
     def set_style(self, style: str) -> None:
-        norm = str(style or "notch").strip().lower()
-        if norm not in VALID_NOTCH_STYLES:
-            norm = "notch"
-        if norm != self._style:
-            self._style = norm
-            self._apply_geometry()
-            self.update()
+        self._style = "notch"
+        self._apply_geometry()
+        self.update()
 
     def set_state(self, state: str) -> None:
         self._state = str(state or "IDLE").strip().upper()
@@ -873,25 +1412,28 @@ class NotchWidget(QWidget):
         self._awake = bool(awake)
         self._restyle_buttons()
 
+    def set_learning_observing(self, observing: bool) -> None:
+        self._learning_observing = bool(observing)
+        if hasattr(self, "_learning_chip"):
+            self._learning_chip.setVisible(self._learning_observing)
+
     def set_transcript(self, text: str) -> None:
         clean = str(text or "").strip()
         if clean:
             self._transcript = clean
-            self._refresh_body_text()
+            if hasattr(self, "_transcript_lbl"):
+                self._transcript_lbl.setText(clean[:160])
 
     def set_audio_level(self, level: float) -> None:
         try:
             raw = max(0.0, min(1.0, float(level)))
-            # Perceptual compression so normal speech visibly drives the radar
-            lv = min(1.0, (raw ** 0.72) * 1.55) if raw > 0.0 else 0.0
+            lv = min(1.0, (raw ** 0.72) * 1.50) if raw > 0.0 else 0.0
         except (TypeError, ValueError):
             lv = 0.0
         if lv > self._audio_level:
             self._audio_level = lv
-        if lv > 0.01:
-            self._wave = self._wave[1:] + [lv]
-            if self._notch_active and not self._fx_timer.isActive():
-                self._fx_timer.start()
+        if lv > 0.01 and self._notch_active and not self._fx_timer.isActive():
+            self._fx_timer.start()
 
     def push_visemes(self, frames, hop: float, at: float) -> None:
         try:
@@ -903,124 +1445,220 @@ class NotchWidget(QWidget):
         except Exception:
             pass
 
-    def show_alert(self, title: str, message: str, kind: str = "alert") -> None:
-        if self._proactive_mode == "confirm":
-            return
-        self._proactive_mode = kind or "alert"
-        self._alert_title = str(title or "ALERT").strip().upper()
-        self._alert_message = str(message or "").strip()
-        self._refresh_header_and_buttons()
-        self._refresh_body_text()
-        self.expand()
-        self._proactive_timer.start()
+    # ── Proactive Queue & Handlers ───────────────────────────────────────────
 
-    def show_task_progress(self, job: dict) -> None:
-        if not job or self._proactive_mode == "confirm":
-            return
-        folder = str(job.get("folder") or "TASK").upper()
-        status = str(job.get("status") or "").upper()
-        summary = str(job.get("summary") or job.get("request") or "").strip()
-        if status == "WAITING_APPROVAL":
-            title = f"APPROVAL REQUIRED · {folder}"
-        else:
-            title = f"WORKFLOW · {folder} ({status or 'RUNNING'})"
-        self.show_alert(title, summary or status, kind="task")
+    def _switch_to_status_view(self) -> None:
+        w = self._ensure_page_widget(self._current_page)
+        self._stack.setCurrentWidget(w)
+        self._rebuild_page_dots()
 
-    def show_confirm(self, title: str, detail: str, tier: str = "MEDIUM") -> None:
+    def _show_proactive_item(self, item: dict[str, Any]) -> None:
+        mode = item["mode"]
+        self._proactive_mode = mode
         self._proactive_timer.stop()
         self._leave_timer.stop()
-        self._proactive_mode = "confirm"
-        self._confirm_title = str(title or "CONFIRM ACTION").strip()
-        self._confirm_detail = str(detail or "").strip()
-        self._confirm_tier = str(tier or "MEDIUM").strip().upper()
-        self._confirm_remaining = 60
-        self._confirm_button_done = False
+        self._page_poll_timer.stop()
+        self._confirm_timer.stop()
 
-        self._controls_row.hide()
-        self._confirm_row.show()
-        self._badge_lbl.setText("60s")
-        self._badge_lbl.show()
-        self._refresh_header_and_buttons()
-        self._refresh_body_text()
-        self._confirm_timer.start()
+        self._btn_confirm.setVisible(mode == "confirm")
+        self._btn_cancel.setVisible(mode == "confirm")
+        self._btn_approve.setVisible(mode == "waiting_approval")
+        self._btn_reject.setVisible(mode == "waiting_approval")
+        self._btn_dismiss.setVisible(mode in ("alert", "task", "timer_finished"))
+
+        if mode == "confirm":
+            self._confirm_title = item.get("title", "CONFIRM ACTION")
+            self._confirm_detail = item.get("detail", "")
+            self._confirm_tier = str(item.get("tier", "MEDIUM")).upper()
+            self._confirm_remaining = 60
+            self._confirm_button_done = False
+            hdr_txt = "⚠ CONFIRM (VOICE + BTN)" if "HIGH" in self._confirm_tier else "⚠ CONFIRM ACTION"
+            self._pro_title_lbl.setText(hdr_txt)
+            self._pro_title_lbl.setStyleSheet(f"color: {'#ff3344' if 'HIGH' in self._confirm_tier else C.ACC}; background: transparent;")
+            self._pro_body_lbl.setText(f"{self._confirm_title}: {self._confirm_detail}" if self._confirm_detail else self._confirm_title)
+            self._badge_lbl.setText("60s")
+            self._badge_lbl.show()
+            self._confirm_timer.start()
+        elif mode == "waiting_approval":
+            self._approval_task_id = str(item.get("task_id") or "")
+            self._pro_title_lbl.setText(item.get("title", "APPROVAL REQUIRED"))
+            self._pro_title_lbl.setStyleSheet(f"color: {C.ACC}; background: transparent;")
+            self._pro_body_lbl.setText(item.get("message", "Worker paused waiting for approval."))
+            self._badge_lbl.hide()
+        else:
+            self._alert_title = item.get("title", "ALERT")
+            self._alert_message = item.get("message", "")
+            self._pro_title_lbl.setText(self._alert_title[:38])
+            self._pro_title_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+            self._pro_body_lbl.setText(self._alert_message[:160])
+            self._badge_lbl.hide()
+            self._proactive_timer.start()
+
+        self._stack.setCurrentWidget(self._proactive_page)
+        self._rebuild_page_dots()
+        self._restyle_buttons()
         self.expand()
+
+    def _advance_queue_or_collapse(self) -> None:
+        if self._alert_queue:
+            nxt = self._alert_queue.pop(0)
+            self._show_proactive_item(nxt)
+            return
+        self._proactive_mode = None
+        self._switch_to_status_view()
+        self.collapse(force=True)
+
+    def show_alert(self, title: str, message: str, kind: str = "alert") -> None:
+        item = {"mode": kind or "alert", "title": str(title or "ALERT").strip().upper(), "message": str(message or "").strip()}
+        if self._proactive_mode is not None:
+            self._alert_queue.append(item)
+            return
+        self._show_proactive_item(item)
+
+    def show_task_progress(self, job: dict) -> None:
+        if not job:
+            return
+        folder = str(job.get("folder") or "TASK").upper()
+        status = str(job.get("status") or "").lower()
+        summary = str(job.get("summary") or job.get("request") or "").strip()
+        task_id = str(job.get("task_id") or "")
+
+        if status == "waiting_approval":
+            item = {
+                "mode": "waiting_approval",
+                "task_id": task_id,
+                "title": f"APPROVAL REQUIRED · {folder[:24]}",
+                "message": summary or "Background task waiting for approval.",
+            }
+            if self._proactive_mode == "confirm":
+                self._alert_queue.insert(0, item)
+                return
+            self._show_proactive_item(item)
+            return
+
+        item = {
+            "mode": "task",
+            "title": f"WORKER · {folder[:24]} ({status.upper() or 'RUNNING'})",
+            "message": summary or status.upper(),
+        }
+        if self._proactive_mode is not None:
+            self._alert_queue.append(item)
+            return
+        self._show_proactive_item(item)
+
+    def show_confirm(self, title: str, detail: str, tier: str = "MEDIUM") -> None:
+        if self._proactive_mode in ("alert", "task", "timer_finished", "waiting_approval"):
+            paused = {
+                "mode": self._proactive_mode,
+                "title": self._pro_title_lbl.text(),
+                "message": self._pro_body_lbl.text(),
+                "task_id": self._approval_task_id,
+            }
+            self._alert_queue.insert(0, paused)
+
+        self._show_proactive_item(
+            {
+                "mode": "confirm",
+                "title": str(title or "CONFIRM ACTION").strip(),
+                "detail": str(detail or "").strip(),
+                "tier": str(tier or "MEDIUM").strip().upper(),
+            }
+        )
 
     def set_confirm_button_confirmed(self, confirmed: bool = True) -> None:
         self._confirm_button_done = bool(confirmed)
-        self._refresh_body_text()
+        if self._proactive_mode == "confirm" and confirmed:
+            self._pro_body_lbl.setText(f"{self._confirm_title} — Button confirmed. Speak confirmation.")
 
     def hide_confirm(self) -> None:
         self._confirm_timer.stop()
         if self._proactive_mode == "confirm":
-            self._proactive_mode = None
-        self._confirm_row.hide()
-        self._controls_row.show()
-        self._badge_lbl.hide()
-        self._refresh_header_and_buttons()
-        self._refresh_body_text()
-        self.collapse(force=True)
+            self._advance_queue_or_collapse()
 
     def _on_user_confirm_click(self, accepted: bool) -> None:
         self.confirm_answered.emit(bool(accepted))
+
+    def _on_user_approval_click(self, approved: bool) -> None:
+        tid = self._approval_task_id
+        self._approval_task_id = ""
+        self.worker_approval_answered.emit(tid, bool(approved))
+        self._advance_queue_or_collapse()
+
+    def _dismiss_proactive_alert(self) -> None:
+        self._proactive_timer.stop()
+        if self._proactive_mode == "timer_finished":
+            try:
+                from actions.timers_stopwatch import stop_alarm
+                stop_alarm()
+            except Exception:
+                pass
+        self._advance_queue_or_collapse()
 
     def _on_confirm_tick(self) -> None:
         self._confirm_remaining -= 1
         if self._confirm_remaining <= 0:
             self._confirm_timer.stop()
             self.confirm_answered.emit(False)
-            self.hide_confirm()
+            self._advance_queue_or_collapse()
         else:
             self._badge_lbl.setText(f"{self._confirm_remaining}s")
 
     def _on_proactive_timeout(self) -> None:
-        if self._proactive_mode == "confirm":
+        if self._proactive_mode in ("confirm", "waiting_approval"):
             return
         try:
             if self.rect().contains(self.mapFromGlobal(QCursor.pos())):
                 return
         except Exception:
             pass
-        self._proactive_mode = None
-        self._refresh_header_and_buttons()
-        self._refresh_body_text()
-        self.collapse()
+        self._advance_queue_or_collapse()
+
+    # ── Header, Theme, FX ────────────────────────────────────────────────────
 
     def _refresh_header_and_buttons(self) -> None:
         vis = state_visual_spec(self._state, muted=self._muted)
-        if self._proactive_mode == "confirm":
-            hdr_txt = "⚠ CONFIRM (VOICE + BTN)" if "HIGH" in self._confirm_tier else "⚠ CONFIRM ACTION"
-            self._state_lbl.setText(hdr_txt)
-            self._state_lbl.setStyleSheet(f"color: {'#ff3344' if 'HIGH' in self._confirm_tier else C.ACC}; background: transparent;")
-        elif self._proactive_mode in ("alert", "task") and self._alert_title:
-            self._state_lbl.setText(self._alert_title[:36])
-            self._state_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        else:
+        if hasattr(self, "_state_lbl"):
             self._state_lbl.setText(vis.label)
-            self._state_lbl.setStyleSheet(f"color: {vis.notch_color}; background: transparent;")
+            self._state_lbl.setStyleSheet(f"color: {vis.dot_color}; background: transparent;")
         self._restyle_buttons()
 
-    def _refresh_body_text(self) -> None:
-        if self._proactive_mode == "confirm":
-            if self._confirm_button_done:
-                txt = f"{self._confirm_title} — Button confirmed. Speak confirmation."
-            elif self._confirm_detail:
-                txt = f"{self._confirm_title}: {self._confirm_detail}"
-            else:
-                txt = self._confirm_title
-        elif self._proactive_mode in ("alert", "task"):
-            txt = self._alert_message or self._alert_title
+    def _restyle_buttons(self) -> None:
+        if not hasattr(self, "_btn_mute"):
+            return
+        self._btn_sleep.setText("WAKE" if not self._awake or self._state == "SLEEPING" else "SLEEP")
+        self._btn_sleep.setStyleSheet(self._btn_style())
+        self._btn_open.setStyleSheet(self._btn_style())
+        self._btn_stop.setStyleSheet(self._btn_style(danger=True))
+        self._btn_undo.setStyleSheet(self._btn_style())
+
+        if self._muted:
+            self._btn_mute.setText("MUTED")
+            self._btn_mute.setIcon(get_uicon("microphone-slash", color=C.MUTED_C, size=max(9, round(10.5 * self._scale))))
+            self._btn_mute.setStyleSheet(self._btn_style(danger=True))
         else:
-            txt = self._transcript or f"{self._assistant_name} ready"
-        self._body_lbl.setText(txt[:160])
-        self._body_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+            self._btn_mute.setText("MIC")
+            self._btn_mute.setIcon(get_uicon("circle-microphone", color=C.PRI, size=max(9, round(10.5 * self._scale))))
+            self._btn_mute.setStyleSheet(self._btn_style())
+
+        border_col = "#ff3344" if "HIGH" in self._confirm_tier else C.ACC
+        self._btn_confirm.setStyleSheet(
+            f"QPushButton {{ background: rgba(255, 107, 0, 0.18); color: {border_col}; "
+            f"border: 1px solid {border_col}; border-radius: 4px; padding: 2px 8px; }}"
+            f"QPushButton:hover {{ background: rgba(255, 107, 0, 0.35); color: #ffffff; }}"
+        )
+        self._btn_cancel.setStyleSheet(self._btn_style())
+        self._btn_approve.setStyleSheet(
+            f"QPushButton {{ background: rgba(0, 255, 170, 0.14); color: {C.GREEN}; "
+            f"border: 1px solid {C.GREEN_D}; border-radius: 4px; padding: 2px 8px; }}"
+        )
+        self._btn_reject.setStyleSheet(self._btn_style(danger=True))
+        self._btn_dismiss.setStyleSheet(self._btn_style())
 
     def retheme(self) -> None:
-        """Apply live palette updates from gui/theme.py C."""
+        """Apply live accent updates from gui/theme.py C."""
         self._refresh_header_and_buttons()
-        self._refresh_body_text()
+        self._rebuild_page_dots()
         self.update()
-
-    # ── FX & Fullscreen Timers ───────────────────────────────────────────────
 
     def _update_fx_timer(self) -> None:
         if not self._notch_active:
@@ -1036,7 +1674,6 @@ class NotchWidget(QWidget):
 
     def _on_fx_tick(self) -> None:
         now = time.time()
-        # Sample viseme energy, openness, formant, tilt if speaking
         sched = self._visemes
         if sched is not None:
             frames, t0, hop = sched
@@ -1062,74 +1699,41 @@ class NotchWidget(QWidget):
                 self._vis_tilt = 0.0
 
         self._audio_level *= 0.84
-        self._radar_phase = (self._radar_phase + 0.24) % (2.0 * math.pi)
         vis = state_visual_spec(self._state, muted=self._muted)
-        n = len(self._bar_levels)
         sound_drive = max(self._audio_level, self._vis_openness)
-
-        if self._audio_level > 0.01:
-            self._wave = self._wave[1:] + [sound_drive]
-        else:
-            self._wave = self._wave[1:] + [0.0]
+        n = len(self._bar_levels)
 
         for i in range(n):
-            u = i / max(1, n - 1)  # 0=low freq, 0.5=mid, 1=high freq
-            if self._muted or vis.anim_mode == "dim":
+            u = i / max(1, n - 1)
+            if self._muted or vis.anim_mode in ("dim", "muted"):
                 target = 0.14
             elif vis.anim_mode == "viseme" or self._visemes is not None:
-                # Spectral balance from viseme openness (low-mid), form (mid), tilt (high-low)
                 band_tilt = 1.0 + 0.45 * self._vis_tilt * (u - 0.5) * 2.0
                 formant_bell = 0.65 + 0.55 * self._vis_form * math.exp(-((u - 0.5) ** 2) / 0.12)
                 ripple = 0.65 + 0.35 * math.sin(now * 16.0 + i * 1.1)
-                target = 0.15 + 0.85 * min(1.0, sound_drive * band_tilt * formant_bell) * ripple
+                target = 0.16 + 0.84 * min(1.0, sound_drive * band_tilt * formant_bell) * ripple
             elif sound_drive > 0.015:
-                # Reactive audio volume/frequency radar for mic speech or live audio
-                hist_val = self._wave[(i * len(self._wave)) // n]
                 bell = 1.0 - 0.30 * abs(u - 0.5)
                 harmonic = 0.62 + 0.38 * abs(math.sin(now * 13.0 + i * 0.95))
-                target = 0.16 + 0.84 * min(1.0, max(sound_drive, hist_val) * bell * 1.15) * harmonic
+                target = 0.16 + 0.84 * min(1.0, sound_drive * bell * 1.15) * harmonic
             elif vis.anim_mode == "pulse":
-                wave = 0.45 + 0.55 * math.sin(now * 4.5 + i * 0.75)
-                target = 0.16 + 0.24 * wave
+                target = 0.18 + 0.25 * (0.5 + 0.5 * math.sin(now * 4.5 + i * 0.8))
             elif vis.anim_mode == "shimmer":
-                target = 0.18 + 0.62 * (0.5 + 0.5 * math.sin(now * 7.5 - i * 0.85))
-            elif vis.anim_mode == "error":
-                target = 0.62 if (i + int(now * 6)) % 2 == 0 else 0.22
-            elif vis.anim_mode == "steady":
-                target = 0.38
+                target = 0.18 + 0.60 * (0.5 + 0.5 * math.sin(now * 7.5 - i * 0.85))
             else:
                 target = 0.16
-            self._bar_levels[i] += (target - self._bar_levels[i]) * 0.52
+            self._bar_levels[i] += (target - self._bar_levels[i]) * 0.50
 
         if self.isVisible():
             self.update()
-        if vis.anim_mode in ("dim", "idle", "steady") and self._audio_level < 0.01 and self._visemes is None:
+        if vis.anim_mode in ("dim", "muted", "idle", "steady") and self._audio_level < 0.01 and self._visemes is None:
             self._fx_timer.stop()
-
-    def _check_fullscreen(self) -> None:
-        if not self._notch_active:
-            return
-        fs = is_fullscreen_foreground()
-        if fs and not self._hidden_for_fullscreen:
-            self._hidden_for_fullscreen = True
-            self.hide()
-        elif not fs and self._hidden_for_fullscreen:
-            self._hidden_for_fullscreen = False
-            self.show()
-            self.raise_()
 
     # ── Custom Paint ─────────────────────────────────────────────────────────
 
     def _build_shape_path(self, w: float, h: float) -> QPainterPath:
         sc = self._scale
         path = QPainterPath()
-        if self._style == "island":
-            rad = (15.0 + 7.0 * min(1.0, max(0.0, self._progress))) * sc
-            rad = min(rad, h * 0.48, w * 0.48)
-            path.addRoundedRect(QRectF(1.0, 1.0, max(4.0, w - 2.0), max(4.0, h - 2.0)), rad, rad)
-            return path
-
-        # "notch" style: flush top edge with concave outer top-corner ears
         ear_r = min(10.0 * sc, w * 0.12, h * 0.45)
         bot_r = min((14.0 + 8.0 * min(1.0, max(0.0, self._progress))) * sc, h * 0.65, (w - 2 * ear_r) * 0.45)
         y0 = 0.0
@@ -1158,40 +1762,15 @@ class NotchWidget(QWidget):
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             path = self._build_shape_path(w, h)
             vis = state_visual_spec(self._state, muted=self._muted)
-            state_col = QColor(vis.notch_color)
-            if self._proactive_mode == "confirm":
-                state_col = QColor("#ff3344") if "HIGH" in self._confirm_tier else qcol(C.ACC)
 
-            # State-tinted dark glass gradient so notch color visibly shifts with state
-            base_bg = qcol(C.BG, 244)
-            tint_top = QColor(
-                min(255, int(base_bg.red() * 0.78 + state_col.red() * 0.22)),
-                min(255, int(base_bg.green() * 0.78 + state_col.green() * 0.22)),
-                min(255, int(base_bg.blue() * 0.78 + state_col.blue() * 0.22)),
-                244,
-            )
-            tint_bot = QColor(
-                min(255, int(base_bg.red() * 0.90 + state_col.red() * 0.10)),
-                min(255, int(base_bg.green() * 0.90 + state_col.green() * 0.10)),
-                min(255, int(base_bg.blue() * 0.90 + state_col.blue() * 0.10)),
-                244,
-            )
-            grad = QLinearGradient(0.0, 0.0, 0.0, h)
-            grad.setColorAt(0.0, tint_top)
-            grad.setColorAt(1.0, tint_bot)
+            bg_col = qcol(C.BG, 244)
+            border_col = QColor(vis.notch_color)
+            if self._proactive_mode in ("confirm", "waiting_approval"):
+                border_col = QColor("#ff3344") if "HIGH" in self._confirm_tier else qcol(C.ACC)
+            border_col.setAlpha(215 if self._progress > 0.2 or vis.anim_mode not in ("dim", "idle") else 160)
 
-            p.setBrush(grad)
-            border_alpha = int(235 if (self._progress > 0.2 or vis.anim_mode not in ("dim", "idle")) else 165)
-            border_col = QColor(state_col)
-            border_col.setAlpha(border_alpha)
-            p.setPen(QPen(border_col, 1.5))
-            p.drawPath(path)
-
-            # Soft inner state glow
-            glow_col = QColor(state_col)
-            glow_col.setAlpha(45)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(glow_col, 3.0))
+            p.setBrush(bg_col)
+            p.setPen(QPen(border_col, 1.35))
             p.drawPath(path)
 
             self._paint_dot_and_bars(p, w, h)
@@ -1203,103 +1782,62 @@ class NotchWidget(QWidget):
         sc = self._scale
         vis = state_visual_spec(self._state, muted=self._muted)
         now = time.time()
-        sound_drive = max(self._audio_level, self._vis_openness)
+        ear_pad = 10.0 * sc
 
-        # Dot / Radar core geometry
-        ear_pad = (10.0 * sc) if self._style == "notch" else (6.0 * sc)
         if self._progress < 0.55:
-            dot_x = ear_pad + 13.0 * sc
+            dot_x = ear_pad + 14.0 * sc
             dot_y = h * 0.5
         else:
-            dot_x = ear_pad + 11.0 * sc
-            dot_y = 17.0 * sc
+            dot_x = ear_pad + 10.0 * sc
+            dot_y = 14.0 * sc
 
         dot_col = QColor(vis.dot_color)
         alpha = vis.dot_alpha
-        dot_r = (3.8 + 1.4 * sound_drive) * sc
+        dot_r = 4.0 * sc
 
         if vis.anim_mode == "pulse":
-            pulse = 0.5 + 0.5 * math.sin(now * 4.5)
-            alpha = 0.60 + 0.40 * pulse
-            dot_r = (3.5 + 1.0 * pulse + 1.6 * sound_drive) * sc
+            pulse = 0.5 + 0.5 * math.sin(now * 4.2)
+            alpha = 0.55 + 0.45 * pulse
+            dot_r = (3.6 + 1.1 * pulse) * sc
         elif vis.anim_mode == "shimmer":
             shimmer = 0.5 + 0.5 * math.sin(now * 7.0)
-            dot_col = QColor("#7dd3fc") if shimmer > 0.45 else QColor(vis.notch_color)
-            alpha = 0.72 + 0.28 * shimmer
+            dot_col = QColor("#7dd3fc") if shimmer > 0.45 else qcol(C.PRI)
+            alpha = 0.70 + 0.30 * shimmer
         elif vis.anim_mode == "error":
             alpha = 1.0 if int(now * 4) % 2 == 0 else 0.55
 
-        # Audio-reactive concentric radar ring around the dot
-        radar_r = (6.5 + 4.5 * sound_drive) * sc
-        radar_col = QColor(dot_col)
-        radar_col.setAlpha(int((75 + 140 * sound_drive) * alpha))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(radar_col, 1.15 * sc))
-        p.drawEllipse(QPointF(dot_x, dot_y), radar_r, radar_r)
+        if vis.anim_mode != "muted":
+            halo = QColor(dot_col)
+            halo.setAlpha(int(90 * alpha))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(halo)
+            p.drawEllipse(QPointF(dot_x, dot_y), dot_r * 1.7, dot_r * 1.7)
 
-        if vis.anim_mode in ("pulse", "shimmer", "viseme") or sound_drive > 0.03:
-            sweep_col = QColor(dot_col)
-            sweep_col.setAlpha(int(210 * alpha))
-            p.setPen(QPen(sweep_col, 1.6 * sc, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            arc_r = radar_r + 1.6 * sc
-            start_deg = math.degrees(self._radar_phase)
-            p.drawArc(
-                QRectF(dot_x - arc_r, dot_y - arc_r, arc_r * 2.0, arc_r * 2.0),
-                int(start_deg * 16),
-                int(110 * 16),
-            )
-
-        # Soft halo
-        halo = QColor(dot_col)
-        halo.setAlpha(int(95 * alpha))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(QPointF(dot_x, dot_y), dot_r * 1.6, dot_r * 1.6)
-
-        # Core dot
         core = QColor(dot_col)
         core.setAlpha(int(255 * alpha))
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(core)
         p.drawEllipse(QPointF(dot_x, dot_y), dot_r, dot_r)
 
-        # Collapsed mini label (centered) when collapsed
-        n_bars = 8 if self._progress < 0.45 else len(self._bar_levels)
-        bar_w = (2.1 if self._progress < 0.45 else 2.2) * sc
-        bar_gap = (1.8 if self._progress < 0.45 else 2.0) * sc
-        total_bw = n_bars * bar_w + (n_bars - 1) * bar_gap
+        if vis.anim_mode == "muted":
+            slash_r = dot_r * 1.25
+            p.setPen(QPen(QColor("#d4d4d8"), 1.5 * sc, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(dot_x - slash_r, dot_y + slash_r), QPointF(dot_x + slash_r, dot_y - slash_r))
 
-        if self._progress < 0.45:
-            lbl_col = qcol(C.TEXT if not self._muted else "#8a8a8a", int(220 * (1.0 - self._progress / 0.45)))
-            p.setPen(lbl_col)
-            p.setFont(keena_font(max(6, round(7.0 * sc)), True, 1.1))
-            p.drawText(
-                QRectF(dot_x + 11.0 * sc, 0.0, w - (dot_x + 11.0 * sc) - (ear_pad + total_bw + 14.0 * sc), h),
-                Qt.AlignmentFlag.AlignCenter,
-                self._assistant_name[:10],
-            )
+        if self._progress < 0.45 and (vis.anim_mode == "viseme" or self._visemes is not None):
+            bar_col = QColor(vis.bar_color)
+            bar_col.setAlpha(235)
+            p.setBrush(bar_col)
+            p.setPen(Qt.PenStyle.NoPen)
 
-        # Volume Frequency Radar bars on the right
-        bar_col = QColor(vis.bar_color)
-        bar_col.setAlpha(int(240 * (0.45 if vis.anim_mode == "dim" else 1.0)))
-        p.setBrush(bar_col)
-        p.setPen(Qt.PenStyle.NoPen)
-
-        right_edge = w - ear_pad - 10.0 * sc
-        bx0 = right_edge - total_bw
-        center_y = h * 0.5 if self._progress < 0.55 else 17.0 * sc
-        max_bh = (16.0 if self._progress < 0.55 else 18.0) * sc
-
-        for i in range(n_bars):
-            lv = self._bar_levels[i % len(self._bar_levels)]
-            if self._muted or vis.anim_mode == "dim":
-                frac = 0.14
-            elif vis.anim_mode == "idle" and sound_drive <= 0.015:
-                frac = 0.16
-            elif vis.anim_mode == "steady" and sound_drive <= 0.015:
-                frac = 0.36
-            else:
-                frac = max(0.16, min(1.0, float(lv)))
-            bh = max(3.0 * sc, max_bh * frac)
-            bx = bx0 + i * (bar_w + bar_gap)
-            by = center_y - bh * 0.5
-            p.drawRoundedRect(QRectF(bx, by, bar_w, bh), bar_w * 0.5, bar_w * 0.5)
+            n_bars = len(self._bar_levels)
+            bar_w = 2.4 * sc
+            bar_gap = 2.2 * sc
+            total_bw = n_bars * bar_w + (n_bars - 1) * bar_gap
+            bx0 = w - ear_pad - 12.0 * sc - total_bw
+            max_bh = 15.0 * sc
+            for i, lv in enumerate(self._bar_levels):
+                bh = max(3.0 * sc, max_bh * max(0.16, min(1.0, float(lv))))
+                bx = bx0 + i * (bar_w + bar_gap)
+                by = (h * 0.5) - bh * 0.5
+                p.drawRoundedRect(QRectF(bx, by, bar_w, bh), bar_w * 0.5, bar_w * 0.5)
