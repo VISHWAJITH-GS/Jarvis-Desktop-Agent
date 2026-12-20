@@ -37,10 +37,17 @@ def _get_db() -> sqlite3.Connection:
             title TEXT NOT NULL,
             content TEXT NOT NULL,
             tags TEXT DEFAULT '',
+            pinned INTEGER NOT NULL DEFAULT 0,
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL
         );
     """)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(notes);").fetchall()}
+        if "pinned" not in cols:
+            conn.execute("ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;")
+    except Exception:
+        pass
     conn.execute("""
         CREATE TABLE IF NOT EXISTS daily_notes (
             date TEXT PRIMARY KEY,
@@ -58,6 +65,80 @@ def _get_db() -> sqlite3.Connection:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_time ON notes(updated_at);")
     conn.commit()
     return conn
+
+
+def _emit_notes_changed(action: str, note_id: Optional[int] = None) -> None:
+    try:
+        from ui.event_bus import get_ui_event_bus
+
+        get_ui_event_bus().emit("notes.changed", {"action": action, "id": note_id})
+    except Exception:
+        pass
+
+
+def parse_checklist_stats(content: str) -> tuple[bool, int, int]:
+    """Return (is_checklist, done_count, total_count) from markdown/plain note text."""
+    total = 0
+    done = 0
+    for line in str(content or "").splitlines():
+        s = line.strip()
+        if s.startswith("- [ ]") or s.startswith("* [ ]") or s.startswith("[ ]"):
+            total += 1
+        elif s.startswith("- [x]") or s.startswith("- [X]") or s.startswith("* [x]") or s.startswith("[x]") or s.startswith("[X]"):
+            total += 1
+            done += 1
+    return (total > 0, done, total)
+
+
+def list_notes_detailed(query: str = "", limit: int = 50) -> list[dict]:
+    """Structured notes list ordered pinned-first, then newest updated."""
+    conn = _get_db()
+    try:
+        cur = conn.cursor()
+        q = str(query or "").strip()
+        if q:
+            cur.execute(
+                """
+                SELECT id, title, content, tags, COALESCE(pinned, 0), created_at, updated_at
+                FROM notes
+                WHERE title LIKE ? OR content LIKE ? OR tags LIKE ?
+                ORDER BY COALESCE(pinned, 0) DESC, updated_at DESC, id DESC
+                LIMIT ?;
+                """,
+                (f"%{q}%", f"%{q}%", f"%{q}%", int(limit)),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT id, title, content, tags, COALESCE(pinned, 0), created_at, updated_at
+                FROM notes
+                ORDER BY COALESCE(pinned, 0) DESC, updated_at DESC, id DESC
+                LIMIT ?;
+                """,
+                (int(limit),),
+            )
+        rows = cur.fetchall()
+        out = []
+        for r in rows:
+            content = str(r[2] or "")
+            is_chk, done_cnt, total_cnt = parse_checklist_stats(content)
+            out.append(
+                {
+                    "id": int(r[0]),
+                    "title": str(r[1] or "Untitled"),
+                    "content": content,
+                    "tags": str(r[3] or ""),
+                    "pinned": bool(r[4]),
+                    "created_at": float(r[5] or 0.0),
+                    "updated_at": float(r[6] or 0.0),
+                    "is_checklist": is_chk,
+                    "done_count": done_cnt,
+                    "total_count": total_cnt,
+                }
+            )
+        return out
+    finally:
+        conn.close()
 
 
 def run(parameters: dict, player=None, session_memory=None) -> str:
@@ -89,6 +170,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             )
             new_id = cur.lastrowid
             conn.commit()
+            _emit_notes_changed("add", int(new_id) if new_id else None)
             if player and hasattr(player, "show_content"):
                 player.show_content(f"NOTE #{new_id}: {final_title}", content)
             return f"Saved note #{new_id}: '{final_title}'."
@@ -159,8 +241,37 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             deleted = cur.rowcount
             conn.commit()
             if deleted:
+                _emit_notes_changed("delete", int(note_id))
                 return f"Deleted note #{note_id}, sir."
             return f"Sir, note #{note_id} was not found."
+
+        # ── 5b. Update / Edit / Pin Note ─────────────────────────────────────
+        elif action in ("update", "edit", "note_update", "toggle_pin", "pin"):
+            if note_id is None:
+                return "Sir, please provide the note ID to update."
+            nid = int(note_id)
+            cur = conn.cursor()
+            cur.execute("SELECT title, content, tags, COALESCE(pinned, 0) FROM notes WHERE id = ?;", (nid,))
+            existing = cur.fetchone()
+            if not existing:
+                return f"Sir, note #{nid} was not found."
+            if action in ("toggle_pin", "pin"):
+                new_pin = int(not bool(existing[3])) if "pinned" not in params else int(bool(params.get("pinned")))
+                cur.execute("UPDATE notes SET pinned = ? WHERE id = ?;", (new_pin, nid))
+                conn.commit()
+                _emit_notes_changed("pin", nid)
+                return f"Note #{nid} {'pinned' if new_pin else 'unpinned'}."
+            new_title = title if "title" in params and title else existing[0]
+            new_content = content if ("content" in params or "text" in params) else existing[1]
+            new_tags = tags if "tags" in params else existing[2]
+            new_pin = int(bool(params["pinned"])) if "pinned" in params else int(existing[3])
+            cur.execute(
+                "UPDATE notes SET title = ?, content = ?, tags = ?, pinned = ?, updated_at = ? WHERE id = ?;",
+                (new_title, new_content, new_tags, new_pin, time.time(), nid),
+            )
+            conn.commit()
+            _emit_notes_changed("update", nid)
+            return f"Updated note #{nid}: '{new_title}'."
 
         # ── 6. Daily Note: Get ───────────────────────────────────────────────
         elif action in ("daily_get", "daily", "note_today"):

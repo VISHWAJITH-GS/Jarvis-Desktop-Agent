@@ -1,6 +1,6 @@
 """
-tests/test_notch.py — Comprehensive unit, headless Qt, proactive queue,
-lazy pages, start-in-notch, config hot-reload, and thread-boundary tests.
+tests/test_notch.py — Comprehensive unit, headless Qt, 8-screen layout,
+lazy-loading, focus isolation, proactive queue, and theme retinting tests.
 """
 
 from __future__ import annotations
@@ -9,12 +9,13 @@ import json
 import os
 import threading
 import time
+from datetime import datetime, timedelta
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPoint, QPointF, QThread, Qt
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QThread, Qt
 from PyQt6.QtGui import QMouseEvent, QWheelEvent
 from PyQt6.QtWidgets import QApplication
 
@@ -33,6 +34,7 @@ from gui.notch import (
     compute_notch_geometry,
     state_visual_spec,
 )
+from gui.notch_pages import open_url_in_allowed_browser
 from gui.overlays import CustomizeOverlay
 from gui.theme import C, DEFAULT_UI_COLOR
 from gui.window import MainWindow
@@ -118,7 +120,7 @@ def test_compute_notch_geometry_confirm_height():
     assert ph == CONFIRM_H
 
 
-# ── 2. Headless Qt smoke test, middle-click, wheel/swipe ──────────────────────
+# ── 2. Headless Qt smoke test, lazy zero-tab init, Pin/Close, Wheel/Swipe ─────
 
 
 def test_notch_widget_smoke_animation_flags_and_interactions(qapp):
@@ -132,11 +134,11 @@ def test_notch_widget_smoke_animation_flags_and_interactions(qapp):
         assert notch.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         assert notch.focusPolicy() == Qt.FocusPolicy.NoFocus
 
+        # Completely lazy when collapsed: zero page widgets created
         notch.show_collapsed()
         assert notch.width() == COLLAPSED_W
         assert notch.height() == COLLAPSED_H
-        # Pages are lazy: only 'status' built initially
-        assert list(notch._page_widgets.keys()) == ["status"]
+        assert list(notch._page_widgets.keys()) == []
 
         # Middle-click emits mute_toggled
         mutes = []
@@ -152,32 +154,46 @@ def test_notch_widget_smoke_animation_flags_and_interactions(qapp):
         notch.mousePressEvent(mid_ev)
         assert mutes == [1]
 
-        # Expand animation endpoint
+        # Expand animation endpoint -> 640x320 landscape & Home built lazily
         notch.expand()
         notch._anim.setCurrentTime(notch._anim.duration() + 50)
         notch._anim.stop()
         notch._on_anim_finished()
         assert notch.width() == PEEK_W
         assert notch.height() == PEEK_H
+        assert "home" in notch._page_widgets
+        assert len(notch._page_widgets) == 1
 
-        # Collapse animation endpoint
-        notch.collapse()
+        # Pin disables leave timer; Close unpins and collapses
+        notch._toggle_pin()
+        assert notch._pinned is True
+        notch.leaveEvent(QEvent(QEvent.Type.Leave))
+        assert notch._leave_timer.isActive() is False
+        notch._on_close_clicked()
+        assert notch._pinned is False
         notch._anim.setCurrentTime(notch._anim.duration() + 50)
         notch._anim.stop()
         notch._on_anim_finished()
         assert notch.width() == COLLAPSED_W
         assert notch.height() == COLLAPSED_H
+        assert notch._page_widgets["home"]._tick.isActive() is False
     finally:
         notch.hide_notch()
         notch.close()
         notch.deleteLater()
 
 
-# ── 3. Lazy Pages, Empty Hiding, Status Chips, Wheel & Swipe ──────────────────
+# ── 3. All 8 Screens, Lazy Timers, Navigation & Live Retheme ──────────────────
 
 
-def test_notch_pages_lazy_visibility_scroll_swipe_and_chips(qapp, monkeypatch):
-    core_undo.clear()
+def test_all_eight_notch_screens_lazy_and_interactive(qapp, tmp_path, monkeypatch):
+    cfg_file = tmp_path / "api_keys.json"
+    cfg_file.write_text(json.dumps({"mini_style": "notch", "assistant_name": "JARVIS", "os_system": "windows"}), encoding="utf-8")
+    monkeypatch.setattr(config_manager, "CONFIG_FILE", cfg_file)
+    monkeypatch.setattr(config_manager, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config_manager, "get_user_data_dir", lambda: tmp_path)
+    config_manager._CONFIG_CACHE_MTIME_NS = None
+
     monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
     win = MainWindow("")
     try:
@@ -191,53 +207,22 @@ def test_notch_pages_lazy_visibility_scroll_swipe_and_chips(qapp, monkeypatch):
         n._anim.stop()
         n._on_anim_finished()
 
-        # Simulate empty music & timers -> hidden from page dots
-        n._on_page_data_ready(
-            {
-                "engine": "gemini_live",
-                "can_undo": False,
-                "music": {"playing": False, "track": "", "artist": ""},
-                "timers": {"active": [], "stopwatch": None},
-                "system": {"cpu": 24.0, "mem": 51.0, "bat": 88.0},
-            }
-        )
-        assert "music" not in n._visible_pages
-        assert "timers" not in n._visible_pages
-        assert n._visible_pages == ["status", "system", "notes"]
-        assert n._engine_chip.text() == "GEMINI"
-        assert n._btn_undo.isVisible() is False
+        # 1. Home
+        home = n._page_widgets["home"]
+        assert n._current_page == "home"
+        home.apply_external_system({"cpu": 23.0, "mem": 58.0, "disk": 41.0})
+        assert "23%" in home._sys_cpu_ring.text()
+        assert "58%" in home._sys_ram_ring.text()
+        assert "41%" in home._sys_disk_ring.text()
+        home._foc_btn.click()
+        assert n._ensure_focus_ctrl().running is True
+        home._foc_btn.click()
+        assert n._ensure_focus_ctrl().running is False
 
-        # Learning mode red dot & undo chip
-        n.set_learning_observing(True)
-        assert n._learning_chip.isHidden() is False
-        undone = []
-        core_undo.push_undo("test action", lambda: undone.append(1) or "reverted")
-        n._on_page_data_ready({"engine": "local", "can_undo": True})
-        assert n._engine_chip.text() == "LOCAL"
-        assert n._btn_undo.isHidden() is False
-        n._btn_undo.click()
-        time.sleep(0.05)
-        qapp.processEvents()
-        assert undone == [1]
-
-        # Simulate active music & running timer -> appear in dots & lazy-load on open
-        n._on_page_data_ready(
-            {
-                "music": {"playing": True, "track": "Time", "artist": "Hans Zimmer"},
-                "timers": {
-                    "active": [{"id": "t1", "label": "Tea", "remaining_sec": 95.0}],
-                    "stopwatch": None,
-                },
-                "system": {"cpu": 31.0, "mem": 62.0, "bat": 79.0},
-            }
-        )
-        assert n._visible_pages == ["status", "music", "timers", "system", "notes"]
-        assert "music" not in n._page_widgets  # still lazy until opened
-
-        # Wheel scroll switches to 'music' and lazily constructs it
+        # Wheel switches cleanly to System (lazy load stops Home tick)
         wev = QWheelEvent(
-            QPointF(100, 40),
-            QPointF(100, 40),
+            QPointF(100, 120),
+            QPointF(100, 120),
             QPoint(0, 0),
             QPoint(0, -120),
             Qt.MouseButton.NoButton,
@@ -246,63 +231,168 @@ def test_notch_pages_lazy_visibility_scroll_swipe_and_chips(qapp, monkeypatch):
             False,
         )
         n.wheelEvent(wev)
-        assert n._current_page == "music"
-        assert "music" in n._page_widgets
-        assert n._music_track_lbl.text() == "Time"
-        assert n._music_artist_lbl.text() == "Hans Zimmer"
+        assert n._current_page == "system"
+        assert "system" in n._page_widgets
+        assert home._tick.isActive() is False
 
-        # Horizontal swipe switches to 'timers' and lazily constructs it
-        n.mousePressEvent(
-            QMouseEvent(
-                QMouseEvent.Type.MouseButtonPress,
-                QPointF(200, 50),
-                QPointF(200, 50),
-                Qt.MouseButton.LeftButton,
-                Qt.MouseButton.LeftButton,
-                Qt.KeyboardModifier.NoModifier,
-            )
+        # 2. System
+        sys_p = n._page_widgets["system"]
+        assert sys_p._tick.isActive() is True
+        sys_p._apply_snapshot(
+            {
+                "cpu": 31.0,
+                "mem": 62.0,
+                "disk": 45.0,
+                "bat": 79.0,
+                "bat_plugged": True,
+                "down_bps": 2_400_000.0,
+                "up_bps": 312_000.0,
+                "ssid": "Studio 5G",
+                "net_meta": "Wi-Fi · 866 Mbps",
+                "vol": 64,
+                "vol_muted": False,
+                "audio_dev": "Realtek Audio",
+            }
         )
-        n.mouseMoveEvent(
-            QMouseEvent(
-                QMouseEvent.Type.MouseMove,
-                QPointF(140, 50),
-                QPointF(140, 50),
-                Qt.MouseButton.NoButton,
-                Qt.MouseButton.LeftButton,
-                Qt.KeyboardModifier.NoModifier,
-            )
-        )
-        n.mouseReleaseEvent(
-            QMouseEvent(
-                QMouseEvent.Type.MouseButtonRelease,
-                QPointF(140, 50),
-                QPointF(140, 50),
-                Qt.MouseButton.LeftButton,
-                Qt.MouseButton.LeftButton,
-                Qt.KeyboardModifier.NoModifier,
-            )
-        )
-        assert n._current_page == "timers"
-        assert "timers" in n._page_widgets
+        assert "31%" in sys_p._sys_cpu_lbl.text()
+        assert "62%" in sys_p._sys_ram_lbl.text()
+        assert "79%" in sys_p._bat_pct_lbl.text()
+        assert sys_p._net_ssid_lbl.text() == "Studio 5G"
+        assert sys_p._vol_pct_lbl.text() == "64%"
 
-        # Open system & notes pages
-        n.set_page("system")
-        assert "31%" in n._sys_cpu_lbl.text()
-        assert "62%" in n._sys_ram_lbl.text()
-        assert "79%" in n._sys_bat_lbl.text()
-
+        # 3. Notes (list + checklist count + confirmation-gated delete)
+        sample_notes = [
+            {
+                "id": 1,
+                "title": "Groceries",
+                "content": "- [x] Milk\n- [ ] Coffee",
+                "tags": "",
+                "pinned": True,
+                "created_at": time.time(),
+                "updated_at": time.time(),
+                "is_checklist": True,
+                "done_count": 1,
+                "total_count": 2,
+            }
+        ]
+        monkeypatch.setattr("plugins.notes_manager.list_notes_detailed", lambda query="", limit=50: sample_notes)
         saved_calls = []
-        monkeypatch.setattr("plugins.notes_manager.run", lambda params: saved_calls.append(params) or "Saved note #1")
+        monkeypatch.setattr("plugins.notes_manager.run", lambda params: saved_calls.append(params) or "ok")
+
         n.set_page("notes")
-        n._note_input.setText("Buy coffee beans")
-        n._btn_note_save.click()
+        assert sys_p._tick.isActive() is False
+        notes_p = n._page_widgets["notes"]
+        notes_p._on_notes_loaded(sample_notes)
+        assert "1 note" in n._hdr_subtitle.text()
+
+        # Save new note
+        notes_p._open_new_note()
+        notes_p._note_title_edit.setText("Sprint")
+        notes_p._note_input.setPlainText("Buy coffee beans")
+        notes_p._btn_note_save.click()
         time.sleep(0.05)
         qapp.processEvents()
-        assert saved_calls == [{"action": "add", "content": "Buy coffee beans"}]
+        assert any(c.get("action") == "add" and c.get("content") == "Buy coffee beans" for c in saved_calls)
+
+        # Delete note goes through ConfirmationManager gate
+        ConfirmationManager.reset_state()
+        notes_p._open_note_editor(sample_notes[0])
+        notes_p._btn_ed_del.click()
+        assert ConfirmationManager.get_pending() is not None
+        assert n._proactive_mode == "confirm"
+        n._btn_confirm.click()
+        time.sleep(0.06)
+        qapp.processEvents()
+        assert any(c.get("action") == "delete" and c.get("id") == 1 for c in saved_calls)
+        ConfirmationManager.reset_state()
+
+        # 4. Timers
+        n.set_page("timers")
+        tmr_p = n._page_widgets["timers"]
+        assert tmr_p._tick.isActive() is True
+        tmr_p._select_mode("stopwatch")
+        assert tmr_p._mode == "stopwatch"
+        tmr_p._select_mode("focus")
+        assert tmr_p._mode == "focus"
+
+        # 5. Calendar (header replaces BatteryChip with month/year/controls)
+        n.set_page("calendar")
+        assert tmr_p._tick.isActive() is False
+        assert n._hdr_right_stack.currentIndex() == 1
+        cal_p = n._page_widgets["calendar"]
+        cal_p._seg.set_current("month", emit_signal=True)
+        assert cal_p._stack.currentIndex() == 1
+        cal_p._seg.set_current("reminders", emit_signal=True)
+        assert cal_p._stack.currentIndex() == 2
+
+        # 6. Clock (zoneinfo world clocks + 12/24h toggle)
+        n.set_page("clock")
+        assert n._hdr_right_stack.currentIndex() == 0
+        clk_p = n._page_widgets["clock"]
+        assert clk_p._tick.isActive() is True
+        clk_p._toggle_24h()
+        assert clk_p._use_24h is False
+
+        # 7. Links
+        n.set_page("links")
+        assert clk_p._tick.isActive() is False
+        lnk_p = n._page_widgets["links"]
+        assert len(lnk_p._links) >= 1
+
+        # 8. Screen Time
+        n.set_page("screen_time")
+        st_p = n._page_widgets["screen_time"]
+        st_p._apply_summary(
+            {
+                "enabled": True,
+                "total_sec": 4 * 3600 + 24 * 60,
+                "total_formatted": "4h 24m",
+                "limit_sec": 6 * 3600,
+                "remaining_formatted": "1h 36m",
+                "apps_count": 2,
+                "apps": [
+                    {"name": "VS Code", "seconds": 6000, "formatted": "1h 40m", "percent": 40},
+                    {"name": "Chrome", "seconds": 3000, "formatted": "50m", "percent": 20},
+                ],
+                "week": [{"label": "Today", "seconds": 4 * 3600, "is_today": True}],
+            }
+        )
+        assert st_p._total_lbl.text() == "4h 24m"
+        st_p._seg.set_current("week", emit_signal=True)
+        assert st_p._rstack.currentIndex() == 1
+
+        # Dock Customizer & Settings overlays + Live HueWheel Retheme
+        n._toggle_customize_overlay()
+        assert n._overlay_mode == "customize"
+        n._toggle_settings_overlay()
+        assert n._overlay_mode == "settings"
+        n._close_popover_overlay()
+
+        win._preview_ui_color("#00d4ff")
+        assert C.PRI.lower() == "#00d4ff"
+        win._preview_ui_color(DEFAULT_UI_COLOR)
     finally:
-        core_undo.clear()
+        ConfirmationManager.reset_state()
         win.close()
         win.deleteLater()
+
+
+def test_open_url_never_uses_edge(monkeypatch):
+    from actions.browser.provider_manager import ProviderManager
+
+    monkeypatch.setattr("memory.config_manager.get_explicit_allowed_browser", lambda: None)
+    monkeypatch.setattr("memory.config_manager.get_allowed_browser", lambda: "chrome")
+    monkeypatch.setattr("actions.browser_session.locate_browser_executable", lambda eng="chrome": r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+
+    class _FakePM:
+        def open_url(self, *a, **kw):
+            return type("_R", (), {"success": False})()
+
+    monkeypatch.setattr(ProviderManager, "get_instance", classmethod(lambda cls: _FakePM()))
+
+    ok, info = open_url_in_allowed_browser("https://github.com")
+    assert ok is False
+    assert "not available" in info.lower()
 
 
 # ── 4. Proactive Priority Queue, Confirm Gate, Worker Approval, Timer Done ───
@@ -361,9 +451,7 @@ def test_notch_proactive_priority_confirm_approval_timer_and_antigravity_exclude
         approvals = []
         monkeypatch.setattr(
             "core.dispatcher.BackgroundWorkflowDispatcher.get_instance",
-            classmethod(lambda cls: type("_D", (), {"resolve_worker_approval": lambda self, tid, ok: approvals.append((tid, ok))})())
-            if False
-            else (lambda: type("_D", (), {"resolve_worker_approval": lambda self, tid, ok: approvals.append((tid, ok))})()),
+            lambda: type("_D", (), {"resolve_worker_approval": lambda self, tid, ok: approvals.append((tid, ok))})(),
         )
         win._show_code_job({"task_id": "task-42", "folder": "Report", "status": "waiting_approval", "summary": "Send email?"})
         assert n._proactive_mode == "waiting_approval"
@@ -433,67 +521,7 @@ def test_jarvis_starts_in_notch_mode_and_switches_live(qapp, tmp_path, monkeypat
         win.deleteLater()
 
 
-def test_collapsed_idle_label_listening_equalizer_and_speaking_text(qapp):
-    notch = NotchWidget(scale=1.0, assistant_name="JARVIS")
-    try:
-        notch.show_collapsed()
-
-        # Idle shows JARVIS at standard collapsed width
-        notch.set_state("IDLE")
-        notch._width_anim.stop()
-        notch._on_width_anim_finished()
-        assert notch.width() == COLLAPSED_W
-        assert notch._assistant_name == "JARVIS"
-        notch.repaint()
-
-        # Listening shows equalizer bars that react to audio level
-        notch.set_state("LISTENING")
-        notch._width_anim.stop()
-        notch._on_width_anim_finished()
-        assert notch.width() == COLLAPSED_W
-        notch.set_audio_level(0.7)
-        notch._on_fx_tick()
-        assert max(notch._bar_levels) > 0.25
-        notch.repaint()
-
-        # Speaking widens collapsed pill smoothly and displays live spoken text
-        notch.set_state("SPEAKING")
-        notch.set_transcript("Opening Spotify now")
-        assert notch._speech_text == "Opening Spotify now"
-        notch._width_anim.stop()
-        notch._on_width_anim_finished()
-        assert notch.width() == SPEAKING_COLLAPSED_W
-        notch.repaint()
-
-        # Expand / shrink triggers smooth flare pulse + opacity cross-fade
-        notch.expand()
-        assert notch._pulse_anim.state() == notch._pulse_anim.State.Running
-        notch._on_pulse_anim_value(0.6)
-        notch.repaint()
-        notch._anim.stop()
-        notch._on_anim_finished()
-        assert notch._content_opacity.opacity() == pytest.approx(1.0)
-
-        notch.collapse()
-        assert notch._pulse_anim.state() == notch._pulse_anim.State.Running
-        notch._anim.stop()
-        notch._on_anim_finished()
-        assert notch._content_opacity.opacity() == pytest.approx(0.0)
-
-        # Returning to IDLE clears transient speech text and restores compact width
-        notch.set_state("IDLE")
-        assert notch._speech_text == ""
-        notch._width_anim.stop()
-        notch._on_width_anim_finished()
-        assert notch.width() == COLLAPSED_W
-        notch.repaint()
-    finally:
-        notch.hide_notch()
-        notch.close()
-        notch.deleteLater()
-
-
-# ── 6. Worker-thread boundary runtime verification ────────────────────────────
+# ── 6. Worker-thread boundary & Collapsed Pill Animations ────────────────────
 
 
 def test_worker_thread_facade_calls_mutate_notch_on_main_thread(qapp, monkeypatch):

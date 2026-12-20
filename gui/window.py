@@ -401,6 +401,16 @@ class MainWindow(
             get_event_bus().error_alert.connect(lambda err: self.write_log(f"ERR: {err}") if hasattr(self, "write_log") else None)
         except Exception as e:
             print(f"[Telemetry] Service init note: {e}")
+        self._screen_time_svc = None
+        try:
+            app_inst = QApplication.instance()
+            if app_inst is not None and app_inst.platformName() != "offscreen":
+                from services.screen_time import get_screen_time_tracker
+
+                self._screen_time_svc = get_screen_time_tracker()
+                self._screen_time_svc.start()
+        except Exception:
+            pass
         self._screen_glow_overlay = ScreenGlowOverlay(self)
         self._search_dock_minimized_to_bar = False
         self._reminders_dock_minimized_to_bar = False
@@ -486,6 +496,11 @@ class MainWindow(
         if hasattr(self, "_telemetry_svc") and self._telemetry_svc:
             try:
                 self._telemetry_svc.stop()
+            except Exception:
+                pass
+        if getattr(self, "_screen_time_svc", None) is not None:
+            try:
+                self._screen_time_svc.stop()
             except Exception:
                 pass
         if getattr(self, "_clipboard_panel", None) is not None:
@@ -592,6 +607,7 @@ class MainWindow(
             notch.stop_requested.connect(self._do_interrupt)
             notch.confirm_answered.connect(self._on_confirm_answered)
             notch.worker_approval_answered.connect(self._on_notch_worker_approval)
+            notch.mini_style_selected.connect(self._apply_mini_style_change)
             self._notch = notch
         return self._notch
 

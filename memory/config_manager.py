@@ -2494,3 +2494,98 @@ def save_startup_briefing_config(values: dict[str, Any]) -> None:
         if k in values:
             current[k] = values[k]
     save_plugin_config("startup_briefing", current)
+
+
+# ── Notch Panel Settings & Dock Tab Preferences ─────────────────────────────
+
+NOTCH_ALL_TABS = (
+    "home",
+    "system",
+    "notes",
+    "timers",
+    "calendar",
+    "clock",
+    "links",
+    "screen_time",
+)
+
+DEFAULT_NOTCH_SETTINGS: dict[str, Any] = {
+    "tabs": list(NOTCH_ALL_TABS),
+    "screen_time_enabled": True,
+    "focus_minutes": 25,
+    "break_minutes": 5,
+    "focus_sessions": 4,
+    "hydration_minutes": 45,
+    "clock_24h": True,
+    "clock_seconds": False,
+    "world_clocks": [
+        {"city": "New York", "tz": "America/New_York"},
+        {"city": "London", "tz": "Europe/London"},
+    ],
+}
+
+
+def get_notch_settings() -> dict[str, Any]:
+    """Return mtime-cached Notch panel settings with safe defaults."""
+    raw = load_api_keys().get("notch_settings")
+    out: dict[str, Any] = {
+        "tabs": list(DEFAULT_NOTCH_SETTINGS["tabs"]),
+        "screen_time_enabled": True,
+        "focus_minutes": 25,
+        "break_minutes": 5,
+        "focus_sessions": 4,
+        "hydration_minutes": 45,
+        "clock_24h": True,
+        "clock_seconds": False,
+        "world_clocks": [dict(c) for c in DEFAULT_NOTCH_SETTINGS["world_clocks"]],
+    }
+    if not isinstance(raw, dict):
+        return out
+    if isinstance(raw.get("tabs"), list):
+        tabs = [str(t).strip().lower() for t in raw["tabs"] if str(t).strip().lower() in NOTCH_ALL_TABS]
+        if "home" not in tabs:
+            tabs.insert(0, "home")
+        seen: list[str] = []
+        for t in tabs:
+            if t not in seen:
+                seen.append(t)
+        out["tabs"] = seen or list(NOTCH_ALL_TABS)
+    for bkey in ("screen_time_enabled", "clock_24h", "clock_seconds"):
+        if bkey in raw:
+            out[bkey] = bool(raw[bkey])
+    for ikey, lo, hi, default_v in (
+        ("focus_minutes", 5, 120, 25),
+        ("break_minutes", 1, 45, 5),
+        ("focus_sessions", 1, 8, 4),
+        ("hydration_minutes", 10, 180, 45),
+    ):
+        if ikey in raw:
+            try:
+                out[ikey] = max(lo, min(hi, int(raw[ikey])))
+            except (TypeError, ValueError):
+                out[ikey] = default_v
+    if isinstance(raw.get("world_clocks"), list):
+        clocks: list[dict[str, str]] = []
+        for item in raw["world_clocks"][:8]:
+            if isinstance(item, dict) and str(item.get("city") or "").strip() and str(item.get("tz") or "").strip():
+                clocks.append({"city": str(item["city"]).strip()[:40], "tz": str(item["tz"]).strip()[:64]})
+        out["world_clocks"] = clocks
+    return out
+
+
+def save_notch_settings(values: dict[str, Any]) -> dict[str, Any]:
+    """Persist updates to Notch panel settings."""
+    if not isinstance(values, dict):
+        raise ValueError("notch_settings must be a dict")
+    current = get_notch_settings()
+    merged = dict(current)
+    merged.update(values)
+    # Normalize via validation pass before saving
+    if "tabs" in merged and isinstance(merged["tabs"], list):
+        tabs = [str(t).strip().lower() for t in merged["tabs"] if str(t).strip().lower() in NOTCH_ALL_TABS]
+        if "home" not in tabs:
+            tabs.insert(0, "home")
+        merged["tabs"] = list(dict.fromkeys(tabs)) or list(NOTCH_ALL_TABS)
+    _save_flag("notch_settings", merged)
+    return get_notch_settings()
+
