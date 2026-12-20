@@ -621,6 +621,7 @@ class MainWindow(
             notch.mute_toggled.connect(self._toggle_mute)
             notch.sleep_wake_requested.connect(self._tap_wake_manual)
             notch.stop_requested.connect(self._do_interrupt)
+            notch.shutdown_requested.connect(self.close)
             notch.confirm_answered.connect(self._on_confirm_answered)
             notch.worker_approval_answered.connect(self._on_notch_worker_approval)
             notch.mini_style_selected.connect(self._apply_mini_style_change)

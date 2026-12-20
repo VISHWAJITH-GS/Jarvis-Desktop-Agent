@@ -552,6 +552,7 @@ class DockBar(QWidget):
 
     tab_clicked = pyqtSignal(str)
     plus_clicked = pyqtSignal()
+    shutdown_clicked = pyqtSignal()
 
     TAB_META = {
         "home": ("home", "Home"),
@@ -584,6 +585,12 @@ class DockBar(QWidget):
         self._plus_btn.setToolTip("Customize / add dock tabs")
         self._plus_btn.clicked.connect(self.plus_clicked.emit)
 
+        self._shutdown_btn = QPushButton()
+        self._shutdown_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._shutdown_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._shutdown_btn.setToolTip("Shutdown JARVIS")
+        self._shutdown_btn.clicked.connect(self.shutdown_clicked.emit)
+
         self._div = QFrame()
         self._div.setFixedWidth(1)
         self._div.setFixedHeight(round(20 * self._sc))
@@ -600,7 +607,7 @@ class DockBar(QWidget):
         while self._lay.count():
             item = self._lay.takeAt(0)
             w = item.widget()
-            if w and w not in (self._plus_btn, self._div):
+            if w and w not in (self._plus_btn, self._shutdown_btn, self._div):
                 w.deleteLater()
         self._btns.clear()
 
@@ -620,6 +627,8 @@ class DockBar(QWidget):
         self._lay.addWidget(self._div)
         self._plus_btn.setFixedSize(bsz, bsz)
         self._lay.addWidget(self._plus_btn)
+        self._shutdown_btn.setFixedSize(bsz, bsz)
+        self._lay.addWidget(self._shutdown_btn)
         self.retheme()
 
     def set_active(self, tab_id: str) -> None:
@@ -654,6 +663,12 @@ class DockBar(QWidget):
         self._plus_btn.setStyleSheet(
             f"QPushButton {{ background: transparent; border: none; border-radius: {pill_r}px; }}"
             f"QPushButton:hover {{ background: {pal.card_hover_css}; }}"
+        )
+        self._shutdown_btn.setIcon(get_notch_icon("power", pal.red_hex, size=isz, stroke=2.0))
+        self._shutdown_btn.setIconSize(QSize(isz, isz))
+        self._shutdown_btn.setStyleSheet(
+            f"QPushButton {{ background: transparent; border: none; border-radius: {pill_r}px; }}"
+            f"QPushButton:hover {{ background: rgba(255, 68, 68, 45); }}"
         )
         self.update()
 
