@@ -177,6 +177,8 @@ _SVG_ICONS: Dict[str, str] = {
     "clock": '<circle cx="12" cy="12" r="8.5"/><polyline points="12 7.5 12 12.2 15.2 14.2"/>',
     "links": '<path d="M10 13.5a4.2 4.2 0 0 0 6 0l2.8-2.8a4.2 4.2 0 0 0-6-6l-1.5 1.5"/><path d="M14 10.5a4.2 4.2 0 0 0-6 0l-2.8 2.8a4.2 4.2 0 0 0 6 6l1.5-1.5"/>',
     "screen_time": '<rect x="4" y="12" width="3.2" height="7" rx="1"/><rect x="10.4" y="6" width="3.2" height="13" rx="1"/><rect x="16.8" y="9.5" width="3.2" height="9.5" rx="1"/>',
+    "media": '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    "skip_prev": '<polygon points="18.5 5.5 9.8 12 18.5 18.5" fill="{color}" stroke="none"/><rect x="5.6" y="5.5" width="2.4" height="13" rx="0.8" fill="{color}" stroke="none"/>',
     "plus": '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
     "minus": '<line x1="5" y1="12" x2="19" y2="12"/>',
     "customize": '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',

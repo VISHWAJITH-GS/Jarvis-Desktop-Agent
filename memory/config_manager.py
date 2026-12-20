@@ -2507,6 +2507,7 @@ NOTCH_ALL_TABS = (
     "clock",
     "links",
     "screen_time",
+    "media",
 )
 
 DEFAULT_NOTCH_SETTINGS: dict[str, Any] = {
@@ -2549,6 +2550,9 @@ def get_notch_settings() -> dict[str, Any]:
         for t in tabs:
             if t not in seen:
                 seen.append(t)
+        hidden = {str(h).strip().lower() for h in (raw.get("hidden_tabs") or [])}
+        if "media" in NOTCH_ALL_TABS and "media" not in seen and "media" not in hidden:
+            seen.append("media")
         out["tabs"] = seen or list(NOTCH_ALL_TABS)
     for bkey in ("screen_time_enabled", "clock_24h", "clock_seconds"):
         if bkey in raw:
@@ -2586,6 +2590,7 @@ def save_notch_settings(values: dict[str, Any]) -> dict[str, Any]:
         if "home" not in tabs:
             tabs.insert(0, "home")
         merged["tabs"] = list(dict.fromkeys(tabs)) or list(NOTCH_ALL_TABS)
+        merged["hidden_tabs"] = [t for t in NOTCH_ALL_TABS if t not in merged["tabs"]]
     _save_flag("notch_settings", merged)
     return get_notch_settings()
 

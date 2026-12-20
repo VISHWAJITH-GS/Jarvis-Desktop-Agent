@@ -3788,7 +3788,369 @@ class ScreenTimePage(QWidget):
         self._render_apps()
 
 
-# ── 9. In-Panel Popovers: Dock Customize & Notch Settings ────────────────────
+# ── 9. Media Player Page ─────────────────────────────────────────────────────
+
+
+class MediaPage(QWidget):
+    """Now-playing card, transport controls, Spotify/media quick play, and volume bar."""
+
+    _data_sig = pyqtSignal(object)
+    status_message = pyqtSignal(str)
+
+    def __init__(self, scale: float = 1.0, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._sc = max(0.5, float(scale))
+        self._active = False
+        self._inflight = False
+        self._playing = False
+        self._source = "Idle"
+        self._title = "Nothing Playing"
+        self._artist = "Play a song or open Spotify / YouTube"
+        self._vol = 50
+        self._vol_muted = False
+        self._slider_dragging = False
+        self._data_sig.connect(self._apply_snapshot)
+        self.setStyleSheet("background: transparent;")
+
+        self._tick = QTimer(self)
+        self._tick.setInterval(2000)
+        self._tick.timeout.connect(self.refresh_async)
+
+        self._build_ui()
+        self.retheme()
+
+    def _build_ui(self) -> None:
+        sc = self._sc
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(round(8 * sc))
+
+        # Top Search / Quick Play Bar
+        qrow = QHBoxLayout()
+        qrow.setSpacing(round(7 * sc))
+        self._play_input = QLineEdit()
+        self._play_input.setPlaceholderText("Play song or artist on Spotify…")
+        self._play_input.setFixedHeight(round(27 * sc))
+        self._play_input.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+        self._play_input.returnPressed.connect(self._on_play_query)
+        qrow.addWidget(self._play_input, stretch=1)
+
+        self._btn_play_query = QPushButton("Play")
+        self._btn_play_query.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_play_query.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_play_query.setFixedHeight(round(27 * sc))
+        self._btn_play_query.setFont(QFont("Montserrat", max(7, round(8.5 * sc)), QFont.Weight.Bold))
+        self._btn_play_query.clicked.connect(self._on_play_query)
+        qrow.addWidget(self._btn_play_query)
+        root.addLayout(qrow)
+
+        # Center Now Playing Card + Transport Controls
+        self._card = QFrame()
+        cl = QHBoxLayout(self._card)
+        cl.setContentsMargins(round(12 * sc), round(10 * sc), round(12 * sc), round(10 * sc))
+        cl.setSpacing(round(12 * sc))
+
+        self._art_tile = QLabel()
+        self._art_tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._art_tile.setFixedSize(round(56 * sc), round(56 * sc))
+        cl.addWidget(self._art_tile)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(round(3 * sc))
+        top_meta = QHBoxLayout()
+        top_meta.setSpacing(round(6 * sc))
+        self._src_badge = QLabel("IDLE")
+        self._src_badge.setFont(QFont("Montserrat", max(6, round(7.2 * sc)), QFont.Weight.Bold))
+        top_meta.addWidget(self._src_badge)
+        top_meta.addStretch(1)
+        info_col.addLayout(top_meta)
+
+        self._title_lbl = QLabel("Nothing Playing")
+        self._title_lbl.setFont(QFont("Montserrat", max(10, round(12.0 * sc)), QFont.Weight.Bold))
+        info_col.addWidget(self._title_lbl)
+
+        self._artist_lbl = QLabel("Play a song or open Spotify / YouTube")
+        self._artist_lbl.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+        info_col.addWidget(self._artist_lbl)
+        cl.addLayout(info_col, stretch=1)
+
+        # Transport buttons: Prev | Play/Pause | Next
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(round(6 * sc))
+        self._btn_prev = _icon_circle_btn(32, sc)
+        self._btn_prev.setToolTip("Previous track")
+        self._btn_prev.clicked.connect(lambda: self._dispatch_action("previous"))
+        ctrl_row.addWidget(self._btn_prev)
+
+        self._btn_toggle = _icon_circle_btn(40, sc)
+        self._btn_toggle.setToolTip("Play / Pause")
+        self._btn_toggle.clicked.connect(self._on_toggle_play)
+        ctrl_row.addWidget(self._btn_toggle)
+
+        self._btn_next = _icon_circle_btn(32, sc)
+        self._btn_next.setToolTip("Next track")
+        self._btn_next.clicked.connect(lambda: self._dispatch_action("next"))
+        ctrl_row.addWidget(self._btn_next)
+        cl.addLayout(ctrl_row)
+
+        root.addWidget(self._card, stretch=1)
+
+        # Bottom Volume Bar
+        vrow = QHBoxLayout()
+        vrow.setSpacing(round(8 * sc))
+        self._vol_ic = QLabel()
+        self._vol_ic.setFixedSize(round(16 * sc), round(16 * sc))
+        vrow.addWidget(self._vol_ic)
+
+        self._vol_slider = QSlider(Qt.Orientation.Horizontal)
+        self._vol_slider.setRange(0, 100)
+        self._vol_slider.setValue(self._vol)
+        self._vol_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._vol_slider.sliderPressed.connect(lambda: setattr(self, "_slider_dragging", True))
+        self._vol_slider.sliderReleased.connect(self._on_vol_released)
+        self._vol_slider.valueChanged.connect(lambda v: self._vol_val_lbl.setText(f"{v}%"))
+        vrow.addWidget(self._vol_slider, stretch=1)
+
+        self._vol_val_lbl = QLabel(f"{self._vol}%")
+        self._vol_val_lbl.setFont(QFont("Montserrat", max(8, round(9.0 * sc)), QFont.Weight.DemiBold))
+        self._vol_val_lbl.setFixedWidth(round(34 * sc))
+        self._vol_val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        vrow.addWidget(self._vol_val_lbl)
+
+        self._btn_mute = _icon_circle_btn(28, sc)
+        self._btn_mute.setToolTip("Mute / Unmute audio")
+        self._btn_mute.clicked.connect(self._on_mute_toggle)
+        vrow.addWidget(self._btn_mute)
+
+        root.addLayout(vrow)
+
+    def _on_play_query(self) -> None:
+        q = (self._play_input.text() or "").strip()
+        if not q:
+            return
+        self._play_input.clear()
+        self._dispatch_action("play", query=q)
+
+    def _on_toggle_play(self) -> None:
+        act = "pause" if self._playing else "resume"
+        self._dispatch_action(act)
+
+    def _dispatch_action(self, action: str, query: str = "") -> None:
+        def _work():
+            try:
+                from actions.media_control import media_control
+
+                params = {"action": action}
+                if query:
+                    params["query"] = query
+                res = media_control(params)
+                if res:
+                    try:
+                        self.status_message.emit(str(res))
+                    except RuntimeError:
+                        pass
+            except Exception as exc:
+                try:
+                    self.status_message.emit(f"Media error: {exc}")
+                except RuntimeError:
+                    pass
+            self.refresh_async()
+
+        threading.Thread(target=_work, daemon=True, name="notch-media-act").start()
+
+    def _on_vol_released(self) -> None:
+        self._slider_dragging = False
+        val = int(self._vol_slider.value())
+        self._vol = val
+
+        def _work():
+            try:
+                from actions.windows_control import windows_control
+
+                windows_control({"action": "set_volume", "value": val})
+            except Exception:
+                pass
+
+        threading.Thread(target=_work, daemon=True, name="notch-media-vol").start()
+
+    def _on_mute_toggle(self) -> None:
+        self._vol_muted = not self._vol_muted
+        muted = self._vol_muted
+
+        def _work():
+            try:
+                from actions.windows_control import windows_control
+
+                windows_control({"action": "mute" if muted else "unmute"})
+            except Exception:
+                pass
+
+        threading.Thread(target=_work, daemon=True, name="notch-media-mute").start()
+        self.retheme()
+
+    def refresh_async(self) -> None:
+        if self._inflight:
+            return
+        self._inflight = True
+
+        def _work():
+            snap: dict[str, Any] = {"playing": False, "source": "Idle", "title": "", "artist": "", "vol": self._vol, "muted": self._vol_muted}
+            try:
+                from actions import spotify_control
+
+                sp_title = spotify_control.get_spotify_window_title()
+                if sp_title and not spotify_control.is_spotify_idle_title(sp_title):
+                    snap["playing"] = True
+                    snap["source"] = "Spotify"
+                    if " - " in sp_title:
+                        left, right = sp_title.split(" - ", 1)
+                        snap["artist"] = left.strip()
+                        snap["title"] = right.strip()
+                    else:
+                        snap["title"] = sp_title
+                        snap["artist"] = "Spotify"
+            except Exception:
+                pass
+            if not snap["playing"] and sys.platform == "win32":
+                try:
+                    import ctypes
+                    import ctypes.wintypes
+
+                    user32 = ctypes.windll.user32
+                    found_titles: list[str] = []
+
+                    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+                    def _enum_cb(hwnd, _lp):
+                        if user32.IsWindowVisible(hwnd):
+                            ln = user32.GetWindowTextLengthW(hwnd)
+                            if ln > 0:
+                                buf = ctypes.create_unicode_buffer(ln + 1)
+                                user32.GetWindowTextW(hwnd, buf, ln + 1)
+                                t = buf.value
+                                tl = t.lower()
+                                if any(k in tl for k in ("- youtube", "soundcloud", "vlc media player")):
+                                    found_titles.append(t)
+                                    return False
+                        return True
+
+                    user32.EnumWindows(_enum_cb, 0)
+                    if found_titles:
+                        raw_t = found_titles[0]
+                        src = "YouTube" if "youtube" in raw_t.lower() else ("VLC" if "vlc" in raw_t.lower() else "Media")
+                        clean_t = raw_t
+                        for suffix in (" - YouTube", " - Google Chrome", " - Ego", " - VLC media player"):
+                            clean_t = clean_t.replace(suffix, "")
+                        snap["playing"] = True
+                        snap["source"] = src
+                        snap["title"] = clean_t.strip()
+                        snap["artist"] = src
+                except Exception:
+                    pass
+            try:
+                from actions.windows_control import get_volume
+
+                snap["vol"] = max(0, min(100, int(get_volume())))
+            except Exception:
+                pass
+            try:
+                self._data_sig.emit(snap)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_work, daemon=True, name="notch-media-poll").start()
+
+    def _apply_snapshot(self, s: object) -> None:
+        self._inflight = False
+        if not isinstance(s, dict):
+            return
+        self._playing = bool(s.get("playing", False))
+        self._source = str(s.get("source") or ("Playing" if self._playing else "Idle"))
+        self._title = str(s.get("title") or "Nothing Playing")
+        self._artist = str(s.get("artist") or "Play a song or open Spotify / YouTube")
+        if not self._slider_dragging and "vol" in s:
+            self._vol = int(s["vol"])
+            self._vol_slider.blockSignals(True)
+            self._vol_slider.setValue(self._vol)
+            self._vol_slider.blockSignals(False)
+            self._vol_val_lbl.setText(f"{self._vol}%")
+        self.retheme()
+
+    def set_active(self, active: bool) -> None:
+        self._active = bool(active)
+        if active:
+            self.refresh_async()
+            if not self._tick.isActive():
+                self._tick.start()
+        else:
+            self._tick.stop()
+
+    def retheme(self) -> None:
+        pal = notch_palette()
+        sc = self._sc
+        self._play_input.setStyleSheet(_input_css(sc, radius=13))
+        self._btn_play_query.setStyleSheet(_pill_btn_css(sc, active=True, radius=13))
+
+        self._card.setStyleSheet(
+            f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(14 * sc)}px; }}"
+        )
+        self._art_tile.setPixmap(get_notch_icon("media", pal.accent_hex if self._playing else pal.text_dim_hex, size=round(26 * sc)).pixmap(round(26 * sc), round(26 * sc)))
+        self._art_tile.setStyleSheet(
+            f"QLabel {{ background: {pal.pill_bg_css}; border: 1px solid {pal.accent_hex if self._playing else pal.card_border_css}; border-radius: {round(12 * sc)}px; }}"
+        )
+
+        badge_bg = pal.pill_active_css if self._playing else pal.pill_bg_css
+        badge_fg = pal.pill_active_fg_hex if self._playing else pal.text_dim_hex
+        self._src_badge.setText(f"● {self._source.upper()}" if self._playing else "IDLE")
+        self._src_badge.setStyleSheet(
+            f"color: {badge_fg}; background: {badge_bg}; border-radius: {round(6 * sc)}px; padding: {round(2 * sc)}px {round(7 * sc)}px;"
+        )
+
+        fm_t = self._title_lbl.fontMetrics()
+        self._title_lbl.setText(fm_t.elidedText(self._title, Qt.TextElideMode.ElideRight, round(240 * sc)))
+        self._title_lbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent; border: none;")
+
+        fm_a = self._artist_lbl.fontMetrics()
+        self._artist_lbl.setText(fm_a.elidedText(self._artist, Qt.TextElideMode.ElideRight, round(240 * sc)))
+        self._artist_lbl.setStyleSheet(f"color: {pal.text_dim_hex}; background: transparent; border: none;")
+
+        isz_sm = round(14 * sc)
+        isz_lg = round(18 * sc)
+        sec_css = (
+            f"QPushButton {{ background: {pal.pill_bg_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(16 * sc)}px; }}"
+            f"QPushButton:hover {{ border-color: {pal.accent_hex}; background: {pal.card_hover_css}; }}"
+        )
+        self._btn_prev.setIcon(get_notch_icon("skip_prev", pal.text_hex, size=isz_sm))
+        self._btn_prev.setIconSize(QSize(isz_sm, isz_sm))
+        self._btn_prev.setStyleSheet(sec_css)
+
+        self._btn_next.setIcon(get_notch_icon("skip", pal.text_hex, size=isz_sm))
+        self._btn_next.setIconSize(QSize(isz_sm, isz_sm))
+        self._btn_next.setStyleSheet(sec_css)
+
+        self._btn_toggle.setIcon(get_notch_icon("pause" if self._playing else "play", pal.pill_active_fg_hex, size=isz_lg))
+        self._btn_toggle.setIconSize(QSize(isz_lg, isz_lg))
+        self._btn_toggle.setStyleSheet(
+            f"QPushButton {{ background: {pal.pill_active_css}; border: none; border-radius: {round(20 * sc)}px; }}"
+        )
+
+        self._vol_ic.setPixmap(get_notch_icon("volume_mute" if self._vol_muted else "volume", pal.text_med_hex, size=round(14 * sc)).pixmap(round(14 * sc), round(14 * sc)))
+        self._vol_val_lbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent;")
+        self._vol_slider.setStyleSheet(
+            f"QSlider::groove:horizontal {{ height: {round(5 * sc)}px; background: {pal.track_css}; border-radius: {round(2 * sc)}px; }}"
+            f"QSlider::sub-page:horizontal {{ background: {pal.accent_hex}; border-radius: {round(2 * sc)}px; }}"
+            f"QSlider::handle:horizontal {{ width: {round(12 * sc)}px; height: {round(12 * sc)}px; margin: -{round(4 * sc)}px 0; "
+            f"background: {pal.text_hex}; border: 2px solid {pal.accent_hex}; border-radius: {round(6 * sc)}px; }}"
+        )
+        m_ic = "volume_mute" if self._vol_muted else "volume"
+        self._btn_mute.setIcon(get_notch_icon(m_ic, pal.red_hex if self._vol_muted else pal.text_med_hex, size=round(13 * sc)))
+        self._btn_mute.setIconSize(QSize(round(13 * sc), round(13 * sc)))
+        self._btn_mute.setStyleSheet(
+            f"QPushButton {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(14 * sc)}px; }}"
+            f"QPushButton:hover {{ border-color: {pal.accent_hex}; }}"
+        )
+
+
+# ── 10. In-Panel Popovers: Dock Customize & Notch Settings ───────────────────
 
 
 class DockCustomizeOverlay(QWidget):
@@ -3806,6 +4168,7 @@ class DockCustomizeOverlay(QWidget):
         "clock": "Clock",
         "links": "Links",
         "screen_time": "Screen Time",
+        "media": "Media",
     }
 
     def __init__(self, scale: float = 1.0, parent: Optional[QWidget] = None):

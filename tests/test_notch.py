@@ -792,3 +792,55 @@ def test_hud_clock_and_timer_route_to_notch(qapp, monkeypatch):
     finally:
         win.close()
         win.deleteLater()
+
+
+def test_media_player_notch_section(qapp, monkeypatch):
+    monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
+    dispatched = []
+    monkeypatch.setattr(
+        "actions.media_control.media_control",
+        lambda params: dispatched.append(dict(params)) or "OK",
+    )
+
+    ui = JarvisUI("", start_minimized=True)
+    win = ui._win
+    try:
+        qapp.processEvents()
+        n = win._notch
+        assert n is not None
+        assert "media" in n._visible_pages
+        assert "media" in n._dock._btns
+
+        n.expand()
+        n._anim.stop()
+        n._on_anim_finished()
+        n.set_page("media", animate=False)
+        qapp.processEvents()
+
+        mp = n._page_widgets["media"]
+        assert mp._tick.isActive() is True
+
+        mp._apply_snapshot({"playing": True, "source": "Spotify", "title": "Blinding Lights", "artist": "The Weeknd", "vol": 72})
+        assert "SPOTIFY" in mp._src_badge.text()
+        assert "Blinding Lights" in mp._title_lbl.text()
+        assert mp._vol_slider.value() == 72
+
+        mp._btn_toggle.click()
+        mp._btn_next.click()
+        mp._btn_prev.click()
+        mp._play_input.setText("AR Rahman")
+        mp._btn_play_query.click()
+        time.sleep(0.08)
+        qapp.processEvents()
+
+        acts = [d.get("action") for d in dispatched]
+        assert "pause" in acts
+        assert "next" in acts
+        assert "previous" in acts
+        assert any(d.get("action") == "play" and d.get("query") == "AR Rahman" for d in dispatched)
+
+        n.collapse(force=True)
+        assert mp._tick.isActive() is False
+    finally:
+        win.close()
+        win.deleteLater()

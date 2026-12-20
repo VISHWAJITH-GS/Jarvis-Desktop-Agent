@@ -303,6 +303,7 @@ class NotchWidget(QWidget):
         "clock",
         "links",
         "screen_time",
+        "media",
     )
 
     _TAB_TITLES = {
@@ -314,6 +315,7 @@ class NotchWidget(QWidget):
         "clock": "Clock",
         "links": "Links",
         "screen_time": "Screen Time",
+        "media": "Media",
     }
 
     def __init__(
@@ -780,6 +782,7 @@ class NotchWidget(QWidget):
             ClockPage,
             HomePage,
             LinksPage,
+            MediaPage,
             NotesPage,
             ScreenTimePage,
             SystemPage,
@@ -814,6 +817,9 @@ class NotchWidget(QWidget):
             w.open_status.connect(lambda msg: self.set_transcript(msg))
         elif page_id == "screen_time":
             w = ScreenTimePage(scale=sc)
+        elif page_id == "media":
+            w = MediaPage(scale=sc)
+            w.status_message.connect(lambda msg: self.set_transcript(msg))
         else:
             return self._ensure_page_widget("home")
 
@@ -979,6 +985,8 @@ class NotchWidget(QWidget):
             self._hdr_subtitle.setText("Quick Bookmarks")
         elif pid == "screen_time":
             self._hdr_subtitle.setText(datetime.now().strftime("%a, %d %b"))
+        elif pid == "media":
+            self._hdr_subtitle.setText("Spotify · YouTube · Local")
 
     def _toggle_customize_overlay(self) -> None:
         if self._proactive_mode is not None:

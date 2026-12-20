@@ -563,6 +563,7 @@ class DockBar(QWidget):
         "clock": ("clock", "Clock"),
         "links": ("links", "Links"),
         "screen_time": ("screen_time", "Screen Time"),
+        "media": ("media", "Media"),
     }
 
     def __init__(self, scale: float = 1.0, parent: Optional[QWidget] = None):
