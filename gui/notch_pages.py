@@ -364,6 +364,8 @@ class HomePage(QWidget):
         self._focus = focus_ctrl
         self._inflight = False
         self._active = False
+        self._history_items: list[tuple[str, str]] = []
+        self._in_chat_mode = False
         self._data_sig.connect(self._apply_snapshot)
         self.setStyleSheet("background: transparent;")
 
@@ -408,6 +410,15 @@ class HomePage(QWidget):
         time_col.addWidget(self._reply_lbl)
         top_row.addLayout(time_col, stretch=1)
 
+        self._btn_overview = QPushButton("Overview")
+        self._btn_overview.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_overview.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_overview.setFixedHeight(round(22 * sc))
+        self._btn_overview.setFont(QFont("Montserrat", max(7, round(7.6 * sc)), QFont.Weight.DemiBold))
+        self._btn_overview.clicked.connect(lambda: self.set_chat_mode(False))
+        self._btn_overview.hide()
+        top_row.addWidget(self._btn_overview, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
         # Compact CPU & RAM pill in the right top corner
         self._sys_card = _ClickableCard(sc)
         self._sys_card.clicked.connect(lambda: self.navigate_requested.emit("system"))
@@ -422,8 +433,14 @@ class HomePage(QWidget):
         top_row.addWidget(self._sys_card, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         outer.addLayout(top_row)
 
-        # ── Middle Row: Screen Time + Focus cards
-        cards_row = QHBoxLayout()
+        # ── Middle Stack: 0 = Overview (Screen Time + Focus), 1 = Conversation History
+        self._mid_stack = QStackedWidget()
+        self._mid_stack.setStyleSheet("background: transparent;")
+
+        overview_w = QWidget()
+        overview_w.setStyleSheet("background: transparent;")
+        cards_row = QHBoxLayout(overview_w)
+        cards_row.setContentsMargins(0, 0, 0, 0)
         cards_row.setSpacing(round(9 * sc))
 
         # Card 1: Screen Time
@@ -487,7 +504,25 @@ class HomePage(QWidget):
         mid_row.addWidget(self._foc_btn)
         fc_l.addLayout(mid_row)
         cards_row.addWidget(self._foc_card, stretch=1)
-        outer.addLayout(cards_row, stretch=1)
+        self._mid_stack.addWidget(overview_w)
+
+        # Index 1: Conversation History (replaces Screen Time & Focus once user starts typing)
+        hist_w = QWidget()
+        hist_w.setStyleSheet("background: transparent;")
+        hw_l = QVBoxLayout(hist_w)
+        hw_l.setContentsMargins(0, 0, 0, 0)
+        hw_l.setSpacing(round(4 * sc))
+        self._hist_scroll = _scroll_area(sc)
+        self._hist_host = QWidget()
+        self._hist_lay = QVBoxLayout(self._hist_host)
+        self._hist_lay.setContentsMargins(0, round(2 * sc), round(2 * sc), round(2 * sc))
+        self._hist_lay.setSpacing(round(5 * sc))
+        self._hist_lay.addStretch(1)
+        self._hist_scroll.setWidget(self._hist_host)
+        hw_l.addWidget(self._hist_scroll, stretch=1)
+        self._mid_stack.addWidget(hist_w)
+
+        outer.addWidget(self._mid_stack, stretch=1)
 
         # ── Bottom Row: Chat text box with JARVIS
         chat_row = QHBoxLayout()
@@ -496,6 +531,7 @@ class HomePage(QWidget):
         self._chat_input.setPlaceholderText("Message JARVIS…")
         self._chat_input.setFixedHeight(round(28 * sc))
         self._chat_input.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+        self._chat_input.textChanged.connect(self._on_chat_typing)
         self._chat_input.returnPressed.connect(self._on_chat_submit)
         chat_row.addWidget(self._chat_input, stretch=1)
 
@@ -512,6 +548,70 @@ class HomePage(QWidget):
     def _format_12h_now() -> str:
         return datetime.now().strftime("%I:%M %p").lstrip("0")
 
+    def _on_chat_typing(self, txt: str) -> None:
+        if str(txt or "").strip():
+            self.set_chat_mode(True)
+
+    def set_chat_mode(self, enabled: bool) -> None:
+        self._in_chat_mode = bool(enabled)
+        self._mid_stack.setCurrentIndex(1 if enabled else 0)
+        self._btn_overview.setVisible(bool(enabled))
+        if enabled:
+            self._render_history()
+
+    def set_conversation_history(self, items: list[tuple[str, str]]) -> None:
+        self._history_items = list(items[-30:])
+        if self._in_chat_mode:
+            self._render_history()
+
+    def _render_history(self) -> None:
+        while self._hist_lay.count() > 1:
+            it = self._hist_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+
+        pal = notch_palette()
+        sc = self._sc
+        if not self._history_items:
+            empty = QLabel("Type your instruction below to chat with JARVIS…")
+            empty.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
+            empty.setStyleSheet(f"color: {pal.text_dim_hex}; padding: {round(10 * sc)}px;")
+            self._hist_lay.insertWidget(0, empty)
+            return
+
+        for idx, (role, msg) in enumerate(self._history_items):
+            is_user = str(role).lower() == "you"
+            card = QFrame()
+            if is_user:
+                card.setStyleSheet(
+                    f"QFrame {{ background: {pal.card_hover_css}; border: 1px solid {pal.card_border_css}; "
+                    f"border-right: {round(3 * sc)}px solid {pal.accent_hex}; border-radius: {round(9 * sc)}px; }}"
+                )
+            else:
+                card.setStyleSheet(
+                    f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; "
+                    f"border-left: {round(3 * sc)}px solid {pal.accent_hex}; border-radius: {round(9 * sc)}px; }}"
+                )
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(round(9 * sc), round(4 * sc), round(9 * sc), round(4 * sc))
+            cl.setSpacing(round(1 * sc))
+            rlbl = QLabel("YOU" if is_user else "JARVIS")
+            rlbl.setFont(QFont("Montserrat", max(6, round(7.0 * sc)), QFont.Weight.Bold))
+            rlbl.setStyleSheet(f"color: {pal.accent_hex if not is_user else pal.text_dim_hex}; background: transparent; border: none;")
+            cl.addWidget(rlbl)
+            mlbl = QLabel(str(msg))
+            mlbl.setWordWrap(True)
+            mlbl.setFont(QFont("Montserrat", max(7, round(8.4 * sc))))
+            mlbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent; border: none;")
+            cl.addWidget(mlbl)
+            self._hist_lay.insertWidget(idx, card)
+
+        try:
+            sb = self._hist_scroll.verticalScrollBar()
+            sb.setValue(sb.maximum())
+        except Exception:
+            pass
+
     def set_transcript(self, text: str) -> None:
         clean = " ".join(str(text or "").splitlines()).strip()
         if clean:
@@ -521,8 +621,13 @@ class HomePage(QWidget):
         txt = (self._chat_input.text() or "").strip()
         if not txt:
             return
+        self.set_chat_mode(True)
+        self._chat_input.blockSignals(True)
         self._chat_input.clear()
+        self._chat_input.blockSignals(False)
+        self._history_items.append(("you", txt))
         self.set_transcript(f"You: {txt}")
+        self._render_history()
         self.chat_submitted.emit(txt)
 
     def _on_focus_btn(self) -> None:
@@ -660,9 +765,13 @@ class HomePage(QWidget):
         )
         self._chat_input.setStyleSheet(_input_css(sc, radius=11))
         self._btn_chat_send.setStyleSheet(_pill_btn_css(sc, active=True, radius=11))
+        self._btn_overview.setStyleSheet(_pill_btn_css(sc, radius=9))
         self._sync_focus_card()
         self._st_chart.update()
         self._sys_cpu_ring.update()
+        self._sys_ram_ring.update()
+        if self._in_chat_mode:
+            self._render_history()
         self._sys_ram_ring.update()
 
 
@@ -3626,7 +3735,7 @@ class DockCustomizeOverlay(QWidget):
 
 
 class NotchSettingsOverlay(QWidget):
-    """Notch Settings + live JARVIS voice controls inside the expanded panel."""
+    """Expanded HUD Intelligence Matrix & Settings inside Notch Mode."""
 
     mini_style_selected = pyqtSignal(str)
     done_clicked = pyqtSignal()
@@ -3634,98 +3743,541 @@ class NotchSettingsOverlay(QWidget):
     stop_clicked = pyqtSignal()
     hud_clicked = pyqtSignal()
     undo_clicked = pyqtSignal()
+    chat_submitted = pyqtSignal(str)
+    hud_action_requested = pyqtSignal(str)  # customize | providers | setup | permissions | tiers | plugins | memory | remote | todos
+    _tele_sig = pyqtSignal(object)
 
-    def __init__(self, scale: float = 1.0, parent: Optional[QWidget] = None):
+    def __init__(self, main_win: Optional[QWidget] = None, scale: float = 1.0, parent: Optional[QWidget] = None):
         super().__init__(parent)
+        self._main_win = main_win
         self._sc = max(0.5, float(scale))
+        self._active = False
+        self._history_items: list[tuple[str, str]] = []
+        self._tele_sig.connect(self._apply_telemetry)
         self.setStyleSheet("background: transparent;")
+
+        self._tele_tick = QTimer(self)
+        self._tele_tick.setInterval(1200)
+        self._tele_tick.timeout.connect(self._poll_telemetry)
+
         self._build_ui()
         self.retheme()
 
     def _build_ui(self) -> None:
         sc = self._sc
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(round(4 * sc), round(2 * sc), round(4 * sc), round(2 * sc))
-        lay.setSpacing(round(8 * sc))
+        lay.setContentsMargins(round(2 * sc), round(2 * sc), round(2 * sc), round(2 * sc))
+        lay.setSpacing(round(7 * sc))
 
+        # Top Matrix Navigation Bar (mirrors HUD Expand Drawer tabs)
         hdr = QHBoxLayout()
-        self._title = QLabel("Notch Settings")
-        self._title.setFont(QFont("Montserrat", max(9, round(10.5 * sc)), QFont.Weight.Bold))
-        hdr.addWidget(self._title, stretch=1)
-        self._btn_done = QPushButton("Done")
+        hdr.setSpacing(round(6 * sc))
+        self._seg = SegmentedPill(
+            [
+                ("settings", "Settings"),
+                ("audio", "Audio Core"),
+                ("telemetry", "Telemetry"),
+                ("chat", "Chat Log"),
+                ("tasks", "Tasks"),
+            ],
+            scale=sc,
+        )
+        self._seg.changed.connect(self._on_tab_changed)
+        hdr.addWidget(self._seg)
+        hdr.addStretch(1)
+
+        self._btn_done = QPushButton("Collapse Settings")
         self._btn_done.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._btn_done.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._btn_done.setFixedHeight(round(22 * sc))
+        self._btn_done.setFixedHeight(round(24 * sc))
+        self._btn_done.setFont(QFont("Montserrat", max(7, round(8.0 * sc)), QFont.Weight.DemiBold))
         self._btn_done.clicked.connect(self.done_clicked.emit)
         hdr.addWidget(self._btn_done)
         lay.addLayout(hdr)
 
-        # Row 1: Minimized style (Notch | Orb)
-        r1 = QHBoxLayout()
-        self._lbl_style = QLabel("Minimized mode")
-        self._lbl_style.setFont(QFont("Montserrat", max(8, round(9.0 * sc)), QFont.Weight.DemiBold))
-        r1.addWidget(self._lbl_style, stretch=1)
+        self._stack = QStackedWidget()
+        self._stack.setStyleSheet("background: transparent;")
+        lay.addWidget(self._stack, stretch=1)
+
+        # ── Tab 0: HUD Expand Settings
+        self._stack.addWidget(self._build_settings_subtab())
+        # ── Tab 1: Audio Core
+        self._stack.addWidget(self._build_audio_subtab())
+        # ── Tab 2: Telemetry
+        self._stack.addWidget(self._build_telemetry_subtab())
+        # ── Tab 3: Chat Log
+        self._stack.addWidget(self._build_chat_subtab())
+        # ── Tab 4: Tasks
+        self._stack.addWidget(self._build_tasks_subtab())
+
+    def _row_card(self) -> QFrame:
+        f = QFrame()
+        f.setProperty("notch_setting_card", True)
+        return f
+
+    def _build_settings_subtab(self) -> QWidget:
+        sc = self._sc
+        sa = _scroll_area(sc)
+        host = QWidget()
+        hl = QVBoxLayout(host)
+        hl.setContentsMargins(0, round(2 * sc), round(4 * sc), round(2 * sc))
+        hl.setSpacing(round(6 * sc))
+
+        def _sec(lbl: str) -> QLabel:
+            l = QLabel(f"◈  {lbl}")
+            l.setFont(QFont("Montserrat", max(7, round(8.0 * sc)), QFont.Weight.Bold))
+            l.setProperty("notch_sec_hdr", True)
+            return l
+
+        # 1. Intelligence & Models
+        hl.addWidget(_sec("INTELLIGENCE & MODELS"))
+        r_brain = self._row_card()
+        rb_l = QHBoxLayout(r_brain)
+        rb_l.setContentsMargins(round(10 * sc), round(5 * sc), round(10 * sc), round(5 * sc))
+        self._lbl_brain = QLabel("Brain Engine")
+        self._lbl_brain.setFont(QFont("Montserrat", max(8, round(8.6 * sc)), QFont.Weight.DemiBold))
+        rb_l.addWidget(self._lbl_brain, stretch=1)
+        self._btn_brain = QPushButton("Gemini Live")
+        self._btn_brain.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_brain.setFixedHeight(round(23 * sc))
+        self._btn_brain.clicked.connect(lambda: self.hud_action_requested.emit("brain"))
+        rb_l.addWidget(self._btn_brain)
+
+        self._btn_providers = QPushButton("Providers")
+        self._btn_providers.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_providers.setFixedHeight(round(23 * sc))
+        self._btn_providers.clicked.connect(lambda: self.hud_action_requested.emit("providers"))
+        rb_l.addWidget(self._btn_providers)
+
+        self._btn_apikey = QPushButton("API Key")
+        self._btn_apikey.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_apikey.setFixedHeight(round(23 * sc))
+        self._btn_apikey.clicked.connect(lambda: self.hud_action_requested.emit("setup"))
+        rb_l.addWidget(self._btn_apikey)
+        hl.addWidget(r_brain)
+
+        # 2. Interface & Modules
+        hl.addWidget(_sec("INTERFACE & MODULES"))
+        r_ui = self._row_card()
+        rui_l = QGridLayout(r_ui)
+        rui_l.setContentsMargins(round(10 * sc), round(6 * sc), round(10 * sc), round(6 * sc))
+        rui_l.setSpacing(round(6 * sc))
+
+        self._lbl_mini = QLabel("Minimized Style")
+        self._lbl_mini.setFont(QFont("Montserrat", max(8, round(8.5 * sc)), QFont.Weight.DemiBold))
+        rui_l.addWidget(self._lbl_mini, 0, 0)
+        m_box = QHBoxLayout()
+        m_box.setSpacing(round(4 * sc))
         self._btn_notch = QPushButton("Notch")
         self._btn_notch.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_notch.setFixedHeight(round(24 * sc))
+        self._btn_notch.setFixedHeight(round(22 * sc))
         self._btn_notch.clicked.connect(lambda: self._pick_style("notch"))
         self._btn_orb = QPushButton("Orb")
         self._btn_orb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_orb.setFixedHeight(round(24 * sc))
+        self._btn_orb.setFixedHeight(round(22 * sc))
         self._btn_orb.clicked.connect(lambda: self._pick_style("orb"))
-        r1.addWidget(self._btn_notch)
-        r1.addWidget(self._btn_orb)
-        lay.addLayout(r1)
+        m_box.addWidget(self._btn_notch)
+        m_box.addWidget(self._btn_orb)
+        rui_l.addLayout(m_box, 0, 1)
 
-        # Row 2: Screen Time local tracking toggle
-        r2 = QHBoxLayout()
-        self._lbl_st = QLabel("Local Screen Time tracker (5s poll, private)")
-        self._lbl_st.setFont(QFont("Montserrat", max(8, round(9.0 * sc)), QFont.Weight.DemiBold))
-        r2.addWidget(self._lbl_st, stretch=1)
+        self._lbl_hud = QLabel("HUD Centerpiece")
+        self._lbl_hud.setFont(QFont("Montserrat", max(8, round(8.5 * sc)), QFont.Weight.DemiBold))
+        rui_l.addWidget(self._lbl_hud, 0, 2)
+        self._btn_hud_style = QPushButton("Face")
+        self._btn_hud_style.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_hud_style.setFixedHeight(round(22 * sc))
+        self._btn_hud_style.clicked.connect(self._toggle_hud_centerpiece)
+        rui_l.addWidget(self._btn_hud_style, 0, 3)
+
+        self._lbl_brw = QLabel("Allowed Browser")
+        self._lbl_brw.setFont(QFont("Montserrat", max(8, round(8.5 * sc)), QFont.Weight.DemiBold))
+        rui_l.addWidget(self._lbl_brw, 1, 0)
+        b_box = QHBoxLayout()
+        b_box.setSpacing(round(4 * sc))
+        self._btn_brw_ego = QPushButton("Ego")
+        self._btn_brw_ego.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_brw_ego.setFixedHeight(round(22 * sc))
+        self._btn_brw_ego.clicked.connect(lambda: self._pick_browser("ego"))
+        self._btn_brw_chrome = QPushButton("Chrome")
+        self._btn_brw_chrome.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_brw_chrome.setFixedHeight(round(22 * sc))
+        self._btn_brw_chrome.clicked.connect(lambda: self._pick_browser("chrome"))
+        b_box.addWidget(self._btn_brw_ego)
+        b_box.addWidget(self._btn_brw_chrome)
+        rui_l.addLayout(b_box, 1, 1)
+
+        self._lbl_st = QLabel("Screen Time (5s)")
+        self._lbl_st.setFont(QFont("Montserrat", max(8, round(8.5 * sc)), QFont.Weight.DemiBold))
+        rui_l.addWidget(self._lbl_st, 1, 2)
         self._btn_st_tog = QPushButton("Enabled")
         self._btn_st_tog.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_st_tog.setFixedHeight(round(24 * sc))
+        self._btn_st_tog.setFixedHeight(round(22 * sc))
         self._btn_st_tog.clicked.connect(self._toggle_screen_time)
-        r2.addWidget(self._btn_st_tog)
-        lay.addLayout(r2)
+        rui_l.addWidget(self._btn_st_tog, 1, 3)
+        hl.addWidget(r_ui)
 
-        # Row 3: Quick Voice & HUD Actions
-        r3 = QHBoxLayout()
-        r3.setSpacing(round(6 * sc))
-        self._engine_lbl = QLabel("GEMINI")
-        self._engine_lbl.setFont(QFont("Montserrat", max(7, round(7.6 * sc)), QFont.Weight.Bold))
-        r3.addWidget(self._engine_lbl)
+        # 3. Behavior, Security & Drawers
+        hl.addWidget(_sec("HUD CONTROLS, SECURITY & TOOLS"))
+        r_acts = self._row_card()
+        ra_g = QGridLayout(r_acts)
+        ra_g.setContentsMargins(round(8 * sc), round(6 * sc), round(8 * sc), round(6 * sc))
+        ra_g.setSpacing(round(5 * sc))
+        self._hud_action_btns: list[tuple[QPushButton, str]] = []
+        action_specs = [
+            ("Customize UI / Hue", "customize"),
+            ("Wake Word", "wake"),
+            ("Push-to-Talk", "ptt"),
+            ("Morning Brief", "brief"),
+            ("Auto-Start", "autostart"),
+            ("Permissions", "permissions"),
+            ("Confirm Tiers", "tiers"),
+            ("Plugins", "plugins"),
+            ("Memory Panel", "memory"),
+            ("Remote Access", "remote"),
+            ("Undo Last", "undo"),
+            ("Full HUD Window", "full_hud"),
+        ]
+        for idx, (txt, act_id) in enumerate(action_specs):
+            b = QPushButton(txt)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedHeight(round(24 * sc))
+            b.setFont(QFont("Montserrat", max(7, round(7.8 * sc)), QFont.Weight.DemiBold))
+            if act_id == "undo":
+                b.clicked.connect(self.undo_clicked.emit)
+            elif act_id == "full_hud":
+                b.clicked.connect(self.hud_clicked.emit)
+            else:
+                b.clicked.connect(lambda _=False, a=act_id: self.hud_action_requested.emit(a))
+            ra_g.addWidget(b, idx // 4, idx % 4)
+            self._hud_action_btns.append((b, act_id))
+        hl.addWidget(r_acts)
 
+        # Quick Voice Bar
+        vbar = QHBoxLayout()
+        vbar.setSpacing(round(6 * sc))
+        self._engine_lbl = QLabel("GEMINI LIVE")
+        self._engine_lbl.setFont(QFont("Montserrat", max(7, round(7.8 * sc)), QFont.Weight.Bold))
+        vbar.addWidget(self._engine_lbl)
         self._btn_mic = QPushButton("MIC")
         self._btn_mic.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._btn_mic.setFixedHeight(round(24 * sc))
         self._btn_mic.clicked.connect(self.mute_clicked.emit)
-        r3.addWidget(self._btn_mic)
-
-        self._btn_stop = QPushButton("STOP")
+        vbar.addWidget(self._btn_mic)
+        self._btn_stop = QPushButton("STOP VOICE")
         self._btn_stop.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._btn_stop.setFixedHeight(round(24 * sc))
         self._btn_stop.clicked.connect(self.stop_clicked.emit)
-        r3.addWidget(self._btn_stop)
+        vbar.addWidget(self._btn_stop)
+        vbar.addStretch(1)
+        hl.addLayout(vbar)
+        hl.addStretch(1)
 
-        self._btn_undo = QPushButton("UNDO")
-        self._btn_undo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_undo.setFixedHeight(round(24 * sc))
-        self._btn_undo.clicked.connect(self.undo_clicked.emit)
-        self._btn_undo.hide()
-        r3.addWidget(self._btn_undo)
+        sa.setWidget(host)
+        return sa
 
-        r3.addStretch(1)
-        self._btn_hud = QPushButton("Open Full HUD")
-        self._btn_hud.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_hud.setFixedHeight(round(24 * sc))
-        self._btn_hud.clicked.connect(self.hud_clicked.emit)
-        r3.addWidget(self._btn_hud)
-        lay.addLayout(r3)
-        lay.addStretch(1)
+    def _build_audio_subtab(self) -> QWidget:
+        sc = self._sc
+        sa = _scroll_area(sc)
+        w = QWidget()
+        al = QVBoxLayout(w)
+        al.setContentsMargins(round(2 * sc), round(4 * sc), round(4 * sc), round(4 * sc))
+        al.setSpacing(round(7 * sc))
+
+        grid = QGridLayout()
+        grid.setSpacing(round(6 * sc))
+        self._aud_lbls: list[QLabel] = []
+
+        def _albl(txt: str) -> QLabel:
+            l = QLabel(txt)
+            l.setFont(QFont("Montserrat", max(8, round(8.5 * sc)), QFont.Weight.DemiBold))
+            self._aud_lbls.append(l)
+            return l
+
+        grid.addWidget(_albl("Conversation Mic"), 0, 0)
+        self._cb_mic = QComboBox()
+        self._cb_mic.setFixedHeight(round(25 * sc))
+        self._cb_mic.activated.connect(self._on_mic_selected)
+        grid.addWidget(self._cb_mic, 0, 1)
+
+        grid.addWidget(_albl("Output Speakers"), 1, 0)
+        self._cb_spk = QComboBox()
+        self._cb_spk.setFixedHeight(round(25 * sc))
+        self._cb_spk.activated.connect(self._on_spk_selected)
+        grid.addWidget(self._cb_spk, 1, 1)
+
+        grid.addWidget(_albl("Voice Persona"), 2, 0)
+        self._cb_voice = QComboBox()
+        self._cb_voice.setFixedHeight(round(25 * sc))
+        self._cb_voice.addItems(["Puck", "Charon", "Kore", "Fenrir", "Aoede"])
+        self._cb_voice.activated.connect(self._on_voice_selected)
+        grid.addWidget(self._cb_voice, 2, 1)
+
+        grid.addWidget(_albl("Audio Routing"), 3, 0)
+        self._cb_route = QComboBox()
+        self._cb_route.setFixedHeight(round(25 * sc))
+        self._cb_route.addItem("Hybrid (Auto)", "auto_hybrid")
+        self._cb_route.addItem("Laptop Mic Only", "built_in_only")
+        self._cb_route.addItem("Bluetooth Mic Only", "bluetooth_only")
+        self._cb_route.activated.connect(self._on_route_selected)
+        grid.addWidget(self._cb_route, 3, 1)
+        al.addLayout(grid)
+
+        self._btn_aud_mute = QPushButton("Toggle Microphone Mute (F4)")
+        self._btn_aud_mute.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_aud_mute.setFixedHeight(round(26 * sc))
+        self._btn_aud_mute.clicked.connect(self.mute_clicked.emit)
+        al.addWidget(self._btn_aud_mute)
+        al.addStretch(1)
+        sa.setWidget(w)
+        return sa
+
+    def _build_telemetry_subtab(self) -> QWidget:
+        sc = self._sc
+        w = QWidget()
+        tl = QVBoxLayout(w)
+        tl.setContentsMargins(round(2 * sc), round(4 * sc), round(2 * sc), round(4 * sc))
+        tl.setSpacing(round(8 * sc))
+
+        cards = QHBoxLayout()
+        cards.setSpacing(round(8 * sc))
+        self._tel_cpu = RingGauge("CPU", "--%", scale=sc, stroke_px=4.0, value_font_px=9.0)
+        self._tel_ram = RingGauge("RAM", "--%", scale=sc, stroke_px=4.0, value_font_px=9.0)
+        self._tel_disk = RingGauge("DISK", "--%", scale=sc, stroke_px=4.0, value_font_px=9.0)
+        for rg in (self._tel_cpu, self._tel_ram, self._tel_disk):
+            rg.setFixedSize(round(78 * sc), round(92 * sc))
+            cards.addWidget(rg)
+        cards.addStretch(1)
+        tl.addLayout(cards)
+
+        self._tel_info = QLabel("Sampling live system telemetry…")
+        self._tel_info.setWordWrap(True)
+        self._tel_info.setFont(QFont("Montserrat", max(8, round(8.8 * sc))))
+        tl.addWidget(self._tel_info)
+        tl.addStretch(1)
+        return w
+
+    def _build_chat_subtab(self) -> QWidget:
+        sc = self._sc
+        w = QWidget()
+        cl = QVBoxLayout(w)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(round(6 * sc))
+
+        self._chat_log_box = QPlainTextEdit()
+        self._chat_log_box.setReadOnly(True)
+        self._chat_log_box.setFont(QFont("Montserrat", max(7, round(8.3 * sc))))
+        cl.addWidget(self._chat_log_box, stretch=1)
+
+        crow = QHBoxLayout()
+        crow.setSpacing(round(6 * sc))
+        self._mat_chat_in = QLineEdit()
+        self._mat_chat_in.setPlaceholderText("Send instruction to JARVIS…")
+        self._mat_chat_in.setFixedHeight(round(26 * sc))
+        self._mat_chat_in.returnPressed.connect(self._submit_matrix_chat)
+        crow.addWidget(self._mat_chat_in, stretch=1)
+        self._btn_mat_send = QPushButton("Send")
+        self._btn_mat_send.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_mat_send.setFixedHeight(round(26 * sc))
+        self._btn_mat_send.clicked.connect(self._submit_matrix_chat)
+        crow.addWidget(self._btn_mat_send)
+        cl.addLayout(crow)
+        return w
+
+    def _build_tasks_subtab(self) -> QWidget:
+        sc = self._sc
+        w = QWidget()
+        tl = QVBoxLayout(w)
+        tl.setContentsMargins(round(2 * sc), round(4 * sc), round(2 * sc), round(4 * sc))
+        tl.setSpacing(round(6 * sc))
+        self._tasks_lbl = QLabel("Loading active tasks & reminders…")
+        self._tasks_lbl.setWordWrap(True)
+        self._tasks_lbl.setFont(QFont("Montserrat", max(8, round(8.8 * sc))))
+        tl.addWidget(self._tasks_lbl, stretch=1)
+
+        self._btn_open_todos = QPushButton("Open To-Do Matrix")
+        self._btn_open_todos.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._btn_open_todos.setFixedHeight(round(26 * sc))
+        self._btn_open_todos.clicked.connect(lambda: self.hud_action_requested.emit("todos"))
+        tl.addWidget(self._btn_open_todos)
+        return w
+
+    def _submit_matrix_chat(self) -> None:
+        txt = (self._mat_chat_in.text() or "").strip()
+        if txt:
+            self._mat_chat_in.clear()
+            self.chat_submitted.emit(txt)
+            self._refresh_chat_log()
+
+    def _on_tab_changed(self, tab_id: str) -> None:
+        idx = {"settings": 0, "audio": 1, "telemetry": 2, "chat": 3, "tasks": 4}.get(tab_id, 0)
+        self._stack.setCurrentIndex(idx)
+        if idx == 1:
+            self._refresh_audio_combos()
+        elif idx == 2:
+            self._poll_telemetry()
+        elif idx == 3:
+            self._refresh_chat_log()
+        elif idx == 4:
+            self._refresh_tasks_text()
+
+    def _refresh_audio_combos(self) -> None:
+        try:
+            from core.audio_devices import DEFAULT_LABEL, get_input_devices, get_output_devices
+            from memory.config_manager import (
+                get_audio_routing_mode,
+                get_conversation_microphone,
+                get_output_device,
+                get_voice,
+            )
+
+            in_devs = get_input_devices(refresh=False)
+            out_devs = get_output_devices(refresh=False)
+            cur_in = get_conversation_microphone() or DEFAULT_LABEL
+            cur_out = get_output_device() or DEFAULT_LABEL
+            cur_v = get_voice()
+            cur_r = get_audio_routing_mode()
+
+            for cb, items, cur in ((self._cb_mic, in_devs, cur_in), (self._cb_spk, out_devs, cur_out)):
+                cb.blockSignals(True)
+                cb.clear()
+                cb.addItems(items)
+                i = cb.findText(cur)
+                cb.setCurrentIndex(i if i >= 0 else 0)
+                cb.blockSignals(False)
+
+            iv = self._cb_voice.findText(cur_v)
+            if iv >= 0:
+                self._cb_voice.setCurrentIndex(iv)
+            ir = self._cb_route.findData(cur_r)
+            if ir >= 0:
+                self._cb_route.setCurrentIndex(ir)
+        except Exception:
+            pass
+
+    def _on_mic_selected(self) -> None:
+        val = self._cb_mic.currentText()
+        if hasattr(self._main_win, "_on_mic_combo_changed"):
+            self._main_win._on_mic_combo_changed(val)
+
+    def _on_spk_selected(self) -> None:
+        val = self._cb_spk.currentText()
+        if hasattr(self._main_win, "_on_spk_combo_changed"):
+            self._main_win._on_spk_combo_changed(val)
+
+    def _on_voice_selected(self) -> None:
+        val = self._cb_voice.currentText()
+        if hasattr(self._main_win, "_on_voice_combo_changed"):
+            self._main_win._on_voice_combo_changed(val)
+
+    def _on_route_selected(self) -> None:
+        mode = str(self._cb_route.currentData() or "")
+        if not mode:
+            return
+        try:
+            from memory import config_manager
+
+            config_manager.save_audio_routing_mode(mode)
+            if self._main_win and getattr(self._main_win, "on_routing_mode_change", None):
+                self._main_win.on_routing_mode_change(mode)
+        except Exception:
+            pass
+
+    def _poll_telemetry(self) -> None:
+        def _work():
+            snap: dict[str, Any] = {}
+            try:
+                from gui.base import _metrics
+                import psutil
+
+                m = _metrics.snapshot()
+                snap["cpu"] = float(m.get("cpu", 0.0))
+                snap["mem"] = float(m.get("mem", 0.0))
+                snap["net"] = float(m.get("net", 0.0))
+                snap["tmp"] = float(m.get("tmp", -1.0))
+                snap["gpu"] = float(m.get("gpu", -1.0))
+                try:
+                    snap["disk"] = float(psutil.disk_usage(os.path.abspath(os.sep)).percent)
+                except Exception:
+                    snap["disk"] = 0.0
+            except Exception:
+                pass
+            try:
+                self._tele_sig.emit(snap)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_work, daemon=True, name="notch-mat-tele").start()
+
+    def _apply_telemetry(self, s: object) -> None:
+        if not isinstance(s, dict) or not s:
+            return
+        cpu = float(s.get("cpu", 0.0))
+        mem = float(s.get("mem", 0.0))
+        disk = float(s.get("disk", 0.0))
+        self._tel_cpu.set_value(cpu / 100.0, f"{cpu:.0f}%", label="CPU")
+        self._tel_ram.set_value(mem / 100.0, f"{mem:.0f}%", label="RAM")
+        self._tel_disk.set_value(disk / 100.0, f"{disk:.0f}%", label="DISK")
+        parts = [f"Network throughput: {s.get('net', 0.0):.2f} MB/s"]
+        if float(s.get("gpu", -1.0)) >= 0:
+            parts.append(f"GPU Load: {s['gpu']:.0f}%")
+        if float(s.get("tmp", -1.0)) > 0:
+            parts.append(f"CPU Temp: {s['tmp']:.0f}°C")
+        self._tel_info.setText("  ·  ".join(parts))
+
+    def _refresh_chat_log(self) -> None:
+        lines: list[str] = []
+        if self._main_win is not None and hasattr(self._main_win, "_log"):
+            try:
+                txt = self._main_win._log.toPlainText()
+                if txt:
+                    lines = txt.splitlines()[-40:]
+            except Exception:
+                pass
+        if not lines and self._history_items:
+            lines = [f"{'You' if r == 'you' else 'JARVIS'}: {m}" for r, m in self._history_items]
+        self._chat_log_box.setPlainText("\n".join(lines) or "No conversation entries yet.")
+
+    def _refresh_tasks_text(self) -> None:
+        lines: list[str] = []
+        try:
+            from actions.reminder import list_reminders
+
+            res = list_reminders("upcoming")
+            rems = (getattr(res, "data", None) or {}).get("reminders") or []
+            lines.append(f"Pending Reminders: {len(rems)}")
+            for r in rems[:5]:
+                lines.append(f"• {str(r.get('due_time', ''))[:16].replace('T', ' ')} — {r.get('message', '')}")
+        except Exception:
+            pass
+        try:
+            from core.dispatcher import BackgroundWorkflowDispatcher
+
+            jobs = BackgroundWorkflowDispatcher.get_instance().list_jobs()
+            if jobs:
+                lines.append(f"\nBackground Workers: {len(jobs)}")
+                for j in jobs[:4]:
+                    lines.append(f"• {j.get('folder', 'Task')} [{j.get('status', '')}]")
+        except Exception:
+            pass
+        self._tasks_lbl.setText("\n".join(lines) or "No active reminders or background tasks.")
 
     def _pick_style(self, st: str) -> None:
         self.mini_style_selected.emit(st)
+        self.retheme()
+
+    def _toggle_hud_centerpiece(self) -> None:
+        if self._main_win is not None and hasattr(self._main_win, "_toggle_hud_style"):
+            self._main_win._toggle_hud_style()
+        self.retheme()
+
+    def _pick_browser(self, br: str) -> None:
+        try:
+            from memory.config_manager import save_allowed_browser
+
+            save_allowed_browser(br)
+        except Exception:
+            pass
         self.retheme()
 
     def _toggle_screen_time(self) -> None:
@@ -3745,40 +4297,103 @@ class NotchSettingsOverlay(QWidget):
             pass
         self.retheme()
 
-    def sync_voice_state(self, engine: str, muted: bool, can_undo: bool) -> None:
-        self._engine_lbl.setText("LOCAL" if ("local" in engine.lower() or "ollama" in engine.lower()) else "GEMINI")
-        self._btn_mic.setText("MUTED" if muted else "MIC")
-        self._btn_undo.setVisible(bool(can_undo))
+    def set_active(self, active: bool) -> None:
+        self._active = bool(active)
+        if active:
+            if not self._tele_tick.isActive() and self._stack.currentIndex() == 2:
+                self._tele_tick.start()
+            self._refresh_chat_log()
+            self.retheme()
+        else:
+            self._tele_tick.stop()
+
+    def sync_voice_state(self, engine: str, muted: bool, can_undo: bool, history: Optional[list[tuple[str, str]]] = None) -> None:
+        if history is not None:
+            self._history_items = list(history[-40:])
+        self._engine_lbl.setText("LOCAL (OLLAMA)" if ("local" in engine.lower() or "ollama" in engine.lower()) else "GEMINI LIVE")
+        self._btn_mic.setText("MUTED" if muted else "MIC ACTIVE")
+        for b, act_id in self._hud_action_btns:
+            if act_id == "undo":
+                b.setEnabled(bool(can_undo))
+        if self._stack.currentIndex() == 3:
+            self._refresh_chat_log()
         self.retheme()
 
     def retheme(self) -> None:
         pal = notch_palette()
         sc = self._sc
-        self._title.setStyleSheet(f"color: {pal.text_hex}; background: transparent;")
-        self._lbl_style.setStyleSheet(f"color: {pal.text_med_hex}; background: transparent;")
-        self._lbl_st.setStyleSheet(f"color: {pal.text_med_hex}; background: transparent;")
+        self._seg.retheme()
+        self._btn_done.setStyleSheet(_pill_btn_css(sc, active=True, radius=8))
+
+        for lbl in self.findChildren(QLabel):
+            if lbl.property("notch_sec_hdr"):
+                lbl.setStyleSheet(f"color: {pal.accent_hex}; background: transparent; border-bottom: 1px solid {pal.divider_css}; padding-bottom: 2px;")
+
+        for card in self.findChildren(QFrame):
+            if card.property("notch_setting_card"):
+                card.setStyleSheet(
+                    f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(10 * sc)}px; }}"
+                )
+
+        for l in (self._lbl_brain, self._lbl_mini, self._lbl_hud, self._lbl_brw, self._lbl_st, self._tel_info, self._tasks_lbl) + tuple(self._aud_lbls):
+            l.setStyleSheet(f"color: {pal.text_med_hex}; background: transparent; border: none;")
+
         self._engine_lbl.setStyleSheet(
             f"color: {pal.text_dim_hex}; background: {pal.card_css}; border: 1px solid {pal.card_border_css}; "
-            f"border-radius: {round(6 * sc)}px; padding: {round(2 * sc)}px {round(6 * sc)}px;"
+            f"border-radius: {round(6 * sc)}px; padding: {round(2 * sc)}px {round(7 * sc)}px;"
         )
 
         cur_style = "notch"
+        hud_st = "face"
+        brw = "ego"
         st_on = True
+        eng_local = False
         try:
-            from memory.config_manager import get_mini_style, get_notch_settings
+            from memory.config_manager import (
+                ENGINE_LOCAL,
+                get_active_engine,
+                get_allowed_browser,
+                get_hud_style,
+                get_mini_style,
+                get_notch_settings,
+            )
 
             cur_style = get_mini_style()
+            hud_st = get_hud_style()
+            brw = get_allowed_browser()
             st_on = bool(get_notch_settings().get("screen_time_enabled", True))
+            eng_local = get_active_engine() == ENGINE_LOCAL
         except Exception:
             pass
 
-        self._btn_done.setStyleSheet(_pill_btn_css(sc, active=True, radius=7))
-        self._btn_notch.setStyleSheet(_pill_btn_css(sc, active=(cur_style != "orb"), radius=8))
-        self._btn_orb.setStyleSheet(_pill_btn_css(sc, active=(cur_style == "orb"), radius=8))
+        self._btn_brain.setText("Local (Ollama)" if eng_local else "Gemini Live")
+        self._btn_brain.setStyleSheet(_pill_btn_css(sc, active=True, radius=7))
+        self._btn_providers.setStyleSheet(_pill_btn_css(sc, radius=7))
+        self._btn_apikey.setStyleSheet(_pill_btn_css(sc, radius=7))
+
+        self._btn_notch.setStyleSheet(_pill_btn_css(sc, active=(cur_style != "orb"), radius=7))
+        self._btn_orb.setStyleSheet(_pill_btn_css(sc, active=(cur_style == "orb"), radius=7))
+        self._btn_hud_style.setText("Animated Face" if hud_st == "face" else "Reactor Core")
+        self._btn_hud_style.setStyleSheet(_pill_btn_css(sc, active=True, radius=7))
+        self._btn_brw_ego.setStyleSheet(_pill_btn_css(sc, active=(brw == "ego"), radius=7))
+        self._btn_brw_chrome.setStyleSheet(_pill_btn_css(sc, active=(brw == "chrome"), radius=7))
         self._btn_st_tog.setText("Enabled" if st_on else "Disabled")
-        self._btn_st_tog.setStyleSheet(_pill_btn_css(sc, active=st_on, radius=8))
-        is_muted = self._btn_mic.text() == "MUTED"
+        self._btn_st_tog.setStyleSheet(_pill_btn_css(sc, active=st_on, radius=7))
+
+        for b, _ in self._hud_action_btns:
+            b.setStyleSheet(_pill_btn_css(sc, radius=7))
+
+        is_muted = "MUTED" in self._btn_mic.text()
         self._btn_mic.setStyleSheet(_pill_btn_css(sc, danger=is_muted, radius=8))
         self._btn_stop.setStyleSheet(_pill_btn_css(sc, danger=True, radius=8))
-        self._btn_undo.setStyleSheet(_pill_btn_css(sc, radius=8))
-        self._btn_hud.setStyleSheet(_pill_btn_css(sc, active=True, radius=8))
+        self._btn_aud_mute.setStyleSheet(_pill_btn_css(sc, radius=8))
+        self._btn_open_todos.setStyleSheet(_pill_btn_css(sc, active=True, radius=8))
+
+        cb_css = _input_css(sc, radius=7)
+        for cb in (self._cb_mic, self._cb_spk, self._cb_voice, self._cb_route):
+            cb.setStyleSheet(cb_css)
+        self._chat_log_box.setStyleSheet(_input_css(sc, radius=9))
+        self._mat_chat_in.setStyleSheet(_input_css(sc, radius=9))
+        self._btn_mat_send.setStyleSheet(_pill_btn_css(sc, active=True, radius=9))
+        for rg in (self._tel_cpu, self._tel_ram, self._tel_disk):
+            rg.update()

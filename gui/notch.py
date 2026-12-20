@@ -72,6 +72,8 @@ SPEAKING_COLLAPSED_W = 320
 COLLAPSED_H = 30
 PEEK_W = 640
 PEEK_H = 320
+SETTINGS_EXPANDED_W = 720
+SETTINGS_EXPANDED_H = 420
 CONFIRM_H = 160
 
 EXPAND_ANIM_MS = 320
@@ -222,6 +224,7 @@ def compute_notch_geometry(
     style: str = "notch",
     expanded_h: Optional[int] = None,
     collapsed_w: Optional[int] = None,
+    expanded_w: Optional[int] = None,
 ) -> Tuple[int, int, int, int]:
     """Pure geometry calculator returning (x, y, w, h) flush at top-center."""
     sx, sy, sw, sh = screen_rect
@@ -230,7 +233,8 @@ def compute_notch_geometry(
 
     cw = round((collapsed_w if collapsed_w is not None else COLLAPSED_W) * sc)
     ch = round(COLLAPSED_H * sc)
-    pw = min(max(320, sw - 16), round(PEEK_W * sc))
+    target_w = expanded_w if expanded_w is not None else PEEK_W
+    pw = min(max(320, sw - 16), round(target_w * sc))
     target_h = expanded_h if expanded_h is not None else PEEK_H
     ph = min(max(120, sh - 16), round(target_h * sc))
 
@@ -379,6 +383,11 @@ class NotchWidget(QWidget):
         self._focus_ctrl = None
         self._drag_origin: Optional[QPoint] = None
         self._swiped = False
+        self._conv_history: list[tuple[str, str]] = []
+        self._cur_exp_w = float(PEEK_W)
+        self._cur_exp_h = float(PEEK_H)
+        self._size_from_wh = (float(PEEK_W), float(PEEK_H))
+        self._size_to_wh = (float(PEEK_W), float(PEEK_H))
 
         # Snapshots for header battery chip & Settings voice bar
         self._header_bat_pct: Optional[float] = None
@@ -407,6 +416,13 @@ class NotchWidget(QWidget):
         self._width_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._width_anim.valueChanged.connect(self._on_width_anim_value)
         self._width_anim.finished.connect(self._on_width_anim_finished)
+
+        # Expanded panel size animation (e.g. 640x320 <-> 720x420 Settings Matrix)
+        self._size_anim = QVariantAnimation(self)
+        self._size_anim.setDuration(240)
+        self._size_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._size_anim.valueChanged.connect(self._on_size_anim_value)
+        self._size_anim.finished.connect(self._on_size_anim_finished)
 
         # State color transition animation
         self._color_anim = QVariantAnimation(self)
@@ -633,8 +649,8 @@ class NotchWidget(QWidget):
         self._btn_pin = _hbtn("Pin panel open")
         self._btn_pin.clicked.connect(self._toggle_pin)
 
-        self._btn_settings = _hbtn("Expand full JARVIS HUD")
-        self._btn_settings.clicked.connect(self._on_settings_expand_clicked)
+        self._btn_settings = _hbtn("Expand JARVIS Settings Matrix")
+        self._btn_settings.clicked.connect(self._toggle_settings_overlay)
 
         self._btn_close = _hbtn("Collapse to notch")
         self._btn_close.clicked.connect(self._on_close_clicked)
@@ -763,6 +779,8 @@ class NotchWidget(QWidget):
             w.navigate_requested.connect(lambda target: self.set_page(target, animate=True))
             w.focus_toggle_requested.connect(self._sync_focus_completion_timer)
             w.chat_submitted.connect(self._on_home_chat_submitted)
+            if self._conv_history:
+                w.set_conversation_history(self._conv_history)
             if self._transcript:
                 w.set_transcript(self._transcript)
         elif page_id == "system":
@@ -798,8 +816,13 @@ class NotchWidget(QWidget):
         old_w = self._page_widgets.get(old_id)
         if old_w is not None and hasattr(old_w, "set_active"):
             old_w.set_active(False)
+        if self._settings_overlay is not None and hasattr(self._settings_overlay, "set_active"):
+            self._settings_overlay.set_active(False)
 
+        was_settings = self._overlay_mode == "settings"
         self._overlay_mode = None
+        if was_settings:
+            self._sync_expanded_size(animate=self.isVisible() and self._progress >= 0.4)
         self._current_page = page_id
         self._dock.set_active(page_id)
 
@@ -904,9 +927,9 @@ class NotchWidget(QWidget):
             return
 
         if self._overlay_mode == "settings":
-            self._hdr_title.setText("Settings")
+            self._hdr_title.setText("Expand Matrix")
             self._hdr_div1.show()
-            self._hdr_subtitle.setText("Notch & Voice")
+            self._hdr_subtitle.setText("Settings · Audio · Telemetry · Chat · Tasks")
             self._hdr_subtitle.show()
             self._hdr_right_stack.setCurrentIndex(0)
             self._hdr_right_stack.show()
@@ -969,25 +992,37 @@ class NotchWidget(QWidget):
         if self._overlay_mode == "settings":
             self._close_popover_overlay()
             return
+        self._pause_all_page_timers()
         if self._settings_overlay is None:
             from gui.notch_pages import NotchSettingsOverlay
 
-            ov = NotchSettingsOverlay(scale=self._scale)
+            ov = NotchSettingsOverlay(main_win=self._main_win, scale=self._scale)
             ov.mini_style_selected.connect(self.mini_style_selected.emit)
             ov.done_clicked.connect(self._close_popover_overlay)
             ov.mute_clicked.connect(self.mute_toggled.emit)
             ov.stop_clicked.connect(self.stop_requested.emit)
-            ov.hud_clicked.connect(self.restore_requested.emit)
+            ov.hud_clicked.connect(self._on_settings_expand_clicked)
             ov.undo_clicked.connect(self._on_undo_clicked)
+            ov.chat_submitted.connect(self._on_home_chat_submitted)
+            ov.hud_action_requested.connect(self._on_settings_hud_action)
             self._settings_overlay = ov
             self._stack.addWidget(ov)
-        self._settings_overlay.sync_voice_state(self._engine_name, self._muted, self._can_undo)
+        self._settings_overlay.sync_voice_state(
+            self._engine_name, self._muted, self._can_undo, history=self._conv_history
+        )
         self._overlay_mode = "settings"
+        self._settings_overlay.set_active(True)
         self._stack.setCurrentWidget(self._settings_overlay)
         self._sync_header_for_current()
+        self._sync_expanded_size(animate=self.isVisible())
 
     def _close_popover_overlay(self) -> None:
+        if self._settings_overlay is not None and hasattr(self._settings_overlay, "set_active"):
+            self._settings_overlay.set_active(False)
+        was_settings = self._overlay_mode == "settings"
         self._overlay_mode = None
+        if was_settings:
+            self._sync_expanded_size(animate=self.isVisible())
         self.set_page(self._current_page, animate=False)
 
     def _on_tabs_reconfigured(self, tabs: list[str]) -> None:
@@ -1008,10 +1043,78 @@ class NotchWidget(QWidget):
         self._release_text_input_focus()
         self.expand_hud_requested.emit()
 
+    def _on_settings_hud_action(self, action_id: str) -> None:
+        win = self._main_win
+        if win is None:
+            return
+        inplace_map = {
+            "brain": "_toggle_brain_engine",
+            "wake": "_toggle_wake_word",
+            "ptt": "_toggle_ptt",
+            "brief": "_toggle_brief",
+            "autostart": "_toggle_autostart",
+        }
+        if action_id in inplace_map:
+            fn = getattr(win, inplace_map[action_id], None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception as exc:
+                    logger.debug("Notch settings inplace action %s error: %s", action_id, exc)
+            if self._settings_overlay is not None:
+                self._settings_overlay.sync_voice_state(
+                    self._engine_name, self._muted, self._can_undo, history=self._conv_history
+                )
+            return
+
+        modal_map = {
+            "providers": "_open_providers",
+            "setup": "_show_setup",
+            "customize": "_open_customize",
+            "permissions": "_open_permissions_drawer",
+            "tiers": "_open_confirmation_tiers",
+            "plugins": "_open_plugin_manager",
+            "memory": "_open_memory_panel",
+            "remote": "_open_remote",
+            "tasks": "_show_tasks",
+        }
+        attr = modal_map.get(action_id)
+        if not attr:
+            return
+        fn = getattr(win, attr, None)
+        if callable(fn):
+            self._pinned = False
+            self._overlay_mode = None
+            self._release_text_input_focus()
+            self.restore_requested.emit()
+            try:
+                fn()
+            except Exception as exc:
+                logger.debug("Notch settings modal action %s error: %s", action_id, exc)
+
+    def _record_conv(self, role: str, text: str) -> None:
+        clean = str(text or "").strip()
+        if not clean:
+            return
+        norm_role = "you" if str(role).lower() == "you" else "jarvis"
+        if self._conv_history and self._conv_history[-1] == (norm_role, clean):
+            return
+        self._conv_history.append((norm_role, clean))
+        if len(self._conv_history) > 40:
+            self._conv_history = self._conv_history[-40:]
+        hw = self._page_widgets.get("home")
+        if hw is not None and hasattr(hw, "set_conversation_history"):
+            hw.set_conversation_history(self._conv_history)
+        if self._settings_overlay is not None and self._overlay_mode == "settings":
+            self._settings_overlay.sync_voice_state(
+                self._engine_name, self._muted, self._can_undo, history=self._conv_history
+            )
+
     def _on_home_chat_submitted(self, text: str) -> None:
         clean = str(text or "").strip()
         if not clean:
             return
+        self._record_conv("you", clean)
         win = self._main_win
         if win is not None:
             try:
@@ -1307,6 +1410,44 @@ class NotchWidget(QWidget):
         self._trans_pulse = max(0.0, min(1.0, float(val)))
         self.update()
 
+    def _target_expanded_wh(self) -> tuple[float, float]:
+        if self._overlay_mode == "settings" and self._proactive_mode is None:
+            return (float(SETTINGS_EXPANDED_W), float(SETTINGS_EXPANDED_H))
+        return (float(PEEK_W), float(PEEK_H))
+
+    def _sync_expanded_size(self, animate: bool = True) -> None:
+        tw, th = self._target_expanded_wh()
+        if not animate or not self.isVisible():
+            self._size_anim.stop()
+            self._cur_exp_w = tw
+            self._cur_exp_h = th
+            self._apply_geometry()
+            return
+        if abs(tw - self._cur_exp_w) < 1.0 and abs(th - self._cur_exp_h) < 1.0:
+            return
+        self._size_from_wh = (float(self._cur_exp_w), float(self._cur_exp_h))
+        self._size_to_wh = (tw, th)
+        self._size_anim.stop()
+        self._size_anim.setStartValue(0.0)
+        self._size_anim.setEndValue(1.0)
+        self._size_anim.start()
+
+    def _on_size_anim_value(self, val) -> None:
+        t = max(0.0, min(1.0, float(val)))
+        w0, h0 = self._size_from_wh
+        w1, h1 = self._size_to_wh
+        self._cur_exp_w = w0 + (w1 - w0) * t
+        self._cur_exp_h = h0 + (h1 - h0) * t
+        self._apply_geometry()
+        self.update()
+
+    def _on_size_anim_finished(self) -> None:
+        tw, th = self._target_expanded_wh()
+        self._cur_exp_w = tw
+        self._cur_exp_h = th
+        self._apply_geometry()
+        self.update()
+
     def _apply_geometry(self, *_args) -> None:
         scr = self._target_screen()
         if scr is not None:
@@ -1316,7 +1457,10 @@ class NotchWidget(QWidget):
         else:
             srect = (0, 0, 1920, 1080)
 
-        exp_h = CONFIRM_H if self._proactive_mode in ("confirm", "waiting_approval", "alert", "task", "timer_finished") else PEEK_H
+        if self._proactive_mode in ("confirm", "waiting_approval", "alert", "task", "timer_finished"):
+            exp_w, exp_h = PEEK_W, CONFIRM_H
+        else:
+            exp_w, exp_h = round(self._cur_exp_w), round(self._cur_exp_h)
         x, y, w, h = compute_notch_geometry(
             srect,
             self._progress,
@@ -1324,6 +1468,7 @@ class NotchWidget(QWidget):
             style=self._style,
             expanded_h=exp_h,
             collapsed_w=round(self._cur_collapsed_w),
+            expanded_w=exp_w,
         )
         self.setGeometry(x, y, w, h)
         if hasattr(self, "_content_root"):
@@ -1363,6 +1508,7 @@ class NotchWidget(QWidget):
         self._pinned_screen = None
         self._anim.stop()
         self._width_anim.stop()
+        self._size_anim.stop()
         self._color_anim.stop()
         self._pulse_anim.stop()
         self._leave_timer.stop()
@@ -1373,6 +1519,9 @@ class NotchWidget(QWidget):
         self._pause_all_page_timers()
         self._release_text_input_focus()
         self._proactive_mode = None
+        self._overlay_mode = None
+        self._cur_exp_w = float(PEEK_W)
+        self._cur_exp_h = float(PEEK_H)
         self._alert_queue.clear()
         self._progress = 0.0
         self._trans_pulse = 0.0
@@ -1386,6 +1535,11 @@ class NotchWidget(QWidget):
                     w.set_active(False)
                 except Exception:
                     pass
+        if self._settings_overlay is not None and hasattr(self._settings_overlay, "set_active"):
+            try:
+                self._settings_overlay.set_active(False)
+            except Exception:
+                pass
 
     def closeEvent(self, event) -> None:
         self._closed = True
@@ -1615,8 +1769,14 @@ class NotchWidget(QWidget):
             self._transcript = clean
             if clean.lower().startswith("you:"):
                 self._speech_text = ""
+                body = clean[4:].strip()
+                if body:
+                    self._record_conv("you", body)
             else:
                 self._speech_text = clean
+                body = clean[7:].strip() if clean.lower().startswith("jarvis:") else clean
+                if body:
+                    self._record_conv("jarvis", body)
             hw = self._page_widgets.get("home")
             if hw is not None and hasattr(hw, "set_transcript"):
                 hw.set_transcript(clean)

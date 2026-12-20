@@ -12,9 +12,10 @@ This document explains how JARVIS renders its desktop HUD, enforces Qt thread sa
 |---|---|
 | `gui/facade.py` | `JarvisUI` — thread-safe public API (`write_log`, `show_content`, `show_quiz`, `show_review`, `show_video`, `set_state`, `sync_mute_state`, `show_screen_glow`, `show_slide_alert`, `show_task_progress`, `notch_set_state`, `notch_alert`, `notch_set_transcript`, `notch_set_learning`) and DPI auto-scaling (`_auto_ui_scale`, `_apply_ui_scale`). |
 | `gui/window.py`, `gui/window_*.py` | `MainWindow` — frameless resizable window, media playback (`QMediaPlayer` / `QGraphicsVideoItem`), audio controls, panel management, and `pyqtSignal` slots. |
-| `gui/notch.py` | `NotchWidget` — top-center macOS Notch minimized interface (`mini_style`: `notch` default, `orb` legacy fallback), lazy-imported when `mini_style != "orb"`. |
+| `gui/notch.py`, `gui/notch_pages.py`, `gui/notch_widgets.py`, `gui/notch_theme.py` | `NotchWidget` — top-center macOS Notch minimized shell (`mini_style`: `notch` default, `orb` legacy fallback), lazy-imported 8-screen dock, and in-notch `NotchSettingsOverlay` HUD Matrix (`720×420`), themed via `notch_palette()`. |
+| `services/screen_time.py` | Local-only SQLite foreground window time tracker (5s polling when enabled) backing the Notch Screen Time and Home cards. |
 | `gui/hud.py` | `HudCanvas` and `HudConversationWidget` (streaming user/assistant transcript with top/bottom gradient fade `HudFadeOverlay`). |
-| `gui/docks.py` | `BottomChatDock`, `LeftSearchDock`, `MinimizedDisplaysDock`, `MinimizedDisplayPill`. |
+| `gui/docks.py` | `BottomChatDock`, `LeftSearchDock`, `MinimizedDisplaysDock`, `MinimizedDisplayPill`, and `ScreenGlowOverlay` (red vision edge beams tracing symmetrically from Notch sides to bottom-center). |
 | `gui/overlays.py`, `gui/settings_overlays.py`, `gui/providers_panel.py` | `SetupOverlay`, `CustomizeOverlay` (HueWheel accent retinting), `PluginManagerOverlay`, `PermissionsDrawerOverlay`, `MemoryOverlay`, `AudioDeviceOverlay`, `ProvidersOverlay`, `ConfirmBanner`, `RemoteKeyOverlay`. |
 | `gui/display_windows.py`, `gui/telemetry_*.py` | Floating/dockable display windows (`RemindersDisplayWindow`, `MemoryActionsDisplayWindow`, `TasksDisplayWindow`, `TodoListDisplayWindow`, `TelemetryDisplayWindow`, `MasterTelemetryPanel`). |
 | `gui/theme.py` | `C` color palette, dynamic accent retinting (`apply_ui_accent`, `retheme_all_widgets`), `Montserrat` / `keena_font`. |
@@ -25,14 +26,18 @@ This document explains how JARVIS renders its desktop HUD, enforces Qt thread sa
 - Worker threads call methods on `player` (`JarvisUI`), which only emit `pyqtSignal`s on `MainWindow` (e.g., `show_content` → `_content_sig` → `_show_content` slot).
 - `JarvisUI` also exposes `_RootShim` (`mainloop()` calling `QApplication.exec()`) for lifecycle compatibility.
 
-### Minimized Notch Mode (`gui/notch.py`, `mini_style`)
-- Configured via `mini_style` in `config/api_keys.json` (`notch` default, or `orb` legacy 58×58 bottom-left reactor fallback; mtime-cached hot-reload in `memory/config_manager.py`, selectable in `CustomizeOverlay` and Settings tab without restart). JARVIS starts directly in notch mode when configured.
-- **Three sizes**:
-  1. **Collapsed** (~180×30 px, flush top-center of `MainWindow`'s monitor): `QPainterPath` pill with **only** the state dot (pulse in `LISTENING`, shimmer in `THINKING`, steady in `ACTING`/`VERIFYING`, lip-sync bars in `SPEAKING`, dim in `SLEEPING`, struck-grey dot in `MUTED`, red in `ERROR`) — no text. `HudCanvas` paint timer is paused while collapsed.
-  2. **Expanded / Peek** (~380×110 px, `QVariantAnimation` + `QEasingCurve.OutBack`, 400 ms leave debounce): swipe/scroll pages with page dots (`status` always first with state label, transcript line, `MIC`/`MUTED`, `SLEEP`/`WAKE`, `STOP`, `HUD`, plus `GEMINI`/`LOCAL`, learning red dot, and `UNDO` chips; lazy-loaded `music`, `timers`, `system`, `notes` pages hidden from dots when empty).
-  3. **Full HUD (click)**: hides the notch, resumes the HUD paint timer, and restores `MainWindow` to its previous size and position. Middle-click mutes/unmutes the mic.
+### Minimized Notch Mode (`gui/notch.py`, `gui/notch_pages.py`, `mini_style`)
+- Configured via `mini_style` in `config/api_keys.json` (`notch` default, or `orb` legacy 58×58 bottom-left reactor fallback; mtime-cached hot-reload in `memory/config_manager.py`, selectable in `CustomizeOverlay` and Notch Settings without restart). JARVIS starts minimized in Notch mode.
+- **Three states**:
+  1. **Collapsed** (~180×30 px, flush top-center of `MainWindow`'s monitor): `QPainterPath` pill tinted per `SessionState` (`IDLE` subtle slate-accent with `"JARVIS"` label, `LISTENING` pulse + 7-bar audio equalizer radar, `THINKING` shimmer, `ACTING`/`VERIFYING` steady accent, `SPEAKING` widened `~320×30` live caption band, `SLEEPING` dim, `MUTED` grey, `ERROR` red). `HoloAvatar`/`HudCanvas` paint timer is paused while collapsed.
+  2. **Expanded 8-Screen Panel** (~640×320 px, smooth `OutBack` + cross-fade & flare pulse): flat-top, 36 px bottom-rounded landscape shell with header (JARVIS mark, title/subtitle, battery chip or Calendar bar, Customize / Pin / Settings / Close buttons), lazy-loaded body stack (`Home`, `System`, `Notes`, `Timers`, `Calendar`, `Clock`, `Links`, `Screen Time`), and bottom scrollable dock bar (`150 ms` slide transitions). All live polling timers pause immediately when collapsed or inactive.
+     - **Home**: 12-hour clock (`top-left`), CPU & RAM gauges (`top-right`), Screen Time & Focus cards, and bottom chat box. Typing in the chat box automatically switches the middle area to scrollable Conversation History (with an `Overview` toggle back to cards).
+     - **Settings Expansion**: Clicking the gear button expands the Notch itself smoothly to `~720×420` into `NotchSettingsOverlay` (matching HUD Expand Mode: `Settings`, `Audio Core`, `Telemetry`, `Chat Log`, `Tasks`).
+     - **Links / Notes / Calendar**: Bookmarks open strictly in Ego Lite or Chrome (never Edge); note deletions and new reminders route through `ConfirmationManager`.
+  3. **Full HUD (click on collapsed pill / "Full HUD Window")**: hides the notch, resumes `MainWindow`'s paint timer, and restores `MainWindow` to its previous size and position. Middle-click mutes/unmutes the mic.
+- **Vision Edge Glow (`ScreenGlowOverlay`)**: When vision actions observe/capture the display while Notch is active, symmetrical red neon beams start from both edges of the top-center Notch, travel around the screen perimeter, and meet at bottom-center.
 - **Proactive priority queue**: confirmation request (highest priority: `CONFIRM` / `CANCEL` + 60 s countdown via user-only `ConfirmationManager.resolve_by_button`), `ContactWatcher` message alerts, background worker `WAITING_APPROVAL` (`APPROVE` / `REJECT`), and timer-finished alerts (`DISMISS`).
-- **Desktop safety**: `WA_ShowWithoutActivating` + Windows `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (never steals focus) and `WDA_EXCLUDEFROMCAPTURE` (absent from screen captures). Uses the current `C` palette accent from HueWheel live.
+- **Desktop safety**: `WA_ShowWithoutActivating` + Windows `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (never steals focus, temporarily allowing focus only while a Notch `QLineEdit` / `QPlainTextEdit` is clicked and immediately releasing on blur) and `WDA_EXCLUDEFROMCAPTURE` (`0x11`, absent from screenshots). Retints live via `C` palette / HueWheel (`notch_palette()`).
 
 ---
 

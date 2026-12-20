@@ -29,6 +29,8 @@ from gui.notch import (
     CONFIRM_H,
     PEEK_H,
     PEEK_W,
+    SETTINGS_EXPANDED_H,
+    SETTINGS_EXPANDED_W,
     SPEAKING_COLLAPSED_W,
     NotchWidget,
     compute_notch_geometry,
@@ -207,20 +209,28 @@ def test_all_eight_notch_screens_lazy_and_interactive(qapp, tmp_path, monkeypatc
         n._anim.stop()
         n._on_anim_finished()
 
-        # 1. Home: 12h clock, top-right CPU/RAM, Screen Time, Focus, bottom chat input
+        # 1. Home: 12h clock, top-right CPU/RAM, Screen Time, Focus, typing -> Conversation History
         home = n._page_widgets["home"]
         assert n._current_page == "home"
         assert "AM" in home._clock_lbl.text() or "PM" in home._clock_lbl.text()
+        assert home._mid_stack.currentIndex() == 0
         home.apply_external_system({"cpu": 23.0, "mem": 58.0})
         assert "23%" in home._sys_cpu_ring.text()
         assert "58%" in home._sys_ram_ring.text()
         sent_cmds = []
         win.on_text_command = lambda cmd: sent_cmds.append(cmd)
+        # Starting to type switches away from Screen Time & Focus to Conversation History
         home._chat_input.setText("What time is it?")
+        assert home._mid_stack.currentIndex() == 1
+        assert home._btn_overview.isVisible() is True
         home._btn_chat_send.click()
         time.sleep(0.05)
         qapp.processEvents()
         assert sent_cmds == ["What time is it?"]
+        assert ("you", "What time is it?") in home._history_items
+        # Clicking Overview switches back to Screen Time & Focus cards
+        home._btn_overview.click()
+        assert home._mid_stack.currentIndex() == 0
         home._foc_btn.click()
         assert n._ensure_focus_ctrl().running is True
         home._foc_btn.click()
@@ -371,7 +381,7 @@ def test_all_eight_notch_screens_lazy_and_interactive(qapp, tmp_path, monkeypatc
         st_p._seg.set_current("week", emit_signal=True)
         assert st_p._rstack.currentIndex() == 1
 
-        # Dock Customizer + Settings button expands full HUD like HUD EXPAND + Live Retheme
+        # Dock Customizer + Settings button expands Notch into HUD Settings Matrix + Live Retheme
         n._toggle_customize_overlay()
         assert n._overlay_mode == "customize"
         n._close_popover_overlay()
@@ -381,9 +391,24 @@ def test_all_eight_notch_screens_lazy_and_interactive(qapp, tmp_path, monkeypatc
         win._preview_ui_color(DEFAULT_UI_COLOR)
 
         n._btn_settings.click()
-        assert win._notch_active is False
-        assert win.isVisible() is True
-        assert getattr(win, "_expanded", False) is True
+        assert win._notch_active is True
+        assert n._overlay_mode == "settings"
+        assert n._settings_overlay is not None
+        n._size_anim.stop()
+        n._on_size_anim_finished()
+        assert n.width() == SETTINGS_EXPANDED_W
+        assert n.height() == SETTINGS_EXPANDED_H
+        for tab_idx, tab_key in enumerate(("settings", "audio", "telemetry", "chat", "tasks")):
+            n._settings_overlay._seg.set_current(tab_key, emit_signal=True)
+            assert n._settings_overlay._stack.currentIndex() == tab_idx
+
+        # Clicking Settings again collapses Matrix back to standard Notch panel size
+        n._btn_settings.click()
+        assert n._overlay_mode is None
+        n._size_anim.stop()
+        n._on_size_anim_finished()
+        assert n.width() == PEEK_W
+        assert n.height() == PEEK_H
     finally:
         ConfirmationManager.reset_state()
         win.close()
@@ -645,3 +670,39 @@ def test_collapsed_idle_label_listening_equalizer_and_speaking_text(qapp):
         notch.hide_notch()
         notch.close()
         notch.deleteLater()
+
+
+def test_screen_glow_traces_from_notch_to_bottom_center(qapp):
+    from gui.docks import ScreenGlowOverlay
+
+    glow = ScreenGlowOverlay()
+    try:
+        glow.trigger_glow(800, notch_half_w=90)
+        w = float(glow.width())
+        h = float(glow.height())
+        cx = w * 0.5
+        start_off = min(90.0, w * 0.30)
+
+        left_full = [(cx - start_off, 1.0), (1.0, 1.0), (1.0, h - 2.0), (cx, h - 2.0)]
+        right_full = [(cx + start_off, 1.0), (w - 2.0, 1.0), (w - 2.0, h - 2.0), (cx, h - 2.0)]
+        assert left_full[0] == pytest.approx((cx - start_off, 1.0))
+        assert right_full[0] == pytest.approx((cx + start_off, 1.0))
+        assert left_full[-1] == right_full[-1] == pytest.approx((cx, h - 2.0))
+
+        total_len = glow._polyline_length(left_full)
+        top_seg = glow._slice_polyline(left_full, min(20.0, total_len * 0.08))
+        assert top_seg[0] == pytest.approx((cx - start_off, 1.0))
+        assert top_seg[-1][1] == pytest.approx(1.0)
+        assert top_seg[-1][0] < cx - start_off
+        full = glow._slice_polyline(left_full, total_len)
+        assert full[-1] == pytest.approx((cx, h - 2.0))
+
+        for p in (0.25, 0.65, 1.0):
+            glow._trace_progress = p
+            glow.repaint()
+    finally:
+        glow.hide_glow()
+        glow._fade_timer.stop()
+        glow._auto_hide_timer.stop()
+        glow.close()
+        glow.deleteLater()
