@@ -842,6 +842,11 @@ class WindowControlsMixin:
     def _show_confirm_banner(self, title: str, detail: str, tier: str = "MEDIUM"):
         self._hide_confirm_banner()
 
+        if getattr(self, "_notch_active", False):
+            notch = self._ensure_notch()
+            notch.show_confirm(title, detail, tier=tier)
+            return
+
         was_min = self.isMinimized() or getattr(self, "_is_minimized_top", False)
 
         # 1. If HUD is minimized in Arc Reactor mini-mode (58px orb), restore to normal HUD
@@ -880,6 +885,8 @@ class WindowControlsMixin:
             ov.hide()
             ov.deleteLater()
             self._confirm_overlay = None
+        if getattr(self, "_notch", None) is not None and getattr(self._notch, "_proactive_mode", None) == "confirm":
+            self._notch.hide_confirm()
         if getattr(self, "_was_maximized_for_confirm", False):
             self._was_maximized_for_confirm = False
             self.showNormal()
@@ -902,6 +909,8 @@ class WindowControlsMixin:
                     ov = getattr(self, "_confirm_overlay", None)
                     if ov is not None and hasattr(ov, "set_button_confirmed"):
                         ov.set_button_confirmed(True)
+                    if getattr(self, "_notch", None) is not None and getattr(self._notch, "_proactive_mode", None) == "confirm":
+                        self._notch.set_confirm_button_confirmed(True)
                     self._log.append_log("SYS: Button confirmed. Please speak confirmation to execute.")
         except Exception as e:
             self._hide_confirm_banner()

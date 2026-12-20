@@ -295,6 +295,9 @@ class WindowPanelsMixin:
             self.activateWindow()
 
     def _show_slide_alert(self, title: str, message: str):
+        if getattr(self, "_notch_active", False):
+            self._ensure_notch().show_alert(title, message, kind="alert")
+            return
         if getattr(self, "_slide_alert", None) is None:
             self._slide_alert = SlideDownAlert(self)
         self._slide_alert.popup_alert(title, message)
@@ -357,6 +360,12 @@ class WindowPanelsMixin:
 
         if task_win is not None:
             task_win.update_task_data(job)
+            if getattr(self, "_notch_active", False):
+                self._ensure_notch().show_task_progress(job)
+                return
+        elif getattr(self, "_notch_active", False):
+            self._ensure_notch().show_task_progress(job)
+            return
         else:
             disp_id = self._on_open_display("task", job, f"TASK: {task_id}")
             task_win = self._displays.get(disp_id)
