@@ -69,14 +69,20 @@ def test_state_visual_mapping_all_session_states(state, expected_anim):
     vis = state_visual_spec(state, muted=False, accent_hex="#00d4ff", pri_dim_hex="#006680", error_hex="#ff1744")
     assert vis.anim_mode == expected_anim
     assert vis.label == state.upper()
-    if expected_anim in ("pulse", "steady", "viseme"):
+    if expected_anim in ("pulse", "steady"):
         assert vis.dot_color == "#00d4ff"
+        assert vis.notch_color == "#00d4ff"
     if state == SessionState.SPEAKING.value:
         assert vis.bar_reactive is True
+        assert vis.notch_color == "#ffd700"
+    if state == SessionState.THINKING.value:
+        assert vis.notch_color == "#38bdf8"
     if state == SessionState.ERROR.value:
         assert vis.dot_color == "#ff1744"
+        assert vis.notch_color == "#ff1744"
     if state == SessionState.SLEEPING.value:
         assert vis.dot_alpha < 0.6
+        assert vis.notch_color == "#6366f1"
 
 
 def test_state_visual_mapping_muted_overrides_state():
@@ -262,6 +268,68 @@ def test_mainwindow_customize_overlay_and_hot_reload(qapp, tmp_path, monkeypatch
         win.deleteLater()
 
 
+def test_notch_expand_hosts_hud_matrix_and_radar_reacts_to_audio(qapp, monkeypatch):
+    monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
+    win = MainWindow("")
+    try:
+        win.show()
+        win.toggle_mini_mode(True)
+        notch = win._notch
+        assert notch is not None
+        assert hasattr(notch, "_btn_expand")
+        assert not hasattr(notch, "_btn_sleep")
+        assert notch._btn_expand.text() == "EXPAND"
+
+        # 1. Expand button hosts MainWindow._drawer (same Intelligence Matrix as HUD expanded mode)
+        notch.expand()
+        notch._anim.setCurrentTime(notch._anim.duration() + 50)
+        notch._anim.stop()
+        notch._on_anim_finished()
+
+        notch._btn_expand.click()
+        qapp.processEvents()
+        assert notch._matrix_expanded is True
+        assert notch._btn_expand.text() == "COLLAPSE"
+        assert notch._matrix_host.isVisible() is True
+        assert win._drawer.isVisible() is True
+        assert win._drawer.parentWidget() is notch._matrix_host
+        assert notch.width() >= 540
+        assert notch.height() >= 440
+
+        # Drawer's own collapse button (_toggle_expanded(False)) collapses the notch matrix cleanly
+        win._toggle_expanded(False)
+        qapp.processEvents()
+        assert notch._matrix_expanded is False
+        assert notch._btn_expand.text() == "EXPAND"
+        assert win._drawer.isVisible() is False
+
+        # 2. Volume frequency radar reacts to sound levels (LISTENING) and visemes (SPEAKING)
+        win._apply_state("LISTENING")
+        notch._audio_level = 0.0
+        notch._bar_levels = [0.15] * len(notch._bar_levels)
+        notch.set_audio_level(0.75)
+        notch._on_fx_tick()
+        assert max(notch._bar_levels) > 0.40
+
+        win._apply_state("SPEAKING")
+        notch.push_visemes([(0.85, 0.92, 0.80, 0.35)], 0.02, time.time() - 0.005)
+        notch._on_fx_tick()
+        assert notch._vis_openness > 0.8
+        assert max(notch._bar_levels) > 0.45
+
+        # 3. Restore returns _drawer cleanly to MainWindow
+        notch._btn_expand.click()
+        qapp.processEvents()
+        assert notch._matrix_expanded is True
+        notch.restore_requested.emit()
+        qapp.processEvents()
+        assert win.isVisible() is True
+        assert win._main_h.indexOf(win._drawer) == 0
+    finally:
+        win.close()
+        win.deleteLater()
+
+
 # ── 4. Worker-thread boundary runtime verification ────────────────────────────
 
 
@@ -306,6 +374,68 @@ def test_worker_thread_facade_calls_mutate_notch_on_main_thread(qapp, monkeypatc
         assert notch._state == "SPEAKING"
         assert "Working from background thread" in notch._transcript
         assert notch._proactive_mode == "alert"
+    finally:
+        win.close()
+        win.deleteLater()
+
+
+def test_notch_expand_hosts_hud_matrix_and_radar_reacts_to_audio(qapp, monkeypatch):
+    monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
+    win = MainWindow("")
+    try:
+        win.show()
+        win.toggle_mini_mode(True)
+        notch = win._notch
+        assert notch is not None
+        assert hasattr(notch, "_btn_expand")
+        assert not hasattr(notch, "_btn_sleep")
+        assert notch._btn_expand.text() == "EXPAND"
+
+        # 1. Expand button hosts MainWindow._drawer (same Intelligence Matrix as HUD expanded mode)
+        notch.expand()
+        notch._anim.setCurrentTime(notch._anim.duration() + 50)
+        notch._anim.stop()
+        notch._on_anim_finished()
+
+        notch._btn_expand.click()
+        qapp.processEvents()
+        assert notch._matrix_expanded is True
+        assert notch._btn_expand.text() == "COLLAPSE"
+        assert notch._matrix_host.isVisible() is True
+        assert win._drawer.isVisible() is True
+        assert win._drawer.parentWidget() is notch._matrix_host
+        assert notch.width() >= 540
+        assert notch.height() >= 440
+
+        # Drawer's own collapse button (_toggle_expanded(False)) collapses the notch matrix cleanly
+        win._toggle_expanded(False)
+        qapp.processEvents()
+        assert notch._matrix_expanded is False
+        assert notch._btn_expand.text() == "EXPAND"
+        assert win._drawer.isVisible() is False
+
+        # 2. Volume frequency radar reacts to sound levels (LISTENING) and visemes (SPEAKING)
+        win._apply_state("LISTENING")
+        notch._audio_level = 0.0
+        notch._bar_levels = [0.15] * len(notch._bar_levels)
+        notch.set_audio_level(0.75)
+        notch._on_fx_tick()
+        assert max(notch._bar_levels) > 0.40
+
+        win._apply_state("SPEAKING")
+        notch.push_visemes([(0.85, 0.92, 0.80, 0.35)], 0.02, time.time() - 0.005)
+        notch._on_fx_tick()
+        assert notch._vis_openness > 0.8
+        assert max(notch._bar_levels) > 0.45
+
+        # 3. Restore returns _drawer cleanly to MainWindow
+        notch._btn_expand.click()
+        qapp.processEvents()
+        assert notch._matrix_expanded is True
+        notch.restore_requested.emit()
+        qapp.processEvents()
+        assert win.isVisible() is True
+        assert win._main_h.indexOf(win._drawer) == 0
     finally:
         win.close()
         win.deleteLater()

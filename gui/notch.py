@@ -33,6 +33,7 @@ from PyQt6.QtGui import (
     QColor,
     QCursor,
     QFont,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -57,6 +58,8 @@ COLLAPSED_H = 30
 PEEK_W = 380
 PEEK_H = 110
 CONFIRM_H = 132
+EXPANDED_DEFAULT_W = 860
+EXPANDED_DEFAULT_H = 540
 ISLAND_TOP_GAP = 6
 
 EXPAND_ANIM_MS = 250
@@ -85,6 +88,7 @@ _QUNS_PRESENTATION_MODE = 4
 class StateVisual:
     state: str
     label: str
+    notch_color: str
     dot_color: str
     bar_color: str
     anim_mode: str  # "pulse" | "shimmer" | "steady" | "viseme" | "dim" | "error" | "idle"
@@ -109,6 +113,7 @@ def state_visual_spec(
         return StateVisual(
             state="MUTED",
             label="MUTED",
+            notch_color="#8a8a8a",
             dot_color="#8a8a8a",
             bar_color="#6e6e6e",
             anim_mode="dim",
@@ -120,6 +125,7 @@ def state_visual_spec(
         return StateVisual(
             state="LISTENING",
             label="LISTENING",
+            notch_color=accent,
             dot_color=accent,
             bar_color=accent,
             anim_mode="pulse",
@@ -131,8 +137,9 @@ def state_visual_spec(
         return StateVisual(
             state=st,
             label=st,
+            notch_color="#38bdf8",
             dot_color="#38bdf8",
-            bar_color=accent,
+            bar_color="#7dd3fc",
             anim_mode="shimmer",
             dot_alpha=1.0,
             bar_reactive=False,
@@ -142,6 +149,7 @@ def state_visual_spec(
         return StateVisual(
             state=st,
             label=st,
+            notch_color=accent,
             dot_color=accent,
             bar_color=accent,
             anim_mode="steady",
@@ -153,8 +161,9 @@ def state_visual_spec(
         return StateVisual(
             state="SPEAKING",
             label="SPEAKING",
-            dot_color=accent,
-            bar_color=accent,
+            notch_color="#ffd700",
+            dot_color="#ffd700",
+            bar_color="#ffd700",
             anim_mode="viseme",
             dot_alpha=1.0,
             bar_reactive=True,
@@ -164,10 +173,11 @@ def state_visual_spec(
         return StateVisual(
             state="SLEEPING",
             label="SLEEPING",
-            dot_color=dim,
-            bar_color=dim,
+            notch_color="#6366f1",
+            dot_color="#6366f1",
+            bar_color="#4f46e5",
             anim_mode="dim",
-            dot_alpha=0.40,
+            dot_alpha=0.45,
             bar_reactive=False,
         )
 
@@ -175,6 +185,7 @@ def state_visual_spec(
         return StateVisual(
             state=st,
             label=st,
+            notch_color=err,
             dot_color=err,
             bar_color=err,
             anim_mode="error",
@@ -186,6 +197,7 @@ def state_visual_spec(
     return StateVisual(
         state=st if st in ("IDLE", "STANDBY", "RECONNECTING") else "IDLE",
         label=st if st in ("IDLE", "STANDBY", "RECONNECTING") else "IDLE",
+        notch_color=dim,
         dot_color=accent,
         bar_color=dim,
         anim_mode="idle",
@@ -200,15 +212,17 @@ def compute_notch_geometry(
     scale: float = 1.0,
     style: str = "notch",
     expanded_h: Optional[int] = None,
+    expanded_w: Optional[int] = None,
 ) -> Tuple[int, int, int, int]:
     """Pure geometry calculator returning (x, y, w, h) for the notch/island.
 
     Args:
         screen_rect: (left, top, width, height) of target monitor.
-        progress: 0.0 (collapsed) to 1.0 (expanded peek); OutBack may overshoot >1.0 slightly.
+        progress: 0.0 (collapsed) to 1.0 (expanded peek/matrix); OutBack may overshoot >1.0 slightly.
         scale: UI scale factor (>0).
         style: "notch" (top-attached, 0 gap) or "island" (floating, 6 px * scale gap).
         expanded_h: Optional expanded base height (defaults to PEEK_H=110).
+        expanded_w: Optional expanded base width (defaults to PEEK_W=380).
     """
     sx, sy, sw, _sh = screen_rect
     sc = max(0.5, float(scale or 1.0))
@@ -219,7 +233,7 @@ def compute_notch_geometry(
 
     cw = round(COLLAPSED_W * sc)
     ch = round(COLLAPSED_H * sc)
-    pw = round(PEEK_W * sc)
+    pw = round((expanded_w if expanded_w is not None else PEEK_W) * sc)
     ph = round((expanded_h if expanded_h is not None else PEEK_H) * sc)
 
     w = max(round(120 * sc), round(cw + (pw - cw) * t))
@@ -282,6 +296,7 @@ class NotchWidget(QWidget):
 
     restore_requested = pyqtSignal()
     mute_toggled = pyqtSignal()
+    expand_toggled = pyqtSignal(bool)
     sleep_wake_requested = pyqtSignal()
     stop_requested = pyqtSignal()
     confirm_answered = pyqtSignal(bool)
@@ -317,6 +332,7 @@ class NotchWidget(QWidget):
         self._transcript = ""
         self._progress = 0.0
         self._expanded_target = False
+        self._matrix_expanded = False
         self._hidden_for_fullscreen = False
         self._notch_active = False
 
@@ -330,11 +346,15 @@ class NotchWidget(QWidget):
         self._confirm_remaining = 60
         self._confirm_button_done = False
 
-        # Audio & viseme state for collapsed/peek mini bars
+        # Audio & viseme state for volume frequency radar
         self._audio_level = 0.0
         self._visemes = None  # (frames, t0, hop)
         self._vis_openness = 0.0
-        self._bar_levels = [0.15] * 5
+        self._vis_form = 0.0
+        self._vis_tilt = 0.0
+        self._radar_phase = 0.0
+        self._wave = [0.0] * 12
+        self._bar_levels = [0.15] * 12
 
         # Single spring animation (0 -> 1)
         self._anim = QVariantAnimation(self)
@@ -431,7 +451,7 @@ class NotchWidget(QWidget):
         self._body_lbl.setWordWrap(True)
         self._body_lbl.setMaximumHeight(round(40 * sc))
         self._body_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        root_lay.addWidget(self._body_lbl, stretch=1)
+        root_lay.addWidget(self._body_lbl, stretch=0)
 
         # Bottom row 1: Standard Peek Controls
         self._controls_row = QWidget(self._content_root)
@@ -456,8 +476,8 @@ class NotchWidget(QWidget):
         self._btn_mute = _mk_btn("MIC", "Mute / Unmute microphone", "circle-microphone")
         self._btn_mute.clicked.connect(self.mute_toggled.emit)
 
-        self._btn_sleep = _mk_btn("SLEEP", "Sleep / Wake assistant")
-        self._btn_sleep.clicked.connect(self.sleep_wake_requested.emit)
+        self._btn_expand = _mk_btn("EXPAND", "Expand JARVIS Intelligence Matrix", "angle-small-down")
+        self._btn_expand.clicked.connect(self.toggle_matrix_expanded)
 
         self._btn_stop = _mk_btn("STOP", "Stop / Interrupt")
         self._btn_stop.clicked.connect(self.stop_requested.emit)
@@ -466,6 +486,15 @@ class NotchWidget(QWidget):
         self._btn_open.clicked.connect(self.restore_requested.emit)
 
         root_lay.addWidget(self._controls_row)
+
+        # Matrix host container (populated when EXPAND is clicked)
+        self._matrix_host = QWidget(self._content_root)
+        self._matrix_host.setStyleSheet("background: transparent;")
+        self._matrix_layout = QVBoxLayout(self._matrix_host)
+        self._matrix_layout.setContentsMargins(0, round(4 * sc), 0, 0)
+        self._matrix_layout.setSpacing(0)
+        self._matrix_host.hide()
+        root_lay.addWidget(self._matrix_host, stretch=1)
 
         # Bottom row 2: Confirm Controls (shown ONLY during pending confirmation)
         self._confirm_row = QWidget(self._content_root)
@@ -496,13 +525,26 @@ class NotchWidget(QWidget):
         self._restyle_buttons()
 
     def _restyle_buttons(self) -> None:
+        vis = state_visual_spec(self._state, muted=self._muted)
+        st_col = vis.notch_color
         base_btn = (
             f"QPushButton {{ background: rgba(255, 255, 255, 0.06); color: {C.TEXT}; "
             f"border: 1px solid {C.BORDER_B}; border-radius: 5px; padding: 2px 7px; }}"
-            f"QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; color: #ffffff; }}"
+            f"QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {st_col}; color: #ffffff; }}"
         )
-        for btn in (self._btn_sleep, self._btn_open):
-            btn.setStyleSheet(base_btn)
+        self._btn_open.setStyleSheet(base_btn)
+
+        if self._matrix_expanded:
+            self._btn_expand.setText("COLLAPSE")
+            self._btn_expand.setIcon(get_uicon("angle-small-up", color=st_col, size=max(10, round(11 * self._scale))))
+            self._btn_expand.setStyleSheet(
+                f"QPushButton {{ background: {C.PRI_GHO}; color: #ffffff; "
+                f"border: 1px solid {st_col}; border-radius: 5px; padding: 2px 7px; }}"
+            )
+        else:
+            self._btn_expand.setText("EXPAND")
+            self._btn_expand.setIcon(get_uicon("angle-small-down", color=st_col, size=max(10, round(11 * self._scale))))
+            self._btn_expand.setStyleSheet(base_btn)
 
         self._btn_stop.setStyleSheet(
             f"QPushButton {{ background: rgba(255, 23, 68, 0.14); color: {C.MUTED_C}; "
@@ -519,10 +561,8 @@ class NotchWidget(QWidget):
             )
         else:
             self._btn_mute.setText("MIC")
-            self._btn_mute.setIcon(get_uicon("circle-microphone", color=C.PRI, size=max(10, round(11 * self._scale))))
+            self._btn_mute.setIcon(get_uicon("circle-microphone", color=st_col, size=max(10, round(11 * self._scale))))
             self._btn_mute.setStyleSheet(base_btn)
-
-        self._btn_sleep.setText("WAKE" if not self._awake or self._state == "SLEEPING" else "SLEEP")
 
         border_col = "#ff3344" if "HIGH" in self._confirm_tier else C.ACC
         self._btn_confirm.setStyleSheet(
@@ -606,13 +646,21 @@ class NotchWidget(QWidget):
         else:
             srect = (0, 0, 1920, 1080)
 
-        exp_h = CONFIRM_H if self._proactive_mode == "confirm" else PEEK_H
+        if self._matrix_expanded:
+            sw_l = srect[2] / self._scale
+            sh_l = srect[3] / self._scale
+            exp_w = min(EXPANDED_DEFAULT_W, max(540, round(sw_l - 48)))
+            exp_h = min(EXPANDED_DEFAULT_H, max(440, round(sh_l - 60)))
+        else:
+            exp_w = None
+            exp_h = CONFIRM_H if self._proactive_mode == "confirm" else PEEK_H
         x, y, w, h = compute_notch_geometry(
             srect,
             self._progress,
             scale=self._scale,
             style=self._style,
             expanded_h=exp_h,
+            expanded_w=exp_w,
         )
         self.setGeometry(x, y, w, h)
         if hasattr(self, "_content_root"):
@@ -643,6 +691,8 @@ class NotchWidget(QWidget):
         self._fs_timer.start()
 
     def hide_notch(self) -> None:
+        if self._matrix_expanded:
+            self.set_matrix_expanded(False, animate=False)
         self._notch_active = False
         self._pinned_screen = None
         self._hidden_for_fullscreen = False
@@ -679,9 +729,61 @@ class NotchWidget(QWidget):
         self._anim.setEndValue(1.0)
         self._anim.start()
 
-    def collapse(self, force: bool = False) -> None:
-        if not force and self._proactive_mode == "confirm":
+    def toggle_matrix_expanded(self) -> None:
+        self.set_matrix_expanded(not self._matrix_expanded)
+
+    def set_matrix_expanded(self, expanded: bool, animate: bool = True) -> None:
+        want = bool(expanded)
+        if want == self._matrix_expanded:
             return
+        self._leave_timer.stop()
+        self._proactive_timer.stop()
+        self._matrix_expanded = want
+
+        if want:
+            self._proactive_mode = None
+            if hasattr(self, "_body_lbl"):
+                self._body_lbl.hide()
+            if hasattr(self, "_matrix_host"):
+                self._matrix_host.show()
+            if self._main_win is not None and hasattr(self._main_win, "attach_drawer_to_notch"):
+                self._main_win.attach_drawer_to_notch(self._matrix_layout)
+            self._expanded_target = True
+            self._progress = 1.0
+            self._sync_peek_visibility()
+            self._restyle_buttons()
+            self._apply_geometry()
+            self.expand_toggled.emit(True)
+            self.update()
+        else:
+            if hasattr(self, "_matrix_host"):
+                self._matrix_host.hide()
+            if hasattr(self, "_body_lbl"):
+                self._body_lbl.show()
+            if self._main_win is not None and hasattr(self._main_win, "restore_drawer_to_window"):
+                self._main_win.restore_drawer_to_window()
+            self._restyle_buttons()
+            self.expand_toggled.emit(False)
+            self._apply_geometry()
+            if not animate:
+                self._progress = 0.0
+                self._expanded_target = False
+                self._apply_geometry()
+                self._sync_peek_visibility()
+            else:
+                try:
+                    hovered = self.rect().contains(self.mapFromGlobal(QCursor.pos()))
+                except Exception:
+                    hovered = False
+                if not hovered:
+                    self.collapse(force=True)
+            self.update()
+
+    def collapse(self, force: bool = False) -> None:
+        if not force and (self._proactive_mode == "confirm" or self._matrix_expanded):
+            return
+        if force and self._matrix_expanded:
+            self.set_matrix_expanded(False, animate=False)
         self._leave_timer.stop()
         if not self._expanded_target and self._progress <= 0.01:
             return
@@ -715,12 +817,12 @@ class NotchWidget(QWidget):
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
-        if self._proactive_mode != "confirm":
+        if self._proactive_mode != "confirm" and not self._matrix_expanded:
             self._leave_timer.start()
         super().leaveEvent(event)
 
     def _on_leave_timeout(self) -> None:
-        if self._proactive_mode == "confirm":
+        if self._proactive_mode == "confirm" or self._matrix_expanded:
             return
         try:
             pos = self.mapFromGlobal(QCursor.pos())
@@ -735,8 +837,8 @@ class NotchWidget(QWidget):
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             child = self.childAt(event.position().toPoint())
-            # Clicking empty notch surface (not a button, not confirm mode) restores full HUD
-            if not isinstance(child, QPushButton) and self._proactive_mode != "confirm":
+            # Clicking empty notch surface (not a button, not confirm/matrix mode) restores full HUD
+            if child is None and self._proactive_mode != "confirm" and not self._matrix_expanded:
                 self.restore_requested.emit()
                 event.accept()
                 return
@@ -779,17 +881,25 @@ class NotchWidget(QWidget):
 
     def set_audio_level(self, level: float) -> None:
         try:
-            lv = max(0.0, min(1.0, float(level)))
+            raw = max(0.0, min(1.0, float(level)))
+            # Perceptual compression so normal speech visibly drives the radar
+            lv = min(1.0, (raw ** 0.72) * 1.55) if raw > 0.0 else 0.0
         except (TypeError, ValueError):
             lv = 0.0
         if lv > self._audio_level:
             self._audio_level = lv
+        if lv > 0.01:
+            self._wave = self._wave[1:] + [lv]
+            if self._notch_active and not self._fx_timer.isActive():
+                self._fx_timer.start()
 
     def push_visemes(self, frames, hop: float, at: float) -> None:
         try:
             if not frames:
                 return
             self._visemes = (list(frames), max(1e-3, float(hop)), float(at))
+            if self._notch_active and not self._fx_timer.isActive():
+                self._fx_timer.start()
         except Exception:
             pass
 
@@ -886,7 +996,7 @@ class NotchWidget(QWidget):
             self._state_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         else:
             self._state_lbl.setText(vis.label)
-            self._state_lbl.setStyleSheet(f"color: {vis.dot_color}; background: transparent;")
+            self._state_lbl.setStyleSheet(f"color: {vis.notch_color}; background: transparent;")
         self._restyle_buttons()
 
     def _refresh_body_text(self) -> None:
@@ -917,7 +1027,8 @@ class NotchWidget(QWidget):
             self._fx_timer.stop()
             return
         vis = state_visual_spec(self._state, muted=self._muted)
-        if vis.anim_mode in ("pulse", "shimmer", "viseme", "error"):
+        has_audio = self._audio_level > 0.01 or self._visemes is not None
+        if vis.anim_mode in ("pulse", "shimmer", "viseme", "error") or has_audio:
             if not self._fx_timer.isActive():
                 self._fx_timer.start()
         else:
@@ -925,41 +1036,75 @@ class NotchWidget(QWidget):
 
     def _on_fx_tick(self) -> None:
         now = time.time()
-        # Sample viseme openness if speaking
+        # Sample viseme energy, openness, formant, tilt if speaking
         sched = self._visemes
         if sched is not None:
             frames, t0, hop = sched
             idx = int((now - t0) / hop)
             if 0 <= idx < len(frames):
                 f = frames[idx]
-                if isinstance(f, (tuple, list)) and len(f) >= 2:
-                    self._vis_openness = max(0.0, min(1.0, float(f[1])))
-                    self._audio_level = max(self._audio_level, float(f[0]))
+                if isinstance(f, (tuple, list)):
+                    energy = max(0.0, min(1.0, float(f[0]))) if len(f) >= 1 else 0.0
+                    openness = max(0.0, min(1.0, float(f[1]))) if len(f) >= 2 else energy
+                    form = max(0.0, min(1.0, float(f[2]))) if len(f) >= 3 else 0.5
+                    tilt = max(-1.0, min(1.0, float(f[3]))) if len(f) >= 4 else 0.0
+                    self._vis_openness = openness
+                    self._vis_form = form
+                    self._vis_tilt = tilt
+                    if energy > self._audio_level:
+                        self._audio_level = energy
                 elif isinstance(f, (int, float)):
                     self._vis_openness = max(0.0, min(1.0, float(f)))
             elif idx >= len(frames):
                 self._visemes = None
                 self._vis_openness = 0.0
+                self._vis_form = 0.0
+                self._vis_tilt = 0.0
 
-        self._audio_level *= 0.85
+        self._audio_level *= 0.84
+        self._radar_phase = (self._radar_phase + 0.24) % (2.0 * math.pi)
         vis = state_visual_spec(self._state, muted=self._muted)
         n = len(self._bar_levels)
+        sound_drive = max(self._audio_level, self._vis_openness)
+
+        if self._audio_level > 0.01:
+            self._wave = self._wave[1:] + [sound_drive]
+        else:
+            self._wave = self._wave[1:] + [0.0]
+
         for i in range(n):
-            if vis.anim_mode == "viseme":
-                drive = max(self._vis_openness, self._audio_level)
-                wave = 0.55 + 0.45 * math.sin(now * 14.0 + i * 1.15)
-                target = 0.18 + 0.82 * drive * wave
+            u = i / max(1, n - 1)  # 0=low freq, 0.5=mid, 1=high freq
+            if self._muted or vis.anim_mode == "dim":
+                target = 0.14
+            elif vis.anim_mode == "viseme" or self._visemes is not None:
+                # Spectral balance from viseme openness (low-mid), form (mid), tilt (high-low)
+                band_tilt = 1.0 + 0.45 * self._vis_tilt * (u - 0.5) * 2.0
+                formant_bell = 0.65 + 0.55 * self._vis_form * math.exp(-((u - 0.5) ** 2) / 0.12)
+                ripple = 0.65 + 0.35 * math.sin(now * 16.0 + i * 1.1)
+                target = 0.15 + 0.85 * min(1.0, sound_drive * band_tilt * formant_bell) * ripple
+            elif sound_drive > 0.015:
+                # Reactive audio volume/frequency radar for mic speech or live audio
+                hist_val = self._wave[(i * len(self._wave)) // n]
+                bell = 1.0 - 0.30 * abs(u - 0.5)
+                harmonic = 0.62 + 0.38 * abs(math.sin(now * 13.0 + i * 0.95))
+                target = 0.16 + 0.84 * min(1.0, max(sound_drive, hist_val) * bell * 1.15) * harmonic
             elif vis.anim_mode == "pulse":
-                wave = 0.45 + 0.55 * math.sin(now * 6.0 + i * 0.9)
-                target = 0.18 + 0.65 * max(0.18, self._audio_level) * wave
+                wave = 0.45 + 0.55 * math.sin(now * 4.5 + i * 0.75)
+                target = 0.16 + 0.24 * wave
             elif vis.anim_mode == "shimmer":
-                target = 0.20 + 0.65 * (0.5 + 0.5 * math.sin(now * 7.5 - i * 0.95))
+                target = 0.18 + 0.62 * (0.5 + 0.5 * math.sin(now * 7.5 - i * 0.85))
+            elif vis.anim_mode == "error":
+                target = 0.62 if (i + int(now * 6)) % 2 == 0 else 0.22
+            elif vis.anim_mode == "steady":
+                target = 0.38
             else:
-                target = 0.25
-            self._bar_levels[i] += (target - self._bar_levels[i]) * 0.45
+                target = 0.16
+            self._bar_levels[i] += (target - self._bar_levels[i]) * 0.52
 
         if self.isVisible():
             self.update()
+        if vis.anim_mode in ("dim", "idle", "steady") and self._audio_level < 0.01 and self._visemes is None:
+            self._fx_timer.stop()
 
     def _check_fullscreen(self) -> None:
         if not self._notch_active:
@@ -1012,14 +1157,41 @@ class NotchWidget(QWidget):
         try:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             path = self._build_shape_path(w, h)
-
-            bg_col = qcol(C.BG, 242)
-            border_col = qcol(C.PRI if self._progress > 0.2 else C.BORDER_B, 200)
+            vis = state_visual_spec(self._state, muted=self._muted)
+            state_col = QColor(vis.notch_color)
             if self._proactive_mode == "confirm":
-                border_col = QColor("#ff3344") if "HIGH" in self._confirm_tier else qcol(C.ACC, 235)
+                state_col = QColor("#ff3344") if "HIGH" in self._confirm_tier else qcol(C.ACC)
 
-            p.setBrush(bg_col)
-            p.setPen(QPen(border_col, 1.25))
+            # State-tinted dark glass gradient so notch color visibly shifts with state
+            base_bg = qcol(C.BG, 244)
+            tint_top = QColor(
+                min(255, int(base_bg.red() * 0.78 + state_col.red() * 0.22)),
+                min(255, int(base_bg.green() * 0.78 + state_col.green() * 0.22)),
+                min(255, int(base_bg.blue() * 0.78 + state_col.blue() * 0.22)),
+                244,
+            )
+            tint_bot = QColor(
+                min(255, int(base_bg.red() * 0.90 + state_col.red() * 0.10)),
+                min(255, int(base_bg.green() * 0.90 + state_col.green() * 0.10)),
+                min(255, int(base_bg.blue() * 0.90 + state_col.blue() * 0.10)),
+                244,
+            )
+            grad = QLinearGradient(0.0, 0.0, 0.0, h)
+            grad.setColorAt(0.0, tint_top)
+            grad.setColorAt(1.0, tint_bot)
+
+            p.setBrush(grad)
+            border_alpha = int(235 if (self._progress > 0.2 or vis.anim_mode not in ("dim", "idle")) else 165)
+            border_col = QColor(state_col)
+            border_col.setAlpha(border_alpha)
+            p.setPen(QPen(border_col, 1.5))
+            p.drawPath(path)
+
+            # Soft inner state glow
+            glow_col = QColor(state_col)
+            glow_col.setAlpha(45)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(glow_col, 3.0))
             p.drawPath(path)
 
             self._paint_dot_and_bars(p, w, h)
@@ -1031,11 +1203,12 @@ class NotchWidget(QWidget):
         sc = self._scale
         vis = state_visual_spec(self._state, muted=self._muted)
         now = time.time()
+        sound_drive = max(self._audio_level, self._vis_openness)
 
-        # Dot geometry
+        # Dot / Radar core geometry
         ear_pad = (10.0 * sc) if self._style == "notch" else (6.0 * sc)
         if self._progress < 0.55:
-            dot_x = ear_pad + 12.0 * sc
+            dot_x = ear_pad + 13.0 * sc
             dot_y = h * 0.5
         else:
             dot_x = ear_pad + 11.0 * sc
@@ -1043,25 +1216,45 @@ class NotchWidget(QWidget):
 
         dot_col = QColor(vis.dot_color)
         alpha = vis.dot_alpha
-        dot_r = 4.0 * sc
+        dot_r = (3.8 + 1.4 * sound_drive) * sc
 
         if vis.anim_mode == "pulse":
             pulse = 0.5 + 0.5 * math.sin(now * 4.5)
-            alpha = 0.55 + 0.45 * pulse
-            dot_r = (3.6 + 1.1 * pulse) * sc
+            alpha = 0.60 + 0.40 * pulse
+            dot_r = (3.5 + 1.0 * pulse + 1.6 * sound_drive) * sc
         elif vis.anim_mode == "shimmer":
             shimmer = 0.5 + 0.5 * math.sin(now * 7.0)
-            dot_col = QColor("#38bdf8") if shimmer > 0.45 else qcol(C.PRI)
-            alpha = 0.70 + 0.30 * shimmer
+            dot_col = QColor("#7dd3fc") if shimmer > 0.45 else QColor(vis.notch_color)
+            alpha = 0.72 + 0.28 * shimmer
         elif vis.anim_mode == "error":
             alpha = 1.0 if int(now * 4) % 2 == 0 else 0.55
 
+        # Audio-reactive concentric radar ring around the dot
+        radar_r = (6.5 + 4.5 * sound_drive) * sc
+        radar_col = QColor(dot_col)
+        radar_col.setAlpha(int((75 + 140 * sound_drive) * alpha))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(radar_col, 1.15 * sc))
+        p.drawEllipse(QPointF(dot_x, dot_y), radar_r, radar_r)
+
+        if vis.anim_mode in ("pulse", "shimmer", "viseme") or sound_drive > 0.03:
+            sweep_col = QColor(dot_col)
+            sweep_col.setAlpha(int(210 * alpha))
+            p.setPen(QPen(sweep_col, 1.6 * sc, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            arc_r = radar_r + 1.6 * sc
+            start_deg = math.degrees(self._radar_phase)
+            p.drawArc(
+                QRectF(dot_x - arc_r, dot_y - arc_r, arc_r * 2.0, arc_r * 2.0),
+                int(start_deg * 16),
+                int(110 * 16),
+            )
+
         # Soft halo
         halo = QColor(dot_col)
-        halo.setAlpha(int(90 * alpha))
+        halo.setAlpha(int(95 * alpha))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(halo)
-        p.drawEllipse(QPointF(dot_x, dot_y), dot_r * 1.7, dot_r * 1.7)
+        p.drawEllipse(QPointF(dot_x, dot_y), dot_r * 1.6, dot_r * 1.6)
 
         # Core dot
         core = QColor(dot_col)
@@ -1070,40 +1263,42 @@ class NotchWidget(QWidget):
         p.drawEllipse(QPointF(dot_x, dot_y), dot_r, dot_r)
 
         # Collapsed mini label (centered) when collapsed
+        n_bars = 8 if self._progress < 0.45 else len(self._bar_levels)
+        bar_w = (2.1 if self._progress < 0.45 else 2.2) * sc
+        bar_gap = (1.8 if self._progress < 0.45 else 2.0) * sc
+        total_bw = n_bars * bar_w + (n_bars - 1) * bar_gap
+
         if self._progress < 0.45:
             lbl_col = qcol(C.TEXT if not self._muted else "#8a8a8a", int(220 * (1.0 - self._progress / 0.45)))
             p.setPen(lbl_col)
-            p.setFont(keena_font(max(6, round(7.2 * sc)), True, 1.2))
+            p.setFont(keena_font(max(6, round(7.0 * sc)), True, 1.1))
             p.drawText(
-                QRectF(dot_x + 10.0 * sc, 0.0, w - (dot_x + 10.0 * sc) - (ear_pad + 34.0 * sc), h),
+                QRectF(dot_x + 11.0 * sc, 0.0, w - (dot_x + 11.0 * sc) - (ear_pad + total_bw + 14.0 * sc), h),
                 Qt.AlignmentFlag.AlignCenter,
                 self._assistant_name[:10],
             )
 
-        # Mini equalizer bars on the right
+        # Volume Frequency Radar bars on the right
         bar_col = QColor(vis.bar_color)
-        bar_col.setAlpha(int(235 * (0.45 if vis.anim_mode == "dim" else 1.0)))
+        bar_col.setAlpha(int(240 * (0.45 if vis.anim_mode == "dim" else 1.0)))
         p.setBrush(bar_col)
         p.setPen(Qt.PenStyle.NoPen)
 
-        bar_w = 2.4 * sc
-        bar_gap = 2.2 * sc
-        n_bars = len(self._bar_levels)
-        total_bw = n_bars * bar_w + (n_bars - 1) * bar_gap
         right_edge = w - ear_pad - 10.0 * sc
         bx0 = right_edge - total_bw
         center_y = h * 0.5 if self._progress < 0.55 else 17.0 * sc
-        max_bh = 14.0 * sc
+        max_bh = (16.0 if self._progress < 0.55 else 18.0) * sc
 
-        for i, lv in enumerate(self._bar_levels):
-            if vis.anim_mode in ("dim", "idle"):
-                frac = 0.20
-            elif vis.anim_mode == "steady":
-                frac = 0.42
-            elif vis.anim_mode == "error":
-                frac = 0.55 if i % 2 == 0 else 0.25
+        for i in range(n_bars):
+            lv = self._bar_levels[i % len(self._bar_levels)]
+            if self._muted or vis.anim_mode == "dim":
+                frac = 0.14
+            elif vis.anim_mode == "idle" and sound_drive <= 0.015:
+                frac = 0.16
+            elif vis.anim_mode == "steady" and sound_drive <= 0.015:
+                frac = 0.36
             else:
-                frac = max(0.18, min(1.0, float(lv)))
+                frac = max(0.16, min(1.0, float(lv)))
             bh = max(3.0 * sc, max_bh * frac)
             bx = bx0 + i * (bar_w + bar_gap)
             by = center_y - bh * 0.5
