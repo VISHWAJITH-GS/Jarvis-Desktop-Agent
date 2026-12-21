@@ -76,12 +76,12 @@ SETTINGS_EXPANDED_W = 720
 SETTINGS_EXPANDED_H = 420
 CONFIRM_H = 160
 
-EXPAND_ANIM_MS = 320
-COLLAPSE_ANIM_MS = 280
-WIDTH_ANIM_MS = 240
-COLOR_ANIM_MS = 240
-PULSE_ANIM_MS = 420
-TAB_SLIDE_MS = 150
+EXPAND_ANIM_MS = 230
+COLLAPSE_ANIM_MS = 200
+WIDTH_ANIM_MS = 200
+COLOR_ANIM_MS = 200
+PULSE_ANIM_MS = 340
+TAB_SLIDE_MS = 120
 LEAVE_DEBOUNCE_MS = 400
 PROACTIVE_IDLE_MS = 4000
 
@@ -246,7 +246,9 @@ def compute_notch_geometry(
     return (x, y, w, h)
 
 
-def _apply_win32_window_policies(hwnd: int, allow_activate: bool = False) -> None:
+def _apply_win32_window_policies(
+    hwnd: int, allow_activate: bool = False, set_affinity: bool = True
+) -> None:
     """Apply WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW and WDA_EXCLUDEFROMCAPTURE on Windows."""
     if sys.platform != "win32" or not hwnd:
         return
@@ -265,12 +267,13 @@ def _apply_win32_window_policies(hwnd: int, allow_activate: bool = False) -> Non
             set_long(hwnd, _GWL_EXSTYLE, desired)
     except Exception:
         pass
-    try:
-        import ctypes
+    if set_affinity:
+        try:
+            import ctypes
 
-        ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, _WDA_EXCLUDEFROMCAPTURE)
-    except Exception:
-        pass
+            ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, _WDA_EXCLUDEFROMCAPTURE)
+        except Exception:
+            pass
 
 
 # ── Notch Widget ─────────────────────────────────────────────────────────────
@@ -439,9 +442,13 @@ class NotchWidget(QWidget):
         self._pulse_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._pulse_anim.valueChanged.connect(self._on_pulse_anim_value)
 
-        # Horizontal slide animation for tab switches (~150ms)
+        # Horizontal slide animation for tab switches (~120ms)
         self._slide_anim: Optional[QPropertyAnimation] = None
         self._slide_fade: Optional[QVariantAnimation] = None
+        self._slide_target: Optional[QWidget] = None
+        self._path_cache: dict[tuple, tuple[QPainterPath, Optional[QPainterPath], Optional[QPainterPath]]] = {}
+        self._cached_srect: Optional[Tuple[int, int, int, int]] = None
+        self._affinity_hwnd: int = 0
 
         # Leave debounce & proactive 4s idle
         self._leave_timer = QTimer(self)
@@ -474,9 +481,9 @@ class NotchWidget(QWidget):
         self._focus_done_timer.setSingleShot(True)
         self._focus_done_timer.timeout.connect(self._check_focus_completion)
 
-        # FX animation timer (60fps when pulsing/shimmering/speaking)
+        # FX animation timer (~30fps calm pulse/shimmer, ~50fps active bars)
         self._fx_timer = QTimer(self)
-        self._fx_timer.setInterval(16)
+        self._fx_timer.setInterval(33)
         self._fx_timer.timeout.connect(self._on_fx_tick)
 
         # Lightweight header refresh timer ONLY when panel is open
@@ -862,34 +869,20 @@ class NotchWidget(QWidget):
     def _run_tab_slide(self, target_w: QWidget, direction: int) -> None:
         if self._slide_anim is not None:
             self._slide_anim.stop()
-        if self._slide_fade is not None:
-            self._slide_fade.stop()
+        if self._slide_target is not None and self._slide_target is not target_w:
+            try:
+                self._slide_target.move(0, 0)
+            except RuntimeError:
+                pass
+        self._slide_target = target_w
 
-        dx = round(26 * self._scale) * direction
-        end_pos = QPoint(0, 0)
-        start_pos = QPoint(dx, 0)
-
+        dx = round(24 * self._scale) * direction
         self._slide_anim = QPropertyAnimation(target_w, b"pos", self)
         self._slide_anim.setDuration(TAB_SLIDE_MS)
         self._slide_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._slide_anim.setStartValue(start_pos)
-        self._slide_anim.setEndValue(end_pos)
+        self._slide_anim.setStartValue(QPoint(dx, 0))
+        self._slide_anim.setEndValue(QPoint(0, 0))
         self._slide_anim.start()
-
-        eff = target_w.graphicsEffect()
-        if not isinstance(eff, QGraphicsOpacityEffect):
-            eff = QGraphicsOpacityEffect(target_w)
-            target_w.setGraphicsEffect(eff)
-        eff.setOpacity(0.15)
-        self._slide_fade = QVariantAnimation(self)
-        self._slide_fade.setDuration(TAB_SLIDE_MS)
-        self._slide_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._slide_fade.setStartValue(0.15)
-        self._slide_fade.setEndValue(1.0)
-        self._slide_fade.valueChanged.connect(lambda v, e=eff: e.setOpacity(float(v)))
-        self._slide_fade.finished.connect(lambda e=eff: e.setEnabled(False))
-        eff.setEnabled(True)
-        self._slide_fade.start()
 
     def _step_page(self, delta: int) -> None:
         if self._proactive_mode is not None or self._overlay_mode is not None or len(self._visible_pages) <= 1:
@@ -1127,9 +1120,12 @@ class NotchWidget(QWidget):
         if hw is not None and hasattr(hw, "set_conversation_history"):
             hw.set_conversation_history(self._conv_history)
         if self._settings_overlay is not None and self._overlay_mode == "settings":
-            self._settings_overlay.sync_voice_state(
-                self._engine_name, self._muted, self._can_undo, history=self._conv_history
-            )
+            if self._settings_overlay._stack.currentIndex() == 3:
+                self._settings_overlay.sync_voice_state(
+                    self._engine_name, self._muted, self._can_undo, history=self._conv_history
+                )
+            else:
+                self._settings_overlay._history_items = list(self._conv_history[-40:])
 
     def _on_home_chat_submitted(self, text: str) -> None:
         clean = str(text or "").strip()
@@ -1258,22 +1254,33 @@ class NotchWidget(QWidget):
 
     # ── Safe Focus Policy for Editable Inputs ────────────────────────────────
 
+    def _resolve_notch_input(self, obj: object) -> Optional[QWidget]:
+        cur = obj
+        for _ in range(5):
+            if cur is None or cur is self:
+                return None
+            if isinstance(cur, (QLineEdit, QPlainTextEdit)):
+                return cur if self.isAncestorOf(cur) else None
+            cur = cur.parent() if hasattr(cur, "parent") else None
+        return None
+
     def _is_notch_input(self, obj: object) -> bool:
-        if not isinstance(obj, (QLineEdit, QPlainTextEdit)):
-            return False
-        return self.isAncestorOf(obj)
+        return self._resolve_notch_input(obj) is not None
 
     def _activate_for_input(self, edit_w: QWidget) -> None:
         if not self._input_focus_active:
             self._input_focus_active = True
             try:
-                _apply_win32_window_policies(int(self.winId()), allow_activate=True)
+                _apply_win32_window_policies(int(self.winId()), allow_activate=True, set_affinity=False)
             except Exception:
                 pass
         try:
-            edit_w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            self.activateWindow()
-            edit_w.setFocus(Qt.FocusReason.MouseFocusReason)
+            if edit_w.focusPolicy() != Qt.FocusPolicy.StrongFocus:
+                edit_w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            if not self.isActiveWindow():
+                self.activateWindow()
+            if not edit_w.hasFocus():
+                edit_w.setFocus(Qt.FocusReason.MouseFocusReason)
         except Exception:
             pass
 
@@ -1287,7 +1294,7 @@ class NotchWidget(QWidget):
         if self._input_focus_active:
             self._input_focus_active = False
             try:
-                _apply_win32_window_policies(int(self.winId()), allow_activate=False)
+                _apply_win32_window_policies(int(self.winId()), allow_activate=False, set_affinity=False)
             except Exception:
                 pass
 
@@ -1301,15 +1308,16 @@ class NotchWidget(QWidget):
         if self._closed:
             return False
         et = event.type()
-        if et == QEvent.Type.MouseButtonPress and isinstance(watched, QWidget):
-            if self.isAncestorOf(watched):
-                if self._is_notch_input(watched):
-                    self._activate_for_input(watched)
+        if et == QEvent.Type.MouseButtonPress:
+            if isinstance(watched, QWidget) and self.isAncestorOf(watched):
+                inp = self._resolve_notch_input(watched)
+                if inp is not None:
+                    self._activate_for_input(inp)
                 else:
                     self._release_text_input_focus()
         elif et == QEvent.Type.WindowDeactivate and watched is self:
             self._release_text_input_focus()
-        return super().eventFilter(watched, event)
+        return False
 
     # ── Screen & Geometry Management ─────────────────────────────────────────
 
@@ -1361,9 +1369,20 @@ class NotchWidget(QWidget):
             except Exception:
                 pass
 
+    def _refresh_screen_rect(self) -> Tuple[int, int, int, int]:
+        scr = self._target_screen()
+        if scr is not None:
+            self._wire_screen_signals(scr)
+            g = scr.geometry()
+            self._cached_srect = (g.left(), g.top(), g.width(), g.height())
+        elif self._cached_srect is None:
+            self._cached_srect = (0, 0, 1920, 1080)
+        return self._cached_srect
+
     def _on_main_screen_changed(self, screen=None) -> None:
         if screen is not None:
             self._pinned_screen = screen
+        self._cached_srect = None
         self._apply_geometry()
 
     def _target_collapsed_w(self) -> int:
@@ -1476,13 +1495,15 @@ class NotchWidget(QWidget):
         self.update()
 
     def _apply_geometry(self, *_args) -> None:
-        scr = self._target_screen()
-        if scr is not None:
-            self._wire_screen_signals(scr)
-            g = scr.geometry()
-            srect = (g.left(), g.top(), g.width(), g.height())
+        animating = (
+            self._anim.state() == QVariantAnimation.State.Running
+            or self._width_anim.state() == QVariantAnimation.State.Running
+            or self._size_anim.state() == QVariantAnimation.State.Running
+        )
+        if _args or self._cached_srect is None or not animating:
+            srect = self._refresh_screen_rect()
         else:
-            srect = (0, 0, 1920, 1080)
+            srect = self._cached_srect
 
         if self._proactive_mode in ("confirm", "waiting_approval", "alert", "task", "timer_finished"):
             exp_w, exp_h = PEEK_W, CONFIRM_H
@@ -1499,7 +1520,15 @@ class NotchWidget(QWidget):
         )
         self.setGeometry(x, y, w, h)
         if hasattr(self, "_content_root"):
-            self._content_root.setGeometry(0, 0, w, h)
+            # Keep _content_root at target expanded dimensions during expand/collapse/size
+            # animations so child pages do zero intermediate layout passes per frame.
+            tw, th = (PEEK_W, CONFIRM_H) if self._proactive_mode in ("confirm", "waiting_approval", "alert", "task", "timer_finished") else self._target_expanded_wh()
+            sc = self._scale
+            _, _, sw, sh = srect
+            cw_target = min(max(320, sw - 16), round(tw * sc))
+            ch_target = min(max(120, sh - 16), round(th * sc))
+            cx = (w - cw_target) // 2
+            self._content_root.setGeometry(cx, 0, cw_target, ch_target)
 
     def _sync_peek_visibility(self) -> None:
         p = self._progress
@@ -1595,7 +1624,10 @@ class NotchWidget(QWidget):
             hwnd = int(self.winId())
         except Exception:
             hwnd = 0
-        _apply_win32_window_policies(hwnd, allow_activate=self._input_focus_active)
+        need_aff = bool(hwnd and hwnd != self._affinity_hwnd)
+        if need_aff:
+            self._affinity_hwnd = hwnd
+        _apply_win32_window_policies(hwnd, allow_activate=self._input_focus_active, set_affinity=need_aff)
 
     # ── Expand / Collapse Animation ──────────────────────────────────────────
 
@@ -1793,25 +1825,30 @@ class NotchWidget(QWidget):
         self._sync_mark_visual()
         self.update()
 
-    def set_transcript(self, text: str) -> None:
+    def set_transcript(self, text: str, record: bool = True) -> None:
         clean = str(text or "").strip()
-        if clean:
-            self._transcript = clean
-            if clean.lower().startswith("you:"):
-                self._speech_text = ""
-                body = clean[4:].strip()
-                if body:
-                    self._record_conv("you", body)
-            else:
-                self._speech_text = clean
-                body = clean[7:].strip() if clean.lower().startswith("jarvis:") else clean
-                if body:
-                    self._record_conv("jarvis", body)
-            hw = self._page_widgets.get("home")
-            if hw is not None and hasattr(hw, "set_transcript"):
-                hw.set_transcript(clean)
-            if self._state == "SPEAKING" and self._progress < 0.05:
-                self._sync_collapsed_width(animate=True)
+        if not clean:
+            return
+        if clean == self._transcript and not record:
+            return
+        self._transcript = clean
+        is_you = clean.lower().startswith("you:")
+        if is_you:
+            self._speech_text = ""
+            body = clean[4:].strip()
+            if record and body:
+                self._record_conv("you", body)
+        else:
+            self._speech_text = clean
+            body = clean[7:].strip() if clean.lower().startswith("jarvis:") else clean
+            if record and body:
+                self._record_conv("jarvis", body)
+        hw = self._page_widgets.get("home")
+        if hw is not None and hasattr(hw, "set_transcript"):
+            hw.set_transcript(clean)
+        if self._state == "SPEAKING" and self._progress < 0.05:
+            self._sync_collapsed_width(animate=True)
+        if self._progress < 0.45 and self.isVisible():
             self.update()
 
     def set_audio_level(self, level: float) -> None:
@@ -1822,7 +1859,7 @@ class NotchWidget(QWidget):
             lv = 0.0
         if lv > self._audio_level:
             self._audio_level = lv
-        if lv > 0.01 and self._notch_active and not self._fx_timer.isActive():
+        if lv > 0.01 and self._notch_active and self._progress < 0.45 and not self._fx_timer.isActive():
             self._fx_timer.start()
 
     def push_visemes(self, frames, hop: float, at: float) -> None:
@@ -1830,7 +1867,7 @@ class NotchWidget(QWidget):
             if not frames:
                 return
             self._visemes = (list(frames), max(1e-3, float(hop)), float(at))
-            if self._notch_active and not self._fx_timer.isActive():
+            if self._notch_active and self._progress < 0.45 and not self._fx_timer.isActive():
                 self._fx_timer.start()
         except Exception:
             pass
@@ -2197,6 +2234,9 @@ class NotchWidget(QWidget):
         vis = state_visual_spec(self._state, muted=self._muted)
         has_audio = self._audio_level > 0.01 or self._visemes is not None
         if vis.anim_mode in ("pulse", "shimmer", "viseme", "error") or has_audio:
+            desired_ms = 22 if (has_audio or vis.anim_mode == "viseme") else 33
+            if self._fx_timer.interval() != desired_ms:
+                self._fx_timer.setInterval(desired_ms)
             if not self._fx_timer.isActive():
                 self._fx_timer.start()
         else:
@@ -2231,26 +2271,35 @@ class NotchWidget(QWidget):
         self._audio_level *= 0.84
         vis = state_visual_spec(self._state, muted=self._muted)
         sound_drive = max(self._audio_level, self._vis_openness)
-        n = len(self._bar_levels)
 
-        for i in range(n):
-            u = i / max(1, n - 1)
-            if self._muted or vis.anim_mode in ("dim", "muted"):
-                target = 0.14
-            elif sound_drive > 0.015:
-                bell = 1.0 - 0.25 * abs(u - 0.5)
-                harmonic = 0.58 + 0.42 * abs(math.sin(now * 13.5 + i * 0.95))
-                target = 0.18 + 0.82 * min(1.0, sound_drive * bell * 1.35) * harmonic
-            elif vis.anim_mode == "pulse":
-                target = 0.20 + 0.30 * (0.5 + 0.5 * math.sin(now * 4.8 + i * 0.85))
-            elif vis.anim_mode == "shimmer":
-                target = 0.18 + 0.60 * (0.5 + 0.5 * math.sin(now * 7.5 - i * 0.85))
-            else:
-                target = 0.16
-            self._bar_levels[i] += (target - self._bar_levels[i]) * 0.50
+        # Only compute equalizer bars when collapsed pill is visible
+        if self._progress < 0.45:
+            n = len(self._bar_levels)
+            for i in range(n):
+                u = i / max(1, n - 1)
+                if self._muted or vis.anim_mode in ("dim", "muted"):
+                    target = 0.14
+                elif sound_drive > 0.015:
+                    bell = 1.0 - 0.25 * abs(u - 0.5)
+                    harmonic = 0.58 + 0.42 * abs(math.sin(now * 13.5 + i * 0.95))
+                    target = 0.18 + 0.82 * min(1.0, sound_drive * bell * 1.35) * harmonic
+                elif vis.anim_mode == "pulse":
+                    target = 0.20 + 0.30 * (0.5 + 0.5 * math.sin(now * 4.8 + i * 0.85))
+                elif vis.anim_mode == "shimmer":
+                    target = 0.18 + 0.60 * (0.5 + 0.5 * math.sin(now * 7.5 - i * 0.85))
+                else:
+                    target = 0.16
+                self._bar_levels[i] += (target - self._bar_levels[i]) * 0.50
 
-        self._sync_mark_visual()
-        if self.isVisible():
+        if self._progress >= 0.42:
+            self._sync_mark_visual()
+        # Only repaint the whole NotchWidget shell when collapsed content is shown or transitioning;
+        # when expanded and idle, only the 26x26 _mark_btn repaints (zero full-window DWM thrashing).
+        if self.isVisible() and (
+            self._progress < 0.45
+            or self._trans_pulse > 0.01
+            or self._color_anim.state() == QVariantAnimation.State.Running
+        ):
             self.update()
         if vis.anim_mode in ("dim", "muted", "idle", "steady") and self._audio_level < 0.01 and self._visemes is None:
             self._fx_timer.stop()
@@ -2281,6 +2330,26 @@ class NotchWidget(QWidget):
         path.closeSubpath()
         return path
 
+    def _get_cached_paths(
+        self, w: float, h: float, p_norm: float
+    ) -> tuple[QPainterPath, Optional[QPainterPath], Optional[QPainterPath]]:
+        sc = self._scale
+        key = (int(round(w)), int(round(h)), round(p_norm, 3), round(sc, 3))
+        cached = self._path_cache.get(key)
+        if cached is not None:
+            return cached
+        shell = self._build_shape_path(w, h, inset=2.5 * sc * p_norm)
+        if p_norm > 0.15:
+            g0 = self._build_shape_path(w, h, inset=0.0)
+            g1 = self._build_shape_path(w, h, inset=1.5 * sc)
+        else:
+            g0 = g1 = None
+        if len(self._path_cache) >= 64:
+            self._path_cache.clear()
+        val = (shell, g0, g1)
+        self._path_cache[key] = val
+        return val
+
     def paintEvent(self, event) -> None:
         w, h = float(self.width()), float(self.height())
         if w <= 2 or h <= 2:
@@ -2298,17 +2367,16 @@ class NotchWidget(QWidget):
             if self._proactive_mode in ("confirm", "waiting_approval"):
                 state_col = qcol(C.RED) if "HIGH" in self._confirm_tier else qcol(C.ACC)
 
+            path, g0, g1 = self._get_cached_paths(w, h, p_norm)
+
             # Soft accent glow under the expanded panel perimeter (zero extra window padding needed)
-            if p_norm > 0.15:
-                for step, alpha_base in ((0.0, 26), (1.5, 42)):
-                    glow_path = self._build_shape_path(w, h, inset=step * sc)
+            if p_norm > 0.15 and g0 is not None and g1 is not None:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                for step, glow_path, alpha_base in ((0.0, g0, 26), (1.5, g1, 42)):
                     glow_col = QColor(pal.accent)
                     glow_col.setAlpha(int(alpha_base * p_norm))
-                    p.setBrush(Qt.BrushStyle.NoBrush)
                     p.setPen(QPen(glow_col, (3.2 - step) * sc))
                     p.drawPath(glow_path)
-
-            path = self._build_shape_path(w, h, inset=2.5 * sc * p_norm)
 
             # Background: collapsed pill mixes state color cleanly; expanded uses JARVIS HUD dark navy-obsidian
             base_bg = QColor(pal.bg)

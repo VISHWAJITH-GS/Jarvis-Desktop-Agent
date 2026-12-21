@@ -365,7 +365,11 @@ class HomePage(QWidget):
         self._inflight = False
         self._active = False
         self._history_items: list[tuple[str, str]] = []
+        self._rendered_history: list[tuple[str, str]] = []
+        self._rendered_pal_sig: Optional[tuple] = None
         self._in_chat_mode = False
+        self._poll_counter = 0
+        self._last_transcript_txt = ""
         self._data_sig.connect(self._apply_snapshot)
         self.setStyleSheet("background: transparent;")
 
@@ -549,30 +553,91 @@ class HomePage(QWidget):
         return datetime.now().strftime("%I:%M %p").lstrip("0")
 
     def _on_chat_typing(self, txt: str) -> None:
+        if self._in_chat_mode:
+            return
         if str(txt or "").strip():
             self.set_chat_mode(True)
 
     def set_chat_mode(self, enabled: bool) -> None:
-        self._in_chat_mode = bool(enabled)
-        self._mid_stack.setCurrentIndex(1 if enabled else 0)
-        self._btn_overview.setVisible(bool(enabled))
-        if enabled:
+        want = bool(enabled)
+        if want == self._in_chat_mode:
+            return
+        self._in_chat_mode = want
+        self._mid_stack.setCurrentIndex(1 if want else 0)
+        self._btn_overview.setVisible(want)
+        if want:
             self._render_history()
 
     def set_conversation_history(self, items: list[tuple[str, str]]) -> None:
-        self._history_items = list(items[-30:])
+        new_items = list(items[-30:])
+        if new_items == self._history_items:
+            return
+        self._history_items = new_items
         if self._in_chat_mode:
             self._render_history()
 
+    def _make_history_card(self, role: str, msg: str, pal) -> QFrame:
+        sc = self._sc
+        is_user = str(role).lower() == "you"
+        card = QFrame()
+        if is_user:
+            card.setStyleSheet(
+                f"QFrame {{ background: {pal.card_hover_css}; border: 1px solid {pal.card_border_css}; "
+                f"border-right: {round(3 * sc)}px solid {pal.accent_hex}; border-radius: {round(9 * sc)}px; }}"
+            )
+        else:
+            card.setStyleSheet(
+                f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; "
+                f"border-left: {round(3 * sc)}px solid {pal.accent_hex}; border-radius: {round(9 * sc)}px; }}"
+            )
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(round(9 * sc), round(4 * sc), round(9 * sc), round(4 * sc))
+        cl.setSpacing(round(1 * sc))
+        rlbl = QLabel("YOU" if is_user else "JARVIS")
+        rlbl.setFont(QFont("Montserrat", max(6, round(7.0 * sc)), QFont.Weight.Bold))
+        rlbl.setStyleSheet(f"color: {pal.accent_hex if not is_user else pal.text_dim_hex}; background: transparent; border: none;")
+        cl.addWidget(rlbl)
+        mlbl = QLabel(str(msg))
+        mlbl.setWordWrap(True)
+        mlbl.setFont(QFont("Montserrat", max(7, round(8.4 * sc))))
+        mlbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent; border: none;")
+        cl.addWidget(mlbl)
+        return card
+
     def _render_history(self) -> None:
+        pal = notch_palette()
+        pal_sig = (pal.accent_hex, pal.card_css, pal.card_hover_css, pal.text_hex, pal.text_dim_hex)
+        sc = self._sc
+
+        if self._rendered_pal_sig == pal_sig and self._history_items == self._rendered_history and self._hist_lay.count() > 1:
+            return
+
+        # Fast incremental path: single message appended under unchanged theme
+        if (
+            self._rendered_pal_sig == pal_sig
+            and self._rendered_history
+            and len(self._history_items) == len(self._rendered_history) + 1
+            and self._history_items[:-1] == self._rendered_history
+        ):
+            role, msg = self._history_items[-1]
+            card = self._make_history_card(role, msg, pal)
+            self._hist_lay.insertWidget(self._hist_lay.count() - 1, card)
+            self._rendered_history = list(self._history_items)
+            try:
+                sb = self._hist_scroll.verticalScrollBar()
+                sb.setValue(sb.maximum())
+            except Exception:
+                pass
+            return
+
         while self._hist_lay.count() > 1:
             it = self._hist_lay.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
 
-        pal = notch_palette()
-        sc = self._sc
+        self._rendered_pal_sig = pal_sig
         if not self._history_items:
+            self._rendered_history = []
             empty = QLabel("Type your instruction below to chat with JARVIS…")
             empty.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
             empty.setStyleSheet(f"color: {pal.text_dim_hex}; padding: {round(10 * sc)}px;")
@@ -580,32 +645,9 @@ class HomePage(QWidget):
             return
 
         for idx, (role, msg) in enumerate(self._history_items):
-            is_user = str(role).lower() == "you"
-            card = QFrame()
-            if is_user:
-                card.setStyleSheet(
-                    f"QFrame {{ background: {pal.card_hover_css}; border: 1px solid {pal.card_border_css}; "
-                    f"border-right: {round(3 * sc)}px solid {pal.accent_hex}; border-radius: {round(9 * sc)}px; }}"
-                )
-            else:
-                card.setStyleSheet(
-                    f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; "
-                    f"border-left: {round(3 * sc)}px solid {pal.accent_hex}; border-radius: {round(9 * sc)}px; }}"
-                )
-            cl = QVBoxLayout(card)
-            cl.setContentsMargins(round(9 * sc), round(4 * sc), round(9 * sc), round(4 * sc))
-            cl.setSpacing(round(1 * sc))
-            rlbl = QLabel("YOU" if is_user else "JARVIS")
-            rlbl.setFont(QFont("Montserrat", max(6, round(7.0 * sc)), QFont.Weight.Bold))
-            rlbl.setStyleSheet(f"color: {pal.accent_hex if not is_user else pal.text_dim_hex}; background: transparent; border: none;")
-            cl.addWidget(rlbl)
-            mlbl = QLabel(str(msg))
-            mlbl.setWordWrap(True)
-            mlbl.setFont(QFont("Montserrat", max(7, round(8.4 * sc))))
-            mlbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent; border: none;")
-            cl.addWidget(mlbl)
-            self._hist_lay.insertWidget(idx, card)
+            self._hist_lay.insertWidget(idx, self._make_history_card(role, msg, pal))
 
+        self._rendered_history = list(self._history_items)
         try:
             sb = self._hist_scroll.verticalScrollBar()
             sb.setValue(sb.maximum())
@@ -615,7 +657,10 @@ class HomePage(QWidget):
     def set_transcript(self, text: str) -> None:
         clean = " ".join(str(text or "").splitlines()).strip()
         if clean:
-            self._reply_lbl.setText(clean if len(clean) <= 52 else clean[:51] + "…")
+            short = clean if len(clean) <= 52 else clean[:51] + "…"
+            if short != self._last_transcript_txt:
+                self._last_transcript_txt = short
+                self._reply_lbl.setText(short)
 
     def _on_chat_submit(self) -> None:
         txt = (self._chat_input.text() or "").strip()
@@ -639,8 +684,14 @@ class HomePage(QWidget):
         pal = notch_palette()
         sc = self._sc
         time_str, status_str, is_running = self._focus.home_status()
-        self._foc_time_lbl.setText(time_str)
-        self._foc_status_lbl.setText(status_str)
+        if self._foc_time_lbl.text() != time_str:
+            self._foc_time_lbl.setText(time_str)
+        if self._foc_status_lbl.text() != status_str:
+            self._foc_status_lbl.setText(status_str)
+        foc_sig = (is_running, pal.pill_active_css, pal.pill_active_fg_hex, pal.text_hex)
+        if getattr(self, "_last_foc_sig", None) == foc_sig:
+            return
+        self._last_foc_sig = foc_sig
         isz = round(13 * sc)
         icon_name = "pause" if is_running else "play"
         if is_running:
@@ -659,9 +710,14 @@ class HomePage(QWidget):
     def _on_tick(self) -> None:
         if not self._active:
             return
-        self._clock_lbl.setText(self._format_12h_now())
+        now_txt = self._format_12h_now()
+        if self._clock_lbl.text() != now_txt:
+            self._clock_lbl.setText(now_txt)
         self._sync_focus_card()
-        self.refresh_async()
+        self._poll_counter += 1
+        if self._poll_counter >= 4:
+            self._poll_counter = 0
+            self.refresh_async()
 
     def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
         """Immediately switch to Countdown view and display a newly started timer."""
@@ -820,6 +876,7 @@ class SystemPage(QWidget):
         self._cached_audio_dev = "System Output"
         self._cached_devices: list[str] = []
         self._vol_dragging = False
+        self._last_vol_icon_sig: Optional[tuple] = None
         self._data_sig.connect(self._apply_snapshot)
         self._vol_done_sig.connect(self._on_vol_done)
         self.setStyleSheet("background: transparent;")
@@ -1245,11 +1302,14 @@ class SystemPage(QWidget):
             self._vol_slider.blockSignals(False)
             self._vol_pct_lbl.setText(f"{int(vol)}%")
         pal = notch_palette()
-        isz = round(14 * self._sc)
-        self._vol_mute_btn.setIcon(
-            get_notch_icon("volume_mute" if muted else "volume", pal.red_hex if muted else pal.text_hex, size=isz)
-        )
-        self._vol_mute_btn.setIconSize(QSize(isz, isz))
+        icon_sig = (muted, pal.red_hex, pal.text_hex)
+        if icon_sig != self._last_vol_icon_sig:
+            self._last_vol_icon_sig = icon_sig
+            isz = round(14 * self._sc)
+            self._vol_mute_btn.setIcon(
+                get_notch_icon("volume_mute" if muted else "volume", pal.red_hex if muted else pal.text_hex, size=isz)
+            )
+            self._vol_mute_btn.setIconSize(QSize(isz, isz))
 
     def retheme(self) -> None:
         pal = notch_palette()
@@ -1389,6 +1449,11 @@ class NotesPage(QWidget):
         self._editing_pinned = False
         self._notes_sig.connect(self._on_notes_loaded)
         self._saved_sig.connect(self._on_op_done)
+        self._search_debounce = QTimer(self)
+        self._search_debounce.setSingleShot(True)
+        self._search_debounce.setInterval(140)
+        self._search_debounce.timeout.connect(self.refresh_async)
+        self._rendered_notes_sig: Optional[tuple] = None
         self.setStyleSheet("background: transparent;")
 
         self._bus_cb = lambda _d: self._notes_bus_trigger()
@@ -1430,7 +1495,7 @@ class NotesPage(QWidget):
         self._search_edit.setPlaceholderText("Search notes…")
         self._search_edit.setFixedHeight(round(24 * sc))
         self._search_edit.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
-        self._search_edit.textChanged.connect(lambda _t: self.refresh_async())
+        self._search_edit.textChanged.connect(lambda _t: self._search_debounce.start())
         self._search_edit.hide()
         bar.addWidget(self._search_edit, stretch=1)
 
@@ -1532,7 +1597,7 @@ class NotesPage(QWidget):
         self._btn_ed_del.setVisible(True)
         self._btn_ed_pin.setVisible(True)
         self._stack.setCurrentIndex(1)
-        self._render_rows()
+        self._rendered_notes_sig = None
 
     def _append_checklist_item(self) -> None:
         cur = self._note_input.toPlainText()
@@ -1657,12 +1722,22 @@ class NotesPage(QWidget):
         self._render_rows()
 
     def _render_rows(self) -> None:
+        pal = notch_palette()
+        sig = (
+            tuple((n.get("id"), n.get("title"), n.get("updated_at"), n.get("pinned"), n.get("done_count"), n.get("total_count")) for n in self._notes),
+            self._selected_id,
+            pal.accent_hex,
+            pal.card_css,
+        )
+        if sig == self._rendered_notes_sig and self._rows_lay.count() > 1:
+            return
+        self._rendered_notes_sig = sig
+
         while self._rows_lay.count() > 1:
             item = self._rows_lay.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
 
-        pal = notch_palette()
         if not self._notes:
             empty = QLabel("No notes yet — click + or ask JARVIS to add a note.")
             empty.setFont(QFont("Montserrat", max(7, round(8.5 * self._sc))))
@@ -1724,6 +1799,11 @@ class TimersPage(QWidget):
         self._active_timers: list[dict] = []
         self._sw_data: dict = {"state": "not_started", "formatted": "00:00.00", "laps": []}
         self._show_settings = False
+        self._poll_inflight = False
+        self._poll_tick_n = 0
+        self._last_presets_vis: Optional[bool] = None
+        self._last_dots_sig: Optional[tuple] = None
+        self._last_play_sig: Optional[tuple] = None
         self._sync_sig.connect(self._apply_backend_timers)
         self.setStyleSheet("background: transparent;")
 
@@ -1989,10 +2069,16 @@ class TimersPage(QWidget):
         if done:
             self.alert_triggered.emit(done[0], done[1], "timer_finished")
         self._render_view()
-        if int(time.monotonic() * 4) % 4 == 0:
-            self._poll_backend_timers()
+        self._poll_tick_n += 1
+        if self._poll_tick_n >= 4:
+            self._poll_tick_n = 0
+            if self._mode in ("countdown", "stopwatch"):
+                self._poll_backend_timers()
 
     def _poll_backend_timers(self) -> None:
+        if self._poll_inflight:
+            return
+        self._poll_inflight = True
         def _work():
             timers: list[dict] = []
             sw: dict = {"state": "not_started", "formatted": "00:00.00", "laps": []}
@@ -2040,6 +2126,7 @@ class TimersPage(QWidget):
         threading.Thread(target=_work, daemon=True, name="notch-timers-poll").start()
 
     def _apply_backend_timers(self, payload: object) -> None:
+        self._poll_inflight = False
         if not isinstance(payload, dict):
             return
         self._active_timers = list(payload.get("timers") or [])
@@ -2050,11 +2137,15 @@ class TimersPage(QWidget):
         pal = notch_palette()
         sc = self._sc
         show_presets = self._show_settings or self._mode in ("countdown", "hydration")
-        for pb in self._preset_btns:
-            pb.setVisible(show_presets)
+        if show_presets != self._last_presets_vis:
+            self._last_presets_vis = show_presets
+            for pb in self._preset_btns:
+                pb.setVisible(show_presets)
 
-        for d in self._dots_labels:
-            d.setVisible(self._mode == "focus")
+        if self._mode != "focus" and self._last_dots_sig is not None and self._last_dots_sig[0] == "focus":
+            for d in self._dots_labels:
+                d.setVisible(False)
+            self._last_dots_sig = (self._mode,)
 
         if self._mode == "focus":
             rem = self._focus.current_focus_remaining()
@@ -2063,10 +2154,13 @@ class TimersPage(QWidget):
             phase_txt = "Focus" if self._focus.phase == "focus" else "Break"
             self._ring.set_value(rem / tot, f"{mm:02d}:{ss:02d}", sub_text=phase_txt)
             self._title_lbl.setText(f"{phase_txt} {self._focus.session_idx} of {self._focus.total_sessions}")
-            for i, d in enumerate(self._dots_labels):
-                d.setVisible(i < self._focus.total_sessions)
-                done_or_cur = i < self._focus.session_idx
-                d.setStyleSheet(f"color: {pal.accent_hex if done_or_cur else pal.text_dim_hex}; background: transparent;")
+            dots_sig = ("focus", self._focus.session_idx, self._focus.total_sessions, pal.accent_hex, pal.text_dim_hex)
+            if dots_sig != self._last_dots_sig:
+                self._last_dots_sig = dots_sig
+                for i, d in enumerate(self._dots_labels):
+                    d.setVisible(i < self._focus.total_sessions)
+                    done_or_cur = i < self._focus.session_idx
+                    d.setStyleSheet(f"color: {pal.accent_hex if done_or_cur else pal.text_dim_hex}; background: transparent;")
             nxt = f"Break {self._focus.break_minutes:02d}:00 next" if self._focus.phase == "focus" else f"Focus {self._focus.focus_minutes:02d}:00 next"
             self._next_lbl.setText(nxt)
             self._footer_lbl.setText(f"{self._focus.completed_today} completed today")
@@ -2112,9 +2206,12 @@ class TimersPage(QWidget):
             self._footer_lbl.setText("Active" if self._focus.hydration_running else "Paused")
             is_running = self._focus.hydration_running
 
-        isz = round(16 * sc)
-        self._btn_play.setIcon(get_notch_icon("pause" if is_running else "play", pal.pill_active_fg_hex, size=isz))
-        self._btn_play.setIconSize(QSize(isz, isz))
+        play_sig = (is_running, pal.pill_active_fg_hex)
+        if play_sig != self._last_play_sig:
+            self._last_play_sig = play_sig
+            isz = round(16 * sc)
+            self._btn_play.setIcon(get_notch_icon("pause" if is_running else "play", pal.pill_active_fg_hex, size=isz))
+            self._btn_play.setIconSize(QSize(isz, isz))
 
     def retheme(self) -> None:
         pal = notch_palette()
@@ -2707,6 +2804,8 @@ class ClockPage(QWidget):
         self._world_clocks: list[dict[str, str]] = []
         self._settings_open = False
         self._city_picker_open = False
+        self._wc_rows: list[tuple[QLabel, QLabel]] = []
+        self._wc_rows_sig: Optional[tuple] = None
         self.setStyleSheet("background: transparent;")
 
         self._tick = QTimer(self)
@@ -2894,22 +2993,23 @@ class ClockPage(QWidget):
         pal = notch_palette()
         sc = self._sc
         local_now = datetime.now().astimezone()
-        self._big_time_lbl.setText(self._fmt_time(local_now))
-        self._date_lbl.setText(local_now.strftime("%A, %d %B, %Y"))
+        big_txt = self._fmt_time(local_now)
+        if self._big_time_lbl.text() != big_txt:
+            self._big_time_lbl.setText(big_txt)
+        date_txt = local_now.strftime("%A, %d %B, %Y")
+        if self._date_lbl.text() != date_txt:
+            self._date_lbl.setText(date_txt)
 
         tz_abbr = local_now.tzname() or "Local"
         off = local_now.utcoffset() or timedelta(0)
         off_total_min = int(off.total_seconds() // 60)
         sign = "+" if off_total_min >= 0 else "-"
         oh, om = divmod(abs(off_total_min), 60)
-        self._tz_lbl.setText(f"{tz_abbr} (UTC{sign}{oh:02d}:{om:02d})")
+        tz_txt = f"{tz_abbr} (UTC{sign}{oh:02d}:{om:02d})"
+        if self._tz_lbl.text() != tz_txt:
+            self._tz_lbl.setText(tz_txt)
 
-        while self._wc_list.count() > 1:
-            it = self._wc_list.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-
-        rows: list[tuple[str, str, str, str]] = [("Local", tz_abbr, self._fmt_time(local_now), "")]
+        rows: list[tuple[str, str, str, str]] = [("Local", tz_abbr, big_txt, "")]
         for item in self._world_clocks:
             city = str(item.get("city") or "")
             tz_name = str(item.get("tz") or "")
@@ -2926,6 +3026,24 @@ class ClockPage(QWidget):
                 rows.append((city, diff_s, self._fmt_time(zdt), tz_name))
             except Exception:
                 continue
+
+        rows_sig = (tuple((r[0], r[3]) for r in rows), pal.text_hex, pal.text_dim_hex, pal.red_hex)
+        if rows_sig == self._wc_rows_sig and len(self._wc_rows) == len(rows):
+            # Fast in-place label update (zero widget churn on 1s ticks)
+            for idx, (_city, sub, tm_txt, _rem_tz) in enumerate(rows):
+                sl, tl = self._wc_rows[idx]
+                if sl.text() != sub:
+                    sl.setText(sub)
+                if tl.text() != tm_txt:
+                    tl.setText(tm_txt)
+            return
+
+        self._wc_rows_sig = rows_sig
+        self._wc_rows.clear()
+        while self._wc_list.count() > 1:
+            it = self._wc_list.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
 
         for idx, (city, sub, tm_txt, rem_tz) in enumerate(rows):
             rw = QWidget()
@@ -2958,6 +3076,7 @@ class ClockPage(QWidget):
                 rb.clicked.connect(lambda _=False, z=rem_tz: self._remove_city(z))
                 rl.addWidget(rb)
 
+            self._wc_rows.append((sl, tl))
             self._wc_list.insertWidget(idx, rw)
 
     def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
@@ -3502,6 +3621,7 @@ class ScreenTimePage(QWidget):
         self._sc = max(0.5, float(scale))
         self._limit_editor_open = False
         self._summary: dict[str, Any] = {}
+        self._last_apps_sig: Optional[tuple] = None
         self._data_sig.connect(self._apply_summary)
         self.setStyleSheet("background: transparent;")
         self._build_ui()
@@ -3695,14 +3815,22 @@ class ScreenTimePage(QWidget):
         self._render_apps()
 
     def _render_apps(self) -> None:
+        pal = notch_palette()
+        sc = self._sc
+        apps = self._summary.get("apps") or []
+        apps_sig = (
+            tuple((a.get("name"), a.get("formatted"), a.get("percent"), round(float(a.get("seconds", 0.0)), 1)) for a in apps[:8]),
+            pal.accent_hex,
+            pal.card_css,
+        )
+        if apps_sig == self._last_apps_sig and self._apps_lay.count() > 1:
+            return
+        self._last_apps_sig = apps_sig
+
         while self._apps_lay.count() > 1:
             it = self._apps_lay.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-
-        pal = notch_palette()
-        sc = self._sc
-        apps = self._summary.get("apps") or []
         if not apps:
             empty = QLabel("No foreground activity recorded yet today.")
             empty.setFont(QFont("Montserrat", max(7, round(8.5 * sc))))
@@ -3812,6 +3940,9 @@ class MediaPage(QWidget):
         self._vol = 50
         self._vol_muted = False
         self._slider_dragging = False
+        self._last_pills_sig: Optional[tuple] = None
+        self._last_dyn_sig: Optional[tuple] = None
+        self._last_static_pal_sig: Optional[tuple] = None
         self._data_sig.connect(self._apply_snapshot)
         self.setStyleSheet("background: transparent;")
 
@@ -4003,7 +4134,7 @@ class MediaPage(QWidget):
                 pass
 
         threading.Thread(target=_work, daemon=True, name="notch-media-mute").start()
-        self.retheme()
+        self._sync_dynamic_view()
 
     def refresh_async(self) -> None:
         if self._inflight:
@@ -4041,7 +4172,7 @@ class MediaPage(QWidget):
     def _select_session(self, app_id: str) -> None:
         self._selected_app_id = app_id
         self._sync_selected_session_view()
-        self.retheme()
+        self._sync_dynamic_view()
 
     def _sync_selected_session_view(self) -> None:
         if not self._sessions:
@@ -4056,15 +4187,32 @@ class MediaPage(QWidget):
         self._artist = str(chosen.get("artist") or self._source)
 
     def _rebuild_session_pills(self) -> None:
+        pills_sig = tuple(
+            (str(s.get("id") or ""), str(s.get("source") or "Media"), bool(s.get("playing")))
+            for s in self._sessions[:5]
+        )
+        if len(self._sessions) <= 1:
+            if self._last_pills_sig == ():
+                return
+            self._last_pills_sig = ()
+            while self._sessions_lay.count() > 1:
+                it = self._sessions_lay.takeAt(0)
+                if it.widget():
+                    it.widget().deleteLater()
+            self._session_btns.clear()
+            self._sessions_bar.hide()
+            return
+
+        if pills_sig == self._last_pills_sig and self._session_btns:
+            return
+        self._last_pills_sig = pills_sig
+
         while self._sessions_lay.count() > 1:
             it = self._sessions_lay.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
         self._session_btns.clear()
 
-        if len(self._sessions) <= 1:
-            self._sessions_bar.hide()
-            return
         sc = self._sc
         for idx, s in enumerate(self._sessions[:5]):
             sid = str(s.get("id") or "")
@@ -4106,7 +4254,7 @@ class MediaPage(QWidget):
             self._vol_slider.setValue(self._vol)
             self._vol_slider.blockSignals(False)
             self._vol_val_lbl.setText(f"{self._vol}%")
-        self.retheme()
+        self._sync_dynamic_view()
 
     def set_active(self, active: bool) -> None:
         self._active = bool(active)
@@ -4117,17 +4265,29 @@ class MediaPage(QWidget):
         else:
             self._tick.stop()
 
-    def retheme(self) -> None:
+    def _sync_dynamic_view(self) -> None:
         pal = notch_palette()
         sc = self._sc
-        self._play_input.setStyleSheet(_input_css(sc, radius=13))
-        self._btn_play_query.setStyleSheet(_pill_btn_css(sc, active=True, radius=13))
+        dyn_sig = (
+            self._playing,
+            self._source,
+            self._title,
+            self._artist,
+            self._selected_app_id,
+            self._vol_muted,
+            tuple((sid, b.text()) for b, sid in self._session_btns),
+            pal.accent_hex,
+            pal.pill_active_fg_hex,
+            pal.text_hex,
+            pal.red_hex,
+        )
+        if dyn_sig == self._last_dyn_sig:
+            return
+        self._last_dyn_sig = dyn_sig
+
         for b, sid in self._session_btns:
             b.setStyleSheet(_pill_btn_css(sc, active=(sid == self._selected_app_id), radius=9))
 
-        self._card.setStyleSheet(
-            f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(14 * sc)}px; }}"
-        )
         self._art_tile.setPixmap(get_notch_icon("media", pal.accent_hex if self._playing else pal.text_dim_hex, size=round(26 * sc)).pixmap(round(26 * sc), round(26 * sc)))
         self._art_tile.setStyleSheet(
             f"QLabel {{ background: {pal.pill_bg_css}; border: 1px solid {pal.accent_hex if self._playing else pal.card_border_css}; border-radius: {round(12 * sc)}px; }}"
@@ -4143,47 +4303,60 @@ class MediaPage(QWidget):
 
         fm_t = self._title_lbl.fontMetrics()
         self._title_lbl.setText(fm_t.elidedText(self._title, Qt.TextElideMode.ElideRight, round(240 * sc)))
-        self._title_lbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent; border: none;")
-
         fm_a = self._artist_lbl.fontMetrics()
         self._artist_lbl.setText(fm_a.elidedText(self._artist, Qt.TextElideMode.ElideRight, round(240 * sc)))
-        self._artist_lbl.setStyleSheet(f"color: {pal.text_dim_hex}; background: transparent; border: none;")
 
-        isz_sm = round(14 * sc)
         isz_lg = round(18 * sc)
-        sec_css = (
-            f"QPushButton {{ background: {pal.pill_bg_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(16 * sc)}px; }}"
-            f"QPushButton:hover {{ border-color: {pal.accent_hex}; background: {pal.card_hover_css}; }}"
-        )
-        self._btn_prev.setIcon(get_notch_icon("skip_prev", pal.text_hex, size=isz_sm))
-        self._btn_prev.setIconSize(QSize(isz_sm, isz_sm))
-        self._btn_prev.setStyleSheet(sec_css)
-
-        self._btn_next.setIcon(get_notch_icon("skip", pal.text_hex, size=isz_sm))
-        self._btn_next.setIconSize(QSize(isz_sm, isz_sm))
-        self._btn_next.setStyleSheet(sec_css)
-
         self._btn_toggle.setIcon(get_notch_icon("pause" if self._playing else "play", pal.pill_active_fg_hex, size=isz_lg))
         self._btn_toggle.setIconSize(QSize(isz_lg, isz_lg))
-        self._btn_toggle.setStyleSheet(
-            f"QPushButton {{ background: {pal.pill_active_css}; border: none; border-radius: {round(20 * sc)}px; }}"
-        )
-
         self._vol_ic.setPixmap(get_notch_icon("volume_mute" if self._vol_muted else "volume", pal.text_med_hex, size=round(14 * sc)).pixmap(round(14 * sc), round(14 * sc)))
-        self._vol_val_lbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent;")
-        self._vol_slider.setStyleSheet(
-            f"QSlider::groove:horizontal {{ height: {round(5 * sc)}px; background: {pal.track_css}; border-radius: {round(2 * sc)}px; }}"
-            f"QSlider::sub-page:horizontal {{ background: {pal.accent_hex}; border-radius: {round(2 * sc)}px; }}"
-            f"QSlider::handle:horizontal {{ width: {round(12 * sc)}px; height: {round(12 * sc)}px; margin: -{round(4 * sc)}px 0; "
-            f"background: {pal.text_hex}; border: 2px solid {pal.accent_hex}; border-radius: {round(6 * sc)}px; }}"
-        )
         m_ic = "volume_mute" if self._vol_muted else "volume"
         self._btn_mute.setIcon(get_notch_icon(m_ic, pal.red_hex if self._vol_muted else pal.text_med_hex, size=round(13 * sc)))
-        self._btn_mute.setIconSize(QSize(round(13 * sc), round(13 * sc)))
-        self._btn_mute.setStyleSheet(
-            f"QPushButton {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(14 * sc)}px; }}"
-            f"QPushButton:hover {{ border-color: {pal.accent_hex}; }}"
-        )
+
+    def retheme(self) -> None:
+        pal = notch_palette()
+        sc = self._sc
+        static_sig = (pal.accent_hex, pal.card_css, pal.card_border_css, pal.text_hex, pal.text_dim_hex, pal.pill_active_fg_hex)
+        if static_sig != self._last_static_pal_sig:
+            self._last_static_pal_sig = static_sig
+            self._play_input.setStyleSheet(_input_css(sc, radius=13))
+            self._btn_play_query.setStyleSheet(_pill_btn_css(sc, active=True, radius=13))
+            self._card.setStyleSheet(
+                f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(14 * sc)}px; }}"
+            )
+            self._title_lbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent; border: none;")
+            self._artist_lbl.setStyleSheet(f"color: {pal.text_dim_hex}; background: transparent; border: none;")
+
+            isz_sm = round(14 * sc)
+            sec_css = (
+                f"QPushButton {{ background: {pal.pill_bg_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(16 * sc)}px; }}"
+                f"QPushButton:hover {{ border-color: {pal.accent_hex}; background: {pal.card_hover_css}; }}"
+            )
+            self._btn_prev.setIcon(get_notch_icon("skip_prev", pal.text_hex, size=isz_sm))
+            self._btn_prev.setIconSize(QSize(isz_sm, isz_sm))
+            self._btn_prev.setStyleSheet(sec_css)
+
+            self._btn_next.setIcon(get_notch_icon("skip", pal.text_hex, size=isz_sm))
+            self._btn_next.setIconSize(QSize(isz_sm, isz_sm))
+            self._btn_next.setStyleSheet(sec_css)
+
+            self._btn_toggle.setStyleSheet(
+                f"QPushButton {{ background: {pal.pill_active_css}; border: none; border-radius: {round(20 * sc)}px; }}"
+            )
+            self._vol_val_lbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent;")
+            self._vol_slider.setStyleSheet(
+                f"QSlider::groove:horizontal {{ height: {round(5 * sc)}px; background: {pal.track_css}; border-radius: {round(2 * sc)}px; }}"
+                f"QSlider::sub-page:horizontal {{ background: {pal.accent_hex}; border-radius: {round(2 * sc)}px; }}"
+                f"QSlider::handle:horizontal {{ width: {round(12 * sc)}px; height: {round(12 * sc)}px; margin: -{round(4 * sc)}px 0; "
+                f"background: {pal.text_hex}; border: 2px solid {pal.accent_hex}; border-radius: {round(6 * sc)}px; }}"
+            )
+            self._btn_mute.setIconSize(QSize(round(13 * sc), round(13 * sc)))
+            self._btn_mute.setStyleSheet(
+                f"QPushButton {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(14 * sc)}px; }}"
+                f"QPushButton:hover {{ border-color: {pal.accent_hex}; }}"
+            )
+        self._last_dyn_sig = None
+        self._sync_dynamic_view()
 
 
 # ── 10. In-Panel Popovers: Dock Customize & Notch Settings ───────────────────
@@ -4367,6 +4540,8 @@ class NotchSettingsOverlay(QWidget):
     chat_submitted = pyqtSignal(str)
     hud_action_requested = pyqtSignal(str)  # customize | providers | setup | permissions | tiers | plugins | memory | remote | todos
     _tele_sig = pyqtSignal(object)
+    _audio_sig = pyqtSignal(object)
+    _tasks_sig = pyqtSignal(str)
 
     def __init__(self, main_win: Optional[QWidget] = None, scale: float = 1.0, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -4374,7 +4549,10 @@ class NotchSettingsOverlay(QWidget):
         self._sc = max(0.5, float(scale))
         self._active = False
         self._history_items: list[tuple[str, str]] = []
+        self._last_retheme_sig: Optional[tuple] = None
         self._tele_sig.connect(self._apply_telemetry)
+        self._audio_sig.connect(self._apply_audio_combos)
+        self._tasks_sig.connect(self._apply_tasks_text)
         self.setStyleSheet("background: transparent;")
 
         self._tele_tick = QTimer(self)
@@ -4743,38 +4921,58 @@ class NotchSettingsOverlay(QWidget):
             self._refresh_tasks_text()
 
     def _refresh_audio_combos(self) -> None:
-        try:
-            from core.audio_devices import DEFAULT_LABEL, get_input_devices, get_output_devices
-            from memory.config_manager import (
-                get_audio_routing_mode,
-                get_conversation_microphone,
-                get_output_device,
-                get_voice,
-            )
+        def _work():
+            payload: dict[str, Any] = {}
+            try:
+                from core.audio_devices import DEFAULT_LABEL, get_input_devices, get_output_devices
+                from memory.config_manager import (
+                    get_audio_routing_mode,
+                    get_conversation_microphone,
+                    get_output_device,
+                    get_voice,
+                )
 
-            in_devs = get_input_devices(refresh=False)
-            out_devs = get_output_devices(refresh=False)
-            cur_in = get_conversation_microphone() or DEFAULT_LABEL
-            cur_out = get_output_device() or DEFAULT_LABEL
-            cur_v = get_voice()
-            cur_r = get_audio_routing_mode()
+                payload = {
+                    "in_devs": get_input_devices(refresh=False),
+                    "out_devs": get_output_devices(refresh=False),
+                    "cur_in": get_conversation_microphone() or DEFAULT_LABEL,
+                    "cur_out": get_output_device() or DEFAULT_LABEL,
+                    "cur_v": get_voice(),
+                    "cur_r": get_audio_routing_mode(),
+                }
+            except Exception:
+                return
+            try:
+                self._audio_sig.emit(payload)
+            except RuntimeError:
+                pass
 
-            for cb, items, cur in ((self._cb_mic, in_devs, cur_in), (self._cb_spk, out_devs, cur_out)):
-                cb.blockSignals(True)
-                cb.clear()
-                cb.addItems(items)
-                i = cb.findText(cur)
-                cb.setCurrentIndex(i if i >= 0 else 0)
-                cb.blockSignals(False)
+        threading.Thread(target=_work, daemon=True, name="notch-audio-combos").start()
 
-            iv = self._cb_voice.findText(cur_v)
-            if iv >= 0:
-                self._cb_voice.setCurrentIndex(iv)
-            ir = self._cb_route.findData(cur_r)
-            if ir >= 0:
-                self._cb_route.setCurrentIndex(ir)
-        except Exception:
-            pass
+    def _apply_audio_combos(self, payload: object) -> None:
+        if not isinstance(payload, dict) or not payload:
+            return
+        in_devs = payload.get("in_devs") or []
+        out_devs = payload.get("out_devs") or []
+        cur_in = payload.get("cur_in") or ""
+        cur_out = payload.get("cur_out") or ""
+        cur_v = payload.get("cur_v") or ""
+        cur_r = payload.get("cur_r") or ""
+
+        for cb, items, cur in ((self._cb_mic, in_devs, cur_in), (self._cb_spk, out_devs, cur_out)):
+            cb.blockSignals(True)
+            cb.clear()
+            cb.addItems(items)
+            i = cb.findText(cur)
+            cb.setCurrentIndex(i if i >= 0 else 0)
+            cb.blockSignals(False)
+
+        iv = self._cb_voice.findText(cur_v)
+        if iv >= 0:
+            self._cb_voice.setCurrentIndex(iv)
+        ir = self._cb_route.findData(cur_r)
+        if ir >= 0:
+            self._cb_route.setCurrentIndex(ir)
 
     def _on_mic_selected(self) -> None:
         val = self._cb_mic.currentText()
@@ -4860,28 +5058,38 @@ class NotchSettingsOverlay(QWidget):
         self._chat_log_box.setPlainText("\n".join(lines) or "No conversation entries yet.")
 
     def _refresh_tasks_text(self) -> None:
-        lines: list[str] = []
-        try:
-            from actions.reminder import list_reminders
+        def _work():
+            lines: list[str] = []
+            try:
+                from actions.reminder import list_reminders
 
-            res = list_reminders("upcoming")
-            rems = (getattr(res, "data", None) or {}).get("reminders") or []
-            lines.append(f"Pending Reminders: {len(rems)}")
-            for r in rems[:5]:
-                lines.append(f"• {str(r.get('due_time', ''))[:16].replace('T', ' ')} — {r.get('message', '')}")
-        except Exception:
-            pass
-        try:
-            from core.dispatcher import BackgroundWorkflowDispatcher
+                res = list_reminders("upcoming")
+                rems = (getattr(res, "data", None) or {}).get("reminders") or []
+                lines.append(f"Pending Reminders: {len(rems)}")
+                for r in rems[:5]:
+                    lines.append(f"• {str(r.get('due_time', ''))[:16].replace('T', ' ')} — {r.get('message', '')}")
+            except Exception:
+                pass
+            try:
+                from core.dispatcher import BackgroundWorkflowDispatcher
 
-            jobs = BackgroundWorkflowDispatcher.get_instance().list_jobs()
-            if jobs:
-                lines.append(f"\nBackground Workers: {len(jobs)}")
-                for j in jobs[:4]:
-                    lines.append(f"• {j.get('folder', 'Task')} [{j.get('status', '')}]")
-        except Exception:
-            pass
-        self._tasks_lbl.setText("\n".join(lines) or "No active reminders or background tasks.")
+                jobs = BackgroundWorkflowDispatcher.get_instance().list_jobs()
+                if jobs:
+                    lines.append(f"\nBackground Workers: {len(jobs)}")
+                    for j in jobs[:4]:
+                        lines.append(f"• {j.get('folder', 'Task')} [{j.get('status', '')}]")
+            except Exception:
+                pass
+            try:
+                self._tasks_sig.emit("\n".join(lines) or "No active reminders or background tasks.")
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_work, daemon=True, name="notch-tasks-poll").start()
+
+    def _apply_tasks_text(self, text: str) -> None:
+        if self._tasks_lbl.text() != text:
+            self._tasks_lbl.setText(text)
 
     def _pick_style(self, st: str) -> None:
         self.mini_style_selected.emit(st)
@@ -4938,7 +5146,8 @@ class NotchSettingsOverlay(QWidget):
         if active:
             if not self._tele_tick.isActive() and self._stack.currentIndex() == 2:
                 self._tele_tick.start()
-            self._refresh_chat_log()
+            if self._stack.currentIndex() == 3:
+                self._refresh_chat_log()
             self.retheme()
         else:
             self._tele_tick.stop()
@@ -4946,38 +5155,24 @@ class NotchSettingsOverlay(QWidget):
     def sync_voice_state(self, engine: str, muted: bool, can_undo: bool, history: Optional[list[tuple[str, str]]] = None) -> None:
         if history is not None:
             self._history_items = list(history[-40:])
-        self._engine_lbl.setText("LOCAL (OLLAMA)" if ("local" in engine.lower() or "ollama" in engine.lower()) else "GEMINI LIVE")
-        self._btn_mic.setText("MUTED" if muted else "MIC ACTIVE")
+        eng_txt = "LOCAL (OLLAMA)" if ("local" in engine.lower() or "ollama" in engine.lower()) else "GEMINI LIVE"
+        if self._engine_lbl.text() != eng_txt:
+            self._engine_lbl.setText(eng_txt)
+        mic_txt = "MUTED" if muted else "MIC ACTIVE"
+        mic_changed = self._btn_mic.text() != mic_txt
+        if mic_changed:
+            self._btn_mic.setText(mic_txt)
+            pal = notch_palette()
+            self._btn_mic.setStyleSheet(_pill_btn_css(self._sc, danger=bool(muted), radius=8))
         for b, act_id in self._hud_action_btns:
             if act_id == "undo":
                 b.setEnabled(bool(can_undo))
         if self._stack.currentIndex() == 3:
             self._refresh_chat_log()
-        self.retheme()
 
     def retheme(self) -> None:
         pal = notch_palette()
         sc = self._sc
-        self._seg.retheme()
-        self._btn_done.setStyleSheet(_pill_btn_css(sc, active=True, radius=8))
-
-        for lbl in self.findChildren(QLabel):
-            if lbl.property("notch_sec_hdr"):
-                lbl.setStyleSheet(f"color: {pal.accent_hex}; background: transparent; border-bottom: 1px solid {pal.divider_css}; padding-bottom: 2px;")
-
-        for card in self.findChildren(QFrame):
-            if card.property("notch_setting_card"):
-                card.setStyleSheet(
-                    f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(10 * sc)}px; }}"
-                )
-
-        for l in (self._lbl_brain, self._lbl_mini, self._lbl_hud, self._lbl_brw, self._lbl_st, self._tel_info, self._tasks_lbl) + tuple(self._aud_lbls):
-            l.setStyleSheet(f"color: {pal.text_med_hex}; background: transparent; border: none;")
-
-        self._engine_lbl.setStyleSheet(
-            f"color: {pal.text_dim_hex}; background: {pal.card_css}; border: 1px solid {pal.card_border_css}; "
-            f"border-radius: {round(6 * sc)}px; padding: {round(2 * sc)}px {round(7 * sc)}px;"
-        )
 
         cur_style = "notch"
         hud_st = "face"
@@ -5002,6 +5197,43 @@ class NotchSettingsOverlay(QWidget):
         except Exception:
             pass
 
+        is_muted = "MUTED" in self._btn_mic.text()
+        retheme_sig = (
+            pal.accent_hex,
+            pal.card_css,
+            pal.text_hex,
+            cur_style,
+            hud_st,
+            brw,
+            st_on,
+            eng_local,
+            is_muted,
+        )
+        if retheme_sig == self._last_retheme_sig:
+            return
+        self._last_retheme_sig = retheme_sig
+
+        self._seg.retheme()
+        self._btn_done.setStyleSheet(_pill_btn_css(sc, active=True, radius=8))
+
+        for lbl in self.findChildren(QLabel):
+            if lbl.property("notch_sec_hdr"):
+                lbl.setStyleSheet(f"color: {pal.accent_hex}; background: transparent; border-bottom: 1px solid {pal.divider_css}; padding-bottom: 2px;")
+
+        for card in self.findChildren(QFrame):
+            if card.property("notch_setting_card"):
+                card.setStyleSheet(
+                    f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(10 * sc)}px; }}"
+                )
+
+        for l in (self._lbl_brain, self._lbl_mini, self._lbl_hud, self._lbl_brw, self._lbl_st, self._tel_info, self._tasks_lbl) + tuple(self._aud_lbls):
+            l.setStyleSheet(f"color: {pal.text_med_hex}; background: transparent; border: none;")
+
+        self._engine_lbl.setStyleSheet(
+            f"color: {pal.text_dim_hex}; background: {pal.card_css}; border: 1px solid {pal.card_border_css}; "
+            f"border-radius: {round(6 * sc)}px; padding: {round(2 * sc)}px {round(7 * sc)}px;"
+        )
+
         self._btn_brain.setText("Local (Ollama)" if eng_local else "Gemini Live")
         self._btn_brain.setStyleSheet(_pill_btn_css(sc, active=True, radius=7))
         self._btn_providers.setStyleSheet(_pill_btn_css(sc, radius=7))
@@ -5019,7 +5251,6 @@ class NotchSettingsOverlay(QWidget):
         for b, _ in self._hud_action_btns:
             b.setStyleSheet(_pill_btn_css(sc, radius=7))
 
-        is_muted = "MUTED" in self._btn_mic.text()
         self._btn_mic.setStyleSheet(_pill_btn_css(sc, danger=is_muted, radius=8))
         self._btn_stop.setStyleSheet(_pill_btn_css(sc, danger=True, radius=8))
         self._btn_aud_mute.setStyleSheet(_pill_btn_css(sc, radius=8))

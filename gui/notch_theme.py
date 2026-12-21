@@ -82,8 +82,33 @@ class NotchPalette:
     warn_hex: str
 
 
+_PALETTE_CACHE: tuple[tuple[str, ...], NotchPalette] | None = None
+
+
 def notch_palette() -> NotchPalette:
-    """Compute current Notch palette strictly from `gui.theme.C`."""
+    """Compute current Notch palette strictly from `gui.theme.C` (cached per palette tuple)."""
+    global _PALETTE_CACHE
+    key = (
+        C.BG,
+        C.DARK,
+        C.PANEL,
+        C.PANEL2,
+        C.BORDER,
+        C.BORDER_B,
+        C.PRI,
+        C.PRI_DIM,
+        C.PRI_GHO,
+        C.TEXT,
+        C.TEXT_DIM,
+        C.TEXT_MED,
+        C.GREEN,
+        C.GREEN_D,
+        C.RED,
+        C.ACC,
+    )
+    if _PALETTE_CACHE is not None and _PALETTE_CACHE[0] == key:
+        return _PALETTE_CACHE[1]
+
     c_bg = _q(C.BG)
     c_dark = _q(C.DARK)
     c_panel = _q(C.PANEL)
@@ -122,7 +147,7 @@ def notch_palette() -> NotchPalette:
     lum = 0.299 * c_pri.red() + 0.587 * c_pri.green() + 0.114 * c_pri.blue()
     pill_fg = _q(C.DARK) if lum >= 92 else _q(C.WHITE)
 
-    return NotchPalette(
+    pal = NotchPalette(
         bg=shell_bg,
         bg_css=_rgba_css(shell_bg),
         shell_border=shell_border_col,
@@ -165,6 +190,8 @@ def notch_palette() -> NotchPalette:
         warn=c_acc,
         warn_hex=C.ACC,
     )
+    _PALETTE_CACHE = (key, pal)
+    return pal
 
 
 _SVG_ICONS: Dict[str, str] = {
@@ -244,5 +271,7 @@ def get_notch_icon(name: str, color: str, size: int = 16, stroke: float = 1.9) -
         finally:
             p.end()
     icon = QIcon(pix)
+    if len(_ICON_CACHE) >= 256:
+        _ICON_CACHE.clear()
     _ICON_CACHE[key] = icon
     return icon

@@ -145,6 +145,8 @@ class ScreenTimeTracker:
         self._running = False
         self._stop_ev = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._cached_limit_sec: Optional[int] = None
+        self._summary_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._init_db()
 
     @classmethod
@@ -154,16 +156,17 @@ class ScreenTimeTracker:
                 cls._instance = cls()
             return cls._instance
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, set_wal: bool = False) -> sqlite3.Connection:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self._db_path), timeout=10.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
+        if set_wal:
+            conn.execute("PRAGMA journal_mode=WAL;")
         return conn
 
     def _init_db(self) -> None:
         with self._lock:
-            conn = self._connect()
+            conn = self._connect(set_wal=True)
             try:
                 with conn:
                     conn.execute(
@@ -288,19 +291,24 @@ class ScreenTimeTracker:
                     )
             finally:
                 conn.close()
+            self._summary_cache.pop(day_str, None)
 
     def get_daily_limit_sec(self) -> int:
         with self._lock:
+            if self._cached_limit_sec is not None:
+                return self._cached_limit_sec
             conn = self._connect()
             try:
                 row = conn.execute("SELECT value FROM meta WHERE key = 'daily_limit_sec'").fetchone()
                 if row:
                     val = int(float(row["value"]))
-                    return max(600, min(24 * 3600, val))
+                    self._cached_limit_sec = max(600, min(24 * 3600, val))
+                    return self._cached_limit_sec
             except Exception:
                 pass
             finally:
                 conn.close()
+            self._cached_limit_sec = DEFAULT_DAILY_LIMIT_SEC
         return DEFAULT_DAILY_LIMIT_SEC
 
     def set_daily_limit_sec(self, seconds: int) -> int:
@@ -316,14 +324,20 @@ class ScreenTimeTracker:
                     )
             finally:
                 conn.close()
+            self._cached_limit_sec = clamped
+            self._summary_cache.clear()
         return clamped
 
     def get_summary(self, target_day: Optional[date] = None) -> dict[str, Any]:
         ref = target_day or date.today()
         day_str = ref.isoformat()
-        limit_sec = self.get_daily_limit_sec()
+        now_m = time.monotonic()
 
         with self._lock:
+            cached = self._summary_cache.get(day_str)
+            if cached is not None and (now_m - cached[0]) < 2.0:
+                return cached[1]
+            limit_sec = self.get_daily_limit_sec()
             conn = self._connect()
             try:
                 rows = conn.execute(
@@ -371,7 +385,7 @@ class ScreenTimeTracker:
             )
 
         remaining_sec = max(0.0, float(limit_sec) - total_sec)
-        return {
+        result = {
             "enabled": self.is_enabled(),
             "date": day_str,
             "total_sec": total_sec,
@@ -385,6 +399,9 @@ class ScreenTimeTracker:
             "apps": apps,
             "week": week,
         }
+        with self._lock:
+            self._summary_cache[day_str] = (time.monotonic(), result)
+        return result
 
 
 def get_screen_time_tracker() -> ScreenTimeTracker:

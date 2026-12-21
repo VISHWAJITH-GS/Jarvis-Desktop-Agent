@@ -857,3 +857,110 @@ def test_media_player_notch_section(qapp, monkeypatch):
     finally:
         win.close()
         win.deleteLater()
+
+
+def test_notch_typing_and_lightweight_updates_performance(qapp, tmp_path, monkeypatch):
+    """Verify typing, QPlainTextEdit focus, expanded FX ticks, clock ticks, media pills, and ScreenTime caching are lightweight."""
+    from services.screen_time import ScreenTimeTracker
+
+    notch = NotchWidget(scale=1.0, assistant_name="JARVIS")
+    try:
+        notch.show_collapsed()
+        notch.expand()
+        notch._anim.setCurrentTime(notch._anim.duration() + 50)
+        notch._anim.stop()
+        notch._on_anim_finished()
+
+        # 1. Typing in HomePage._chat_input must NOT rebuild history cards on every keystroke
+        home = notch._page_widgets["home"]
+        notch._record_conv("you", "Hello")
+        notch._record_conv("jarvis", "Hi there")
+        home._chat_input.setText("a")
+        qapp.processEvents()
+        first_card = home._hist_lay.itemAt(0).widget()
+        assert first_card is not None
+
+        for ch in ("ab", "abc", "abcd", "abcde"):
+            home._chat_input.setText(ch)
+        qapp.processEvents()
+        # Same card instance still alive (not destroyed/recreated per keystroke)
+        assert home._hist_lay.itemAt(0).widget() is first_card
+
+        # Streaming transcript chunks (record=False) must NOT spam _conv_history
+        before_len = len(notch._conv_history)
+        notch.set_transcript("Stream chunk one", record=False)
+        notch.set_transcript("Stream chunk one two", record=False)
+        assert len(notch._conv_history) == before_len
+        assert notch._speech_text == "Stream chunk one two"
+
+        # Appending one committed message inserts only 1 new card without rebuilding existing cards
+        notch._record_conv("you", "Follow-up")
+        assert home._hist_lay.itemAt(0).widget() is first_card
+        assert home._hist_lay.count() == 4  # 3 cards + trailing stretch
+
+        # 2. Clicking QPlainTextEdit.viewport() inside NotesPage must resolve as notch input
+        notch.set_page("notes", animate=False)
+        notes_p = notch._page_widgets["notes"]
+        notes_p._open_new_note()
+        vp = notes_p._note_input.viewport()
+        assert notch._is_notch_input(vp) is True
+        press_ev = QMouseEvent(
+            QEvent.Type.MouseButtonPress,
+            QPointF(10, 10),
+            QPointF(10, 10),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        notch.eventFilter(vp, press_ev)
+        assert notch._input_focus_active is True
+
+        # 3. Expanded NotchWidget does NOT repaint entire shell on _on_fx_tick when idle/listening
+        notch.set_state("LISTENING")
+        notch._trans_pulse = 0.0
+        notch._color_anim.stop()
+        notch._pulse_anim.stop()
+        repaints = []
+        orig_update = NotchWidget.update
+        monkeypatch.setattr(notch, "update", lambda *a, **kw: repaints.append(1))
+        notch._on_fx_tick()
+        assert repaints == []
+        monkeypatch.setattr(notch, "update", lambda *a, **kw: orig_update(notch, *a, **kw))
+
+        # 4. ClockPage updates world clock labels in-place without recreating row widgets
+        notch.set_page("clock", animate=False)
+        clk_p = notch._page_widgets["clock"]
+        clk_p._render_clocks()
+        row_0_widget = clk_p._wc_list.itemAt(0).widget()
+        clk_p._render_clocks()
+        assert clk_p._wc_list.itemAt(0).widget() is row_0_widget
+
+        # 5. MediaPage skips rebuilding unchanged session pills
+        notch.set_page("media", animate=False)
+        mp = notch._page_widgets["media"]
+        snap = {
+            "sessions": [
+                {"id": "Chrome", "source": "Chrome", "title": "Song A", "artist": "Artist", "playing": True},
+                {"id": "Spotify.exe", "source": "Spotify", "title": "Song B", "artist": "Artist", "playing": False},
+            ],
+            "vol": 50,
+        }
+        mp._apply_snapshot(snap)
+        pill_btn = mp._session_btns[0][0]
+        mp._apply_snapshot(snap)
+        assert mp._session_btns[0][0] is pill_btn
+
+        # 6. ScreenTimeTracker caches summary and invalidates on write
+        tracker = ScreenTimeTracker(db_path=tmp_path / "st.db", enabled_checker=lambda: True)
+        tracker.record_app_usage("Code", 60.0)
+        s1 = tracker.get_summary()
+        s2 = tracker.get_summary()
+        assert s1 is s2
+        tracker.record_app_usage("Code", 60.0)
+        s3 = tracker.get_summary()
+        assert s3 is not s1
+        assert s3["total_sec"] == pytest.approx(120.0)
+    finally:
+        notch.hide_notch()
+        notch.close()
+        notch.deleteLater()

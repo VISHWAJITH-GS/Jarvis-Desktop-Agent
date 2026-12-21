@@ -53,11 +53,23 @@ class JarvisMarkButton(QPushButton):
         self.setToolTip("Open full JARVIS HUD")
 
     def set_voice_visual(self, dot_color: QColor, alpha: float = 1.0, phase: float = 0.0, muted: bool = False) -> None:
+        new_rgba = dot_color.rgba()
+        new_alpha = max(0.15, min(1.0, float(alpha)))
+        new_phase = float(phase)
+        new_muted = bool(muted)
+        if (
+            new_rgba == self._dot_col.rgba()
+            and abs(new_alpha - self._dot_alpha) < 0.015
+            and abs(new_phase - self._phase) < 0.025
+            and new_muted == self._muted
+        ):
+            return
         self._dot_col = QColor(dot_color)
-        self._dot_alpha = max(0.15, min(1.0, float(alpha)))
-        self._phase = float(phase)
-        self._muted = bool(muted)
-        self.update()
+        self._dot_alpha = new_alpha
+        self._phase = new_phase
+        self._muted = new_muted
+        if self.isVisible():
+            self.update()
 
     def paintEvent(self, event) -> None:
         w, h = float(self.width()), float(self.height())
@@ -146,8 +158,12 @@ class BatteryChip(QWidget):
         self.setFixedSize(round(62 * self._sc), round(22 * self._sc))
 
     def set_battery(self, percent: Optional[float], charging: bool = False) -> None:
-        self._percent = None if percent is None else max(0.0, min(100.0, float(percent)))
-        self._charging = bool(charging)
+        norm_pct = None if percent is None else max(0.0, min(100.0, float(percent)))
+        norm_chg = bool(charging)
+        if norm_pct == self._percent and norm_chg == self._charging:
+            return
+        self._percent = norm_pct
+        self._charging = norm_chg
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -237,12 +253,22 @@ class RingGauge(QWidget):
         sub_text: Optional[str] = None,
         accent: Optional[str] = None,
     ) -> None:
-        self._fraction = max(0.0, min(1.0, float(fraction)))
-        self._center_text = str(center_text)
-        if label is not None:
-            self._label = str(label)
-        if sub_text is not None:
-            self._sub_text = str(sub_text)
+        new_frac = max(0.0, min(1.0, float(fraction)))
+        new_center = str(center_text)
+        new_label = self._label if label is None else str(label)
+        new_sub = self._sub_text if sub_text is None else str(sub_text)
+        if (
+            abs(new_frac - self._fraction) < 0.002
+            and new_center == self._center_text
+            and new_label == self._label
+            and new_sub == self._sub_text
+            and accent == self._accent_override
+        ):
+            return
+        self._fraction = new_frac
+        self._center_text = new_center
+        self._label = new_label
+        self._sub_text = new_sub
         self._accent_override = accent
         self.update()
 
@@ -453,9 +479,12 @@ class HorizontalProgressBar(QWidget):
         self.setFixedHeight(round(7 * self._sc))
 
     def set_value(self, fraction: float, use_green: Optional[bool] = None) -> None:
-        self._fraction = max(0.0, min(1.0, float(fraction)))
-        if use_green is not None:
-            self._use_green = bool(use_green)
+        new_frac = max(0.0, min(1.0, float(fraction)))
+        new_green = self._use_green if use_green is None else bool(use_green)
+        if abs(new_frac - self._fraction) < 0.003 and new_green == self._use_green:
+            return
+        self._fraction = new_frac
+        self._use_green = new_green
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -630,33 +659,49 @@ class DockBar(QWidget):
         self._lay.addWidget(self._plus_btn)
         self._shutdown_btn.setFixedSize(bsz, bsz)
         self._lay.addWidget(self._shutdown_btn)
+        self._last_pal_sig: tuple | None = None
         self.retheme()
 
+    def _style_tab_btn(self, tid: str, b: QPushButton, pal, isz: int, pill_r: int) -> None:
+        icon_name, _ = self.TAB_META[tid]
+        active = tid == self._active
+        fg = pal.pill_active_fg_hex if active else pal.text_dim_hex
+        b.setIcon(get_notch_icon(icon_name, fg, size=isz, stroke=2.0 if active else 1.75))
+        b.setIconSize(QSize(isz, isz))
+        if active:
+            b.setStyleSheet(
+                f"QPushButton {{ background: {pal.pill_active_css}; border: none; border-radius: {pill_r}px; }}"
+            )
+        else:
+            b.setStyleSheet(
+                f"QPushButton {{ background: transparent; border: none; border-radius: {pill_r}px; }}"
+                f"QPushButton:hover {{ background: {pal.card_hover_css}; }}"
+            )
+
     def set_active(self, tab_id: str) -> None:
-        if tab_id in self._btns:
-            self._active = tab_id
+        if tab_id not in self._btns or tab_id == self._active:
+            return
+        prev = self._active
+        self._active = tab_id
+        pal = notch_palette()
+        pal_sig = (pal.accent_hex, pal.text_dim_hex, pal.card_hover_css, pal.pill_active_fg_hex, pal.red_hex)
+        if self._last_pal_sig != pal_sig:
             self.retheme()
+            return
+        isz = round(16 * self._sc)
+        pill_r = round(10 * self._sc)
+        if prev in self._btns:
+            self._style_tab_btn(prev, self._btns[prev], pal, isz, pill_r)
+        self._style_tab_btn(tab_id, self._btns[tab_id], pal, isz, pill_r)
 
     def retheme(self) -> None:
         pal = notch_palette()
         sc = self._sc
         isz = round(16 * sc)
         pill_r = round(10 * sc)
+        self._last_pal_sig = (pal.accent_hex, pal.text_dim_hex, pal.card_hover_css, pal.pill_active_fg_hex, pal.red_hex)
         for tid, b in self._btns.items():
-            icon_name, _ = self.TAB_META[tid]
-            active = tid == self._active
-            fg = pal.pill_active_fg_hex if active else pal.text_dim_hex
-            b.setIcon(get_notch_icon(icon_name, fg, size=isz, stroke=2.0 if active else 1.75))
-            b.setIconSize(QSize(isz, isz))
-            if active:
-                b.setStyleSheet(
-                    f"QPushButton {{ background: {pal.pill_active_css}; border: none; border-radius: {pill_r}px; }}"
-                )
-            else:
-                b.setStyleSheet(
-                    f"QPushButton {{ background: transparent; border: none; border-radius: {pill_r}px; }}"
-                    f"QPushButton:hover {{ background: {pal.card_hover_css}; }}"
-                )
+            self._style_tab_btn(tid, b, pal, isz, pill_r)
 
         self._div.setStyleSheet(f"background: {pal.divider_css}; border: none;")
         self._plus_btn.setIcon(get_notch_icon("plus", pal.text_dim_hex, size=isz, stroke=1.9))

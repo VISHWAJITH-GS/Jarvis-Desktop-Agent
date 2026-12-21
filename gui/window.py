@@ -1228,13 +1228,13 @@ class MainWindow(
         if hasattr(self, "hud") and hasattr(self.hud, "stream_user_text"):
             self.hud.stream_user_text(text)
         if getattr(self, "_notch", None) is not None and str(text or "").strip():
-            self._notch.set_transcript(f"You: {str(text).strip()}")
+            self._notch.set_transcript(f"You: {str(text).strip()}", record=False)
 
     def _on_stream_reply(self, text: str):
         if hasattr(self, "hud") and hasattr(self.hud, "stream_reply_text"):
             self.hud.stream_reply_text(text)
         if getattr(self, "_notch", None) is not None and str(text or "").strip():
-            self._notch.set_transcript(str(text).strip())
+            self._notch.set_transcript(str(text).strip(), record=False)
 
     def mousePressEvent(self, e):
         if self._handle_mouse_press(e):
