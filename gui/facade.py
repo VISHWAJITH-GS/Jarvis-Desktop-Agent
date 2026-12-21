@@ -13,13 +13,14 @@ import json
 import logging
 import os
 import platform
+import re
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
 
-from PyQt6.QtCore import QObject, QRect, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QKeySequence, QShortcut
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -28,6 +29,7 @@ from gui.base import (
     BASE_DIR,
     CONFIG_DIR,
     _OS,
+    _FramelessWindowResizeMixin,
     _load_app_fonts,
     _read_full_config,
     current_palette,
@@ -107,35 +109,63 @@ class _HistoryLog:
         return "\n".join(self._lines)
 
 
-class _PopupShell(QWidget):
-    """Lightweight frameless floating host for lazy overlays (Setup, Providers, Settings, etc.)."""
+class _PopupShell(_FramelessWindowResizeMixin, QWidget):
+    """Lightweight frameless floating host for lazy overlays and display windows."""
 
-    def __init__(self, child: QWidget, w: int = 560, h: int = 520, title: str = "JARVIS"):
+    def __init__(
+        self,
+        child: QWidget,
+        w: int = 560,
+        h: int = 520,
+        title: str = "JARVIS",
+        display_role: str = "",
+        geometry: QRect | None = None,
+        maximizable: bool = False,
+        drag_handles: tuple[QWidget, ...] = (),
+    ):
         super().__init__(None)
+        self._display_role = str(display_role or "")
+        self._maximizable = bool(maximizable)
+        self._is_maximized_disp = False
+        self._max_btn: QPushButton | None = None
+        self._drag_handles: tuple[QWidget, ...] = tuple(drag_handles or ())
         self.setWindowTitle(title)
-        self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool
-        )
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        flags |= Qt.WindowType.Window if self._display_role else Qt.WindowType.Tool
+        self.setWindowFlags(flags)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.setMinimumSize(260, 220)
+        self._init_frameless_resize()
 
-        scr = QApplication.primaryScreen()
-        avail = scr.availableGeometry() if scr else QRect(0, 0, 1280, 720)
-        ww = min(int(w), max(360, avail.width() - 32))
-        hh = min(int(h), max(300, avail.height() - 32))
-        self.setGeometry(
-            avail.left() + (avail.width() - ww) // 2,
-            avail.top() + (avail.height() - hh) // 2,
-            ww,
-            hh,
-        )
+        if geometry is not None:
+            self.setGeometry(geometry)
+        else:
+            scr = QApplication.primaryScreen()
+            avail = scr.availableGeometry() if scr else QRect(0, 0, 1280, 720)
+            ww = min(int(w), max(360, avail.width() - 32))
+            hh = min(int(h), max(300, avail.height() - 32))
+            self.setGeometry(
+                avail.left() + (avail.width() - ww) // 2,
+                avail.top() + (avail.height() - hh) // 2,
+                ww,
+                hh,
+            )
+        self._normal_geom = self.geometry()
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         child.setParent(self)
         lay.addWidget(child)
+
+        child.setMouseTracking(True)
+        child.installEventFilter(self)
+        for dh in self._drag_handles:
+            try:
+                dh.setMouseTracking(True)
+                dh.installEventFilter(self)
+            except Exception:
+                pass
 
         # Auto-close shell when overlay hides itself
         self._child = child
@@ -144,8 +174,68 @@ class _PopupShell(QWidget):
         self._watch_timer.timeout.connect(self._check_child_hidden)
         self._watch_timer.start()
 
+    def set_maximize_button(self, btn: QPushButton | None) -> None:
+        self._max_btn = btn
+
+    def toggle_maximize(self) -> None:
+        if not self._maximizable:
+            return
+        scr = self.screen() or QApplication.primaryScreen()
+        avail = scr.availableGeometry() if scr else QRect(0, 0, 1280, 720)
+        if not self._is_maximized_disp:
+            self._normal_geom = self.geometry()
+            self._is_maximized_disp = True
+            self.setGeometry(avail)
+            if self._max_btn is not None:
+                self._max_btn.setText("❐")
+                self._max_btn.setToolTip("Restore")
+        else:
+            self._is_maximized_disp = False
+            if self._normal_geom is not None:
+                self.setGeometry(self._normal_geom)
+            if self._max_btn is not None:
+                self._max_btn.setText("□")
+                self._max_btn.setToolTip("Maximize")
+
+    def mousePressEvent(self, event) -> None:
+        if self._handle_mouse_press(event):
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._handle_mouse_move(event):
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._handle_mouse_release(event)
+        super().mouseReleaseEvent(event)
+
+    def eventFilter(self, watched, event) -> bool:
+        if self._filter_child_mouse_event(watched, event):
+            return True
+        if watched in self._drag_handles:
+            et = event.type()
+            if et == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
+                if self._maximizable:
+                    self.toggle_maximize()
+                    return True
+            elif et == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                if not getattr(self, "_is_maximized_disp", False):
+                    self._drag_start = event.globalPosition().toPoint()
+                    self._win_start = self.pos()
+                    return True
+            elif et == QEvent.Type.MouseMove and (event.buttons() & Qt.MouseButton.LeftButton):
+                if getattr(self, "_drag_start", None) is not None and not getattr(self, "_is_maximized_disp", False):
+                    delta = event.globalPosition().toPoint() - self._drag_start
+                    self.move(self._win_start + delta)
+                    return True
+            elif et == QEvent.Type.MouseButtonRelease:
+                self._handle_mouse_release(event)
+        return super().eventFilter(watched, event)
+
     def _check_child_hidden(self) -> None:
-        if self._child is None or not self._child.isVisible():
+        if self._child is None or (self._child.isHidden() and not self.isMinimized()):
             self._watch_timer.stop()
             self.close()
 
@@ -228,6 +318,7 @@ class _NotchHost(QObject):
         self._popups: list[QWidget] = []
         self._displays: dict[int, Any] = {}
         self._display_counter = 0
+        self._display_order_counter = 0
         self._reserved_display_ids: set[int] = set()
         self._minimized_display_ids: set[int] = set()
         self._screen_glow_overlay = None
@@ -404,8 +495,30 @@ class _NotchHost(QObject):
         except Exception:
             pass
 
-    def _open_overlay_popup(self, ov: QWidget, w: int = 560, h: int = 520, title: str = "JARVIS") -> _PopupShell:
-        shell = _PopupShell(ov, w=w, h=h, title=title)
+    def _open_overlay_popup(
+        self,
+        ov: QWidget,
+        w: int = 560,
+        h: int = 520,
+        title: str = "JARVIS",
+        display_role: str = "",
+        maximizable: bool = False,
+        drag_handles: tuple[QWidget, ...] = (),
+    ) -> _PopupShell:
+        positioned_roles = ("search", "news", "email", "normal")
+        geom = self._compute_display_geometry(display_role, w, h) if display_role in positioned_roles else None
+        shell = _PopupShell(
+            ov,
+            w=w,
+            h=h,
+            title=title,
+            display_role=display_role,
+            geometry=geom,
+            maximizable=maximizable,
+            drag_handles=drag_handles,
+        )
+        if display_role in positioned_roles:
+            shell._display_order = self._next_display_order()
         self._track_popup(shell)
         ov.show()
         shell.show()
@@ -684,6 +797,13 @@ class _NotchHost(QObject):
         ov.adjustSize()
         self._open_overlay_popup(ov, w=max(540, ov.width()), h=max(460, ov.height()), title="Plugins")
 
+    def _open_plugin_settings(self) -> None:
+        from gui.settings_overlays import PluginSettingsOverlay
+
+        sections = self.get_plugin_settings() if self.get_plugin_settings else []
+        ov = PluginSettingsOverlay(sections)
+        self._open_overlay_popup(ov, w=max(480, getattr(PluginSettingsOverlay, "_OW", 460)), h=520, title="Plugin Settings")
+
     def _open_confirmation_tiers(self) -> None:
         from gui.overlays import ConfirmationTiersOverlay
 
@@ -849,6 +969,139 @@ class _NotchHost(QObject):
             self._reserved_display_ids.add(self._display_counter)
         return self._display_counter
 
+    def _next_display_order(self) -> int:
+        self._display_order_counter += 1
+        return self._display_order_counter
+
+    @staticmethod
+    def _classify_display_role(payload=None, title: str = "") -> str:
+        kind = str(getattr(payload, "kind", "") or "").strip().lower()
+        t_low = str(title or "").strip().lower()
+        if kind == "emails" or (
+            re.search(r"\b(emails?|gmail|inbox)\b", t_low) and "reply" not in t_low
+        ):
+            return "email"
+        if kind == "search" or re.search(r"\bsearch\b", t_low):
+            return "search"
+        if kind == "news" or re.search(r"\bnews\b", t_low):
+            return "news"
+        return "normal"
+
+    def _target_display_screen(self):
+        if self._notch is not None:
+            try:
+                return self._notch._target_screen()
+            except Exception:
+                pass
+        return QApplication.primaryScreen()
+
+    def _visible_display_windows(self, roles: tuple[str, ...] | str, exclude: QWidget | None = None) -> list[QWidget]:
+        role_set = (roles,) if isinstance(roles, str) else tuple(roles)
+        candidates = list(self._displays.values()) + [
+            p for p in self._popups if getattr(p, "_display_role", "") in ("search", "news", "email", "normal")
+        ]
+        out: list[QWidget] = []
+        for w in candidates:
+            if w is None or w is exclude:
+                continue
+            if getattr(w, "_display_role", "normal") not in role_set:
+                continue
+            try:
+                if not w.isVisible() or w.isMinimized():
+                    continue
+            except RuntimeError:
+                continue
+            out.append(w)
+        out.sort(key=lambda w: int(getattr(w, "_display_order", 0)))
+        return out
+
+    def _compute_display_geometry(
+        self,
+        role: str,
+        base_w: int,
+        base_h: int,
+        exclude: QWidget | None = None,
+    ) -> QRect:
+        scr = self._target_display_screen()
+        avail = scr.availableGeometry() if scr else QRect(0, 0, 1280, 720)
+        margin = 18
+        top_clearance = 28
+
+        if role in ("search", "news"):
+            # Search & News appear on the left side with medium width and larger height.
+            max_w = max(320, avail.width() - margin * 2)
+            max_h = max(300, avail.height() - top_clearance - margin)
+            w = min(max_w, max(320, min(520, int(round(avail.width() * 0.34)))))
+            h = min(max_h, max(460, int(round(avail.height() * 0.84))))
+            base_x = avail.left() + margin
+            base_y = avail.top() + max(top_clearance, (avail.height() - h) // 2)
+
+            existing = self._visible_display_windows(("search", "news"), exclude=exclude)
+            if not existing:
+                return QRect(base_x, base_y, w, h)
+
+            cur = existing[-1]
+            step = 24
+            x = cur.x() + step
+            y = cur.y() + step
+            max_left_x = avail.left() + max(margin, (avail.width() // 2) - w)
+            if x > max_left_x:
+                x = base_x
+            if y + h > avail.bottom() - margin:
+                y = avail.top() + top_clearance
+            return QRect(x, y, w, h)
+
+        if role == "email":
+            # Email displays appear on the right side with shorter width and longer height.
+            half_limit = max(240, (avail.width() // 2) - margin * 2)
+            max_h = max(320, avail.height() - top_clearance - margin)
+            target_w = min(410, max(280, int(round(avail.width() * 0.23))))
+            w = min(half_limit, target_w)
+            h = min(max_h, max(480, int(round(avail.height() * 0.86))))
+            base_x = avail.right() - w - margin + 1
+            base_y = avail.top() + max(top_clearance, (avail.height() - h) // 2)
+
+            existing = self._visible_display_windows("email", exclude=exclude)
+            if not existing:
+                return QRect(base_x, base_y, w, h)
+
+            cur = existing[-1]
+            step = 24
+            x = cur.x() - step
+            y = cur.y() + step
+            min_right_x = avail.left() + max(margin, avail.width() // 2)
+            if x < min_right_x:
+                x = base_x
+            if y + h > avail.bottom() - margin:
+                y = avail.top() + top_clearance
+            return QRect(x, y, w, h)
+
+        # Normal display: only normal displays open at center, cascading slightly right for next.
+        max_w = max(320, avail.width() - margin * 2)
+        max_h = max(240, avail.height() - top_clearance - margin)
+        w = min(max_w, max(320, int(base_w)))
+        h = min(max_h, max(240, int(base_h)))
+        center_x = avail.left() + max(margin, (avail.width() - w) // 2)
+        center_y = avail.top() + max(top_clearance, (avail.height() - h) // 2)
+
+        existing = self._visible_display_windows("normal", exclude=exclude)
+        if not existing:
+            return QRect(center_x, center_y, w, h)
+
+        cur = existing[-1]
+        if getattr(cur, "_is_maximized_disp", False):
+            return QRect(center_x, center_y, w, h)
+
+        step_x = 44
+        max_x = avail.right() - w - margin
+        x = cur.x() + step_x
+        if x > max_x:
+            x = max_x if cur.x() < max_x else center_x
+        min_y = avail.top() + top_clearance
+        max_y = max(min_y, avail.bottom() - h - margin)
+        y = max(min_y, min(int(cur.y()), max_y))
+        return QRect(x, y, w, h)
+
     def _on_open_display(self, content_type: str, source, encoded_title: str) -> int:
         from gui.display_windows import JarvisDisplayWindow
 
@@ -864,6 +1117,11 @@ class _NotchHost(QObject):
         self._reserved_display_ids.discard(disp_id)
 
         win = JarvisDisplayWindow(disp_id, f"DISPLAY {disp_id}", content_type, source, title=title)
+        role = self._classify_display_role(title=title)
+        win._display_role = role
+        win._display_order = self._next_display_order()
+        win.set_maximizable(role == "normal" and win.content_type == "text")
+        win.setGeometry(self._compute_display_geometry(role, win.width(), win.height(), exclude=win))
         win.closed.connect(self._on_display_closed)
         self._displays[disp_id] = win
         win.show()
@@ -938,14 +1196,20 @@ class _NotchHost(QObject):
             return
 
         host = QWidget()
-        host.setStyleSheet(f"background: {C.DARK}; border: 1px solid {C.BORDER}; border-radius: 8px;")
+        host.setObjectName("PopupContentHost")
+        host.setStyleSheet(
+            f"QWidget#PopupContentHost {{ background: {C.DARK}; border: 1px solid {C.BORDER}; border-radius: 8px; }}"
+        )
         lay = QVBoxLayout(host)
         lay.setContentsMargins(10, 8, 10, 10)
         lay.setSpacing(6)
 
-        hdr = QHBoxLayout()
+        hdr_bar = QWidget(host)
+        hdr_bar.setStyleSheet("background: transparent; border: none;")
+        hdr_bar.setCursor(Qt.CursorShape.SizeAllCursor)
+        hdr = QHBoxLayout(hdr_bar)
         hdr.setContentsMargins(2, 0, 2, 0)
-        lbl = QLabel(title)
+        lbl = QLabel(title, hdr_bar)
         lbl.setFont(QFont("Montserrat", 9, QFont.Weight.Bold))
         lbl.setStyleSheet(f"color: {C.PRI}; background: transparent; border: none;")
         hdr.addWidget(lbl, 1)
@@ -955,20 +1219,49 @@ class _NotchHost(QObject):
             f"border-radius: 4px; padding: 2px 8px; }}"
             f"QPushButton:hover {{ color: {C.TEXT}; border-color: {C.PRI}; }}"
         )
-        btn_min = QPushButton("—")
+        role = self._classify_display_role(payload=payload, title=title)
+        payload_kind = str(getattr(payload, "kind", "") or "").strip().lower()
+        maximizable = role == "normal" and payload_kind in ("text", "code")
+
+        btn_min = QPushButton("—", hdr_bar)
         btn_min.setFixedSize(26, 22)
+        btn_min.setToolTip("Minimize")
+        btn_min.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_min.setStyleSheet(btn_css)
-        btn_close = QPushButton("✕")
-        btn_close.setFixedSize(26, 22)
-        btn_close.setStyleSheet(btn_css)
         hdr.addWidget(btn_min)
+
+        btn_max: QPushButton | None = None
+        if maximizable:
+            btn_max = QPushButton("□", hdr_bar)
+            btn_max.setFixedSize(26, 22)
+            btn_max.setToolTip("Maximize")
+            btn_max.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_max.setStyleSheet(btn_css)
+            hdr.addWidget(btn_max)
+
+        btn_close = QPushButton("✕", hdr_bar)
+        btn_close.setFixedSize(26, 22)
+        btn_close.setToolTip("Close")
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_close.setStyleSheet(btn_css)
         hdr.addWidget(btn_close)
-        lay.addLayout(hdr)
+        lay.addWidget(hdr_bar)
 
         w = build_content_widget(payload, host)
         lay.addWidget(w, 1)
-        shell = self._open_overlay_popup(host, w=580, h=480, title=title)
+        shell = self._open_overlay_popup(
+            host,
+            w=580,
+            h=480,
+            title=title,
+            display_role=role,
+            maximizable=maximizable,
+            drag_handles=(hdr_bar, lbl),
+        )
+        shell.set_maximize_button(btn_max)
         btn_min.clicked.connect(shell.showMinimized)
+        if btn_max is not None:
+            btn_max.clicked.connect(shell.toggle_maximize)
         btn_close.clicked.connect(shell.close)
 
     def _show_review(self, title: str, summary: str, findings, unclear) -> None:
@@ -1099,6 +1392,7 @@ class JarvisUI:
         _apply_ui_scale()
         self._is_closed = False
         self._app = QApplication.instance() or QApplication(sys.argv)
+        self._app.setQuitOnLastWindowClosed(False)
         self._app.setStyle("Fusion")
         self._app.setStyleSheet((self._app.styleSheet() or "") + "\n" + _NO_SCROLLBAR_STYLE)
         _load_app_fonts()
@@ -1669,7 +1963,7 @@ class JarvisUI:
                         "name": getattr(w, "display_name", f"DISPLAY {d_id}"),
                         "type": getattr(w, "content_type", "image"),
                         "title": getattr(w, "title_text", ""),
-                        "minimized": d_id in getattr(self._win, "_minimized_display_ids", set()),
+                        "minimized": bool(w.isMinimized()) or (d_id in getattr(self._win, "_minimized_display_ids", set())),
                         "maximized": getattr(w, "_is_maximized_disp", False),
                     }
                 )

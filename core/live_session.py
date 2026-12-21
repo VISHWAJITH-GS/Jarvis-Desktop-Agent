@@ -898,6 +898,8 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
             except SystemExit:
                 raise
             except BaseException as e:
+                if getattr(self, "_closed", False):
+                    break
                 # Catches both Exception and BaseExceptionGroup (Python 3.11+
                 # TaskGroup raises BaseExceptionGroup when tasks are cancelled
                 # externally, which `except Exception` would miss, letting the

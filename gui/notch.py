@@ -1105,6 +1105,7 @@ class NotchWidget(QWidget):
             "permissions": "_open_permissions_drawer",
             "tiers": "_open_confirmation_tiers",
             "plugins": "_open_plugin_manager",
+            "plugin_settings": "_open_plugin_settings",
             "memory": "_open_memory_panel",
             "remote": "_open_remote",
             "tasks": "_show_tasks",

@@ -181,7 +181,7 @@ class _EmailRowWidget(QFrame):
         if item.get("unread"):
             dot = QLabel("●", self)
             dot.setFixedWidth(10)
-            dot.setStyleSheet(f"color: {C.PRI}; font-size: 9px; background: transparent;")
+            dot.setStyleSheet(f"color: {C.PRI}; font-size: 9px; background: transparent; border: none;")
             top.addWidget(dot)
 
         name_lbl = QLabel(self)
@@ -189,13 +189,13 @@ class _EmailRowWidget(QFrame):
         name_font.setBold(True)
         name_lbl.setFont(name_font)
         name_lbl.setText(item["sender_name"])
-        name_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        name_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
         top.addWidget(name_lbl)
 
         if item.get("sender_email"):
             addr_lbl = QLabel(f"<{item['sender_email']}>", self)
             addr_lbl.setFont(QFont("Montserrat", 9))
-            addr_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            addr_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
             top.addWidget(addr_lbl)
 
         top.addStretch(1)
@@ -204,7 +204,7 @@ class _EmailRowWidget(QFrame):
         if rel:
             ts_lbl = QLabel(rel, self)
             ts_lbl.setFont(QFont("Montserrat", 8))
-            ts_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            ts_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
             top.addWidget(ts_lbl)
 
         root.addLayout(top)
@@ -216,7 +216,7 @@ class _EmailRowWidget(QFrame):
         fm = QFontMetrics(subj_lbl.font())
         elided_subj = fm.elidedText(item["subject"], Qt.TextElideMode.ElideRight, 420)
         subj_lbl.setText(elided_subj)
-        subj_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        subj_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
         root.addWidget(subj_lbl)
 
         # Optional snippet
@@ -228,7 +228,7 @@ class _EmailRowWidget(QFrame):
             )
             snip_lbl.setText(elided_snip)
             snip_lbl.setToolTip(item["snippet"])
-            snip_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            snip_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
             root.addWidget(snip_lbl)
 
         # Quick action bar (shown on hover/select)
@@ -244,8 +244,8 @@ class _EmailRowWidget(QFrame):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(
                 f"QPushButton {{ color: {C.TEXT}; background: {C.PANEL}; "
-                f"border: 1px solid {C.BORDER}; border-radius: 4px; padding: 2px 8px; }}"
-                f"QPushButton:hover {{ border-color: {C.PRI}; color: {C.PRI}; }}"
+                f"border: none; border-radius: 4px; padding: 2px 8px; }}"
+                f"QPushButton:hover {{ background: {C.PANEL2}; color: {C.PRI}; }}"
             )
         btn_open.clicked.connect(self._open_in_gmail)
         btn_copy.clicked.connect(self._copy_row)
@@ -260,7 +260,7 @@ class _EmailRowWidget(QFrame):
     def _apply_style(self, hovered: bool = False) -> None:
         bg = C.PRI_DIM if (self._selected or hovered) else "transparent"
         self.setStyleSheet(
-            f"#EmailRow {{ background: {bg}; border-bottom: 1px solid {C.BORDER}; border-radius: 4px; }}"
+            f"#EmailRow {{ background: {bg}; border: none; border-radius: 4px; }}"
         )
 
     def enterEvent(self, event) -> None:
@@ -313,8 +313,8 @@ class _AccountSectionWidget(QWidget):
         hdr.setFlat(True)
         hdr.setStyleSheet(
             f"QPushButton {{ text-align: left; background: {C.PANEL}; "
-            f"border: 1px solid {C.BORDER}; border-radius: 6px; padding: 5px 10px; }}"
-            f"QPushButton:hover {{ border-color: {C.PRI}; }}"
+            f"border: none; border-radius: 6px; padding: 5px 10px; }}"
+            f"QPushButton:hover {{ background: {C.PANEL2}; }}"
         )
 
         hdr_lay = QHBoxLayout(hdr)
@@ -322,14 +322,14 @@ class _AccountSectionWidget(QWidget):
         hdr_lay.setSpacing(8)
 
         self._chev = QLabel("▾", hdr)
-        self._chev.setStyleSheet(f"color: {C.PRI}; font-size: 11px; background: transparent;")
+        self._chev.setStyleSheet(f"color: {C.PRI}; font-size: 11px; background: transparent; border: none;")
         hdr_lay.addWidget(self._chev)
 
         acct_lbl = QLabel(account, hdr)
         acct_font = QFont("Montserrat", 9)
         acct_font.setBold(True)
         acct_lbl.setFont(acct_font)
-        acct_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        acct_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
         hdr_lay.addWidget(acct_lbl)
 
         hdr_lay.addStretch(1)
@@ -337,7 +337,7 @@ class _AccountSectionWidget(QWidget):
         count_lbl = QLabel(f"{len(items)} email{'s' if len(items) != 1 else ''}", hdr)
         count_lbl.setFont(QFont("Montserrat", 8))
         count_lbl.setStyleSheet(
-            f"color: {C.PRI}; background: {C.PRI_DIM}; "
+            f"color: {C.PRI}; background: {C.PRI_DIM}; border: none; "
             f"border-radius: 8px; padding: 1px 7px;"
         )
         hdr_lay.addWidget(count_lbl)
@@ -396,9 +396,10 @@ class EmailListWidget(QWidget):
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("background: transparent;")
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
 
         container = QWidget(scroll)
+        container.setStyleSheet("background: transparent; border: none;")
         c_lay = QVBoxLayout(container)
         c_lay.setContentsMargins(4, 4, 4, 4)
         c_lay.setSpacing(6)
@@ -423,7 +424,7 @@ class EmailListWidget(QWidget):
             self,
         )
         summary_lbl.setFont(QFont("Montserrat", 8))
-        summary_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        summary_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
         footer.addWidget(summary_lbl)
         footer.addStretch(1)
 
@@ -432,8 +433,8 @@ class EmailListWidget(QWidget):
         copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         copy_btn.setStyleSheet(
             f"QPushButton {{ color: {C.TEXT}; background: {C.PANEL}; "
-            f"border: 1px solid {C.BORDER}; border-radius: 4px; padding: 3px 10px; }}"
-            f"QPushButton:hover {{ border-color: {C.PRI}; color: {C.PRI}; }}"
+            f"border: none; border-radius: 4px; padding: 3px 10px; }}"
+            f"QPushButton:hover {{ background: {C.PANEL2}; color: {C.PRI}; }}"
         )
         copy_btn.clicked.connect(self._copy_all)
         footer.addWidget(copy_btn)

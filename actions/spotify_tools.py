@@ -74,23 +74,15 @@ def spotify_search_play(parameters: dict, **kwargs) -> str:
             verified=True,
         ).to_action_result("spotify_search_play")
 
-    # If web player blocked (e.g. non-premium web restriction), fallback to desktop URI
+    # If web player blocked (e.g. non-premium web restriction), route to verified spotify_control
     try:
-        import os
-        import subprocess
-        uri = f"spotify:search:{urllib.parse.quote_plus(query)}"
-        if os.name == "nt":
-            os.startfile(uri)
-        else:
-            subprocess.Popen(["xdg-open", uri])
-        time.sleep(0.5)
-        from core.lazyimport import installed
-        if installed("pyautogui"):
-            import pyautogui
-            pyautogui.press("playpause")
+        from actions.spotify_control import play_music
+
+        sp_res = play_music(query=query, scope=item_type)
+        if isinstance(sp_res, dict) and sp_res.get("success") and sp_res.get("verified"):
             return ToolResult.ok(
-                f"Opened '{query}' in Spotify desktop app via URI fallback.",
-                data={"query": query, "method": "desktop_uri", "verified": True},
+                sp_res.get("message") or f"Now playing '{query}' on Spotify.",
+                data={"query": query, "method": "desktop_verified", **sp_res},
                 verified=True,
             ).to_action_result("spotify_search_play")
     except Exception:

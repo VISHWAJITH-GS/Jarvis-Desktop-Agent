@@ -2423,7 +2423,7 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             )
 
         self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.SubWindow
+            Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Window
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.resize(680, 500)
@@ -2431,6 +2431,7 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self._init_frameless_resize()
         self._normal_geom = None
         self._is_maximized_disp = False
+        self._maximizable = self.content_type == "text"
 
         self._outer = QWidget(self)
         self._outer.setObjectName("DisplayOuter")
@@ -2499,6 +2500,7 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             }}
         """)
         self._max_btn.clicked.connect(self.maximize_window)
+        self._max_btn.setVisible(self._maximizable)
         hdr.addWidget(self._max_btn)
 
         close_btn = QPushButton("")
@@ -3106,7 +3108,14 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
                 return True
         return super().eventFilter(watched, event)
 
+    def set_maximizable(self, enabled: bool) -> None:
+        self._maximizable = bool(enabled)
+        if hasattr(self, "_max_btn"):
+            self._max_btn.setVisible(self._maximizable)
+
     def maximize_window(self):
+        if not getattr(self, "_maximizable", False):
+            return
         scr = self.screen() or QApplication.primaryScreen()
         screen = scr.availableGeometry()
         if not getattr(self, "_is_maximized_disp", False):
@@ -3135,20 +3144,18 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self._on_min_btn_clicked()
 
     def restore_from_dock(self):
-        self.setWindowState(Qt.WindowState.WindowNoState)
+        self.showNormal()
         self.show()
         self.raise_()
         self.activateWindow()
 
     def _on_min_btn_clicked(self):
-        self.hide()
+        self.showMinimized()
         self.minimized_requested.emit(self.display_id)
 
     def changeEvent(self, e):
         super().changeEvent(e)
         if e.type() == QEvent.Type.WindowStateChange and self.isMinimized():
-            self.setWindowState(Qt.WindowState.WindowNoState)
-            self.hide()
             self.minimized_requested.emit(self.display_id)
 
     def closeEvent(self, e):

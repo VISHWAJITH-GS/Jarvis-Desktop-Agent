@@ -4830,6 +4830,31 @@ class NotchSettingsOverlay(QWidget):
         self._sl_wake_str.valueChanged.connect(self._on_wake_str_changed)
         hl.addWidget(r_wk)
 
+        # 2c. Startup Actions
+        hl.addWidget(_sec("STARTUP ACTIONS"))
+        r_su = self._row_card()
+        rsu_g = QGridLayout(r_su)
+        rsu_g.setContentsMargins(round(8 * sc), round(6 * sc), round(8 * sc), round(6 * sc))
+        rsu_g.setSpacing(round(5 * sc))
+        self._startup_btns: list[tuple[QPushButton, str, str]] = []
+        startup_specs = [
+            ("greeting", "Startup Greeting"),
+            ("news", "Startup News"),
+            ("task_reminder", "Task Reminder"),
+            ("classroom_assessments", "Classroom Due"),
+            ("check_gmail", "Check Gmail"),
+        ]
+        for idx, (skey, slabel) in enumerate(startup_specs):
+            b = QPushButton(slabel)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedHeight(round(24 * sc))
+            b.setFont(QFont("Montserrat", max(7, round(7.8 * sc)), QFont.Weight.DemiBold))
+            b.clicked.connect(lambda _=False, k=skey: self._toggle_startup_action(k))
+            rsu_g.addWidget(b, idx // 3, idx % 3)
+            self._startup_btns.append((b, skey, slabel))
+        hl.addWidget(r_su)
+
         # 3. Behavior, Security & Drawers
         hl.addWidget(_sec("HUD CONTROLS, SECURITY & TOOLS"))
         r_acts = self._row_card()
@@ -4846,6 +4871,7 @@ class NotchSettingsOverlay(QWidget):
             ("Permissions", "permissions"),
             ("Confirm Tiers", "tiers"),
             ("Plugins", "plugins"),
+            ("Plugin Settings", "plugin_settings"),
             ("Memory Panel", "memory"),
             ("Remote Access", "remote"),
             ("Undo Last", "undo"),
@@ -5246,6 +5272,16 @@ class NotchSettingsOverlay(QWidget):
             pass
         self.retheme()
 
+    def _toggle_startup_action(self, key: str) -> None:
+        try:
+            from memory.config_manager import get_startup_actions_config, save_startup_actions_config
+
+            cur = bool(get_startup_actions_config().get(key, True))
+            save_startup_actions_config({key: not cur})
+        except Exception:
+            pass
+        self.retheme()
+
     def _on_wake_sim_changed(self, pct: int) -> None:
         pct = max(50, min(95, int(pct)))
         self._val_wake_sim.setText(f"{pct}%")
@@ -5331,6 +5367,7 @@ class NotchSettingsOverlay(QWidget):
         brw = "ego"
         st_on = True
         eng_local = False
+        su_cfg: dict = {}
         try:
             from memory.config_manager import (
                 ENGINE_LOCAL,
@@ -5339,6 +5376,7 @@ class NotchSettingsOverlay(QWidget):
                 get_hud_style,
                 get_mini_style,
                 get_notch_settings,
+                get_startup_actions_config,
             )
 
             cur_style = get_mini_style()
@@ -5346,10 +5384,12 @@ class NotchSettingsOverlay(QWidget):
             brw = get_allowed_browser()
             st_on = bool(get_notch_settings().get("screen_time_enabled", True))
             eng_local = get_active_engine() == ENGINE_LOCAL
+            su_cfg = get_startup_actions_config()
         except Exception:
             pass
 
         is_muted = "MUTED" in self._btn_mic.text()
+        su_sig = tuple((k, bool(su_cfg.get(k, True))) for _, k, _ in getattr(self, "_startup_btns", []))
         retheme_sig = (
             pal.accent_hex,
             pal.card_css,
@@ -5360,6 +5400,7 @@ class NotchSettingsOverlay(QWidget):
             st_on,
             eng_local,
             is_muted,
+            su_sig,
         )
         if retheme_sig == self._last_retheme_sig:
             return
@@ -5420,6 +5461,11 @@ class NotchSettingsOverlay(QWidget):
         self._btn_brw_chrome.setStyleSheet(_pill_btn_css(sc, active=(brw == "chrome"), radius=7))
         self._btn_st_tog.setText("Enabled" if st_on else "Disabled")
         self._btn_st_tog.setStyleSheet(_pill_btn_css(sc, active=st_on, radius=7))
+
+        for b, skey, slabel in getattr(self, "_startup_btns", []):
+            is_on = bool(su_cfg.get(skey, True))
+            b.setText(f"● {slabel}" if is_on else f"○ {slabel}")
+            b.setStyleSheet(_pill_btn_css(sc, active=is_on, radius=7))
 
         for b, _ in self._hud_action_btns:
             b.setStyleSheet(_pill_btn_css(sc, radius=7))

@@ -189,7 +189,7 @@ def parse_query(
     cleaned = work
     cleaned = re.sub(r"^(?:the\s+|my\s+)+", "", cleaned, flags=re.IGNORECASE).strip()
     cleaned = re.sub(r"^(?:album|playlist|song|track|artist)\s+", "", cleaned, flags=re.IGNORECASE).strip()
-    cleaned = re.sub(r"\s+(?:album|playlist)$", "", cleaned, flags=re.IGNORECASE).strip()
+    cleaned = re.sub(r"\s+(?:album|playlist|song|track)$", "", cleaned, flags=re.IGNORECASE).strip() or cleaned
     if det_scope == "artist":
         cleaned = re.sub(r"^(?:songs|music|tracks)\s+by\s+", "", cleaned, flags=re.IGNORECASE).strip()
 
@@ -419,22 +419,34 @@ def verify_track_match(
     if not active_norm:
         return False
 
-    # Spotify desktop window titles are typically "Artist - Song"
+    # Spotify desktop window titles are typically "Artist - Song (From 'Movie')"
     parts = [p.strip() for p in re.split(r"\s+[-–—]\s+", str(active_title), maxsplit=1)]
-    active_song_norm = norm(parts[1]) if len(parts) == 2 else active_norm
+    raw_song = parts[1] if len(parts) == 2 else str(active_title)
+    active_song_norm = norm(raw_song)
+    active_song_base = norm(_strip_parentheticals(raw_song))
     active_artist_norm = norm(parts[0]) if len(parts) == 2 else active_norm
 
     for ref in (matched_title, requested_track):
         ref_norm = norm(ref)
+        ref_base = norm(_strip_parentheticals(ref))
         if not ref_norm:
             continue
-        if ref_norm in active_norm or active_song_norm in ref_norm or ref_norm in active_song_norm:
+        if (
+            ref_norm in active_norm
+            or active_song_norm in ref_norm
+            or ref_norm in active_song_norm
+            or (ref_base and active_song_base and (ref_base in active_song_base or active_song_base in ref_base))
+        ):
             if not artist:
                 return True
             art_norm = norm(artist)
             if not art_norm or art_norm in active_norm or _fuzzy_ratio(art_norm, active_artist_norm) >= 75.0:
                 return True
-        sim = max(_fuzzy_ratio(ref_norm, active_song_norm), _fuzzy_ratio(ref_norm, active_norm))
+        sim = max(
+            _fuzzy_ratio(ref_norm, active_song_norm),
+            _fuzzy_ratio(ref_norm, active_norm),
+            _fuzzy_ratio(ref_base or ref_norm, active_song_base or active_song_norm),
+        )
         if sim >= 75.0:
             if not artist:
                 return True

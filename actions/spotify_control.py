@@ -565,91 +565,173 @@ def _try_click_uia_play_button(
 ) -> bool:
     """Click the searched/navigated track's Play button inside Spotify's main view.
 
-    Strictly ignores the bottom Now-Playing transport bar (which resumes whatever
-    previously paused song is loaded instead of playing the searched track).
+    Strictly ignores the bottom Now-Playing transport bar (anchored via true HWND
+    rect + 'Now playing view'/'Open Miniplayer'/'Next'/'Previous' buttons) and Left
+    Library sidebar playlist buttons so it never resumes the previously paused song.
     """
     if not _IS_WINDOWS:
         return False
     try:
         from actions import windows_uia
-        from actions._spotify_match import _fuzzy_ratio, norm
+        from actions._spotify_match import _fuzzy_ratio, _strip_parentheticals, norm
 
         win = windows_uia.find_window_by_name("Spotify")
         if not win:
             return False
 
+        win_left, win_top, win_right, win_bottom = 0, 0, 0, 0
         try:
             wrect = win.rectangle()
-            win_top = int(wrect.top)
-            win_bottom = int(wrect.bottom)
-            win_h = max(1, win_bottom - win_top)
-            bar_cutoff_y = win_bottom - max(95, int(win_h * 0.14))
+            if (int(wrect.right) - int(wrect.left)) > 50 and (int(wrect.bottom) - int(wrect.top)) > 50:
+                win_left, win_top, win_right, win_bottom = (
+                    int(wrect.left),
+                    int(wrect.top),
+                    int(wrect.right),
+                    int(wrect.bottom),
+                )
         except Exception:
-            win_top = 0
-            win_bottom = 99999
-            win_h = 0
-            bar_cutoff_y = 99999
+            pass
+
+        if (win_right - win_left) <= 50 or (win_bottom - win_top) <= 50:
+            try:
+                import win32gui
+
+                hwnd = _find_spotify_hwnd()
+                if hwnd:
+                    win_left, win_top, win_right, win_bottom = win32gui.GetWindowRect(hwnd)
+            except Exception:
+                pass
+
+        win_w = max(0, win_right - win_left)
+        win_h = max(0, win_bottom - win_top)
 
         req_norm = norm(track_name)
+        req_base = norm(_strip_parentheticals(track_name))
         art_norm = norm(artist)
         transport_skip = (
             "pause", "previous", "next", "skip", "shuffle", "repeat",
             "queue", "connect to a device", "mute", "unmute", "volume",
-            "lyrics", "now playing", "close", "minimize", "maximize", "restore",
+            "lyrics", "now playing", "miniplayer", "close", "minimize", "maximize", "restore",
+        )
+        transport_anchors = (
+            "now playing view",
+            "open miniplayer",
+            "enable shuffle",
+            "disable shuffle",
+            "connect to a device",
+            "previous",
+            "next",
         )
 
-        best_btn = None
-        best_score = -1.0
+        raw_buttons: list[tuple[object, str, object | None]] = []
+        transport_ys: list[int] = []
+        more_options_rows: list[tuple[str, int, int]] = []  # (title_norm, cy, left)
 
         for btn in win.descendants(control_type="Button"):
             try:
                 name = (btn.window_text() or "").strip()
                 if not name:
                     continue
-                low = name.lower()
-                if any(tok in low for tok in transport_skip):
-                    continue
-                if low != "play" and not low.startswith("play "):
-                    continue
-
                 brect = None
                 try:
                     brect = btn.rectangle()
                 except Exception:
                     brect = None
 
-                if brect is not None and win_h > 260:
-                    if brect.top >= bar_cutoff_y or brect.bottom > win_bottom - 88:
-                        continue
-                    if (brect.right - brect.left) < 12 or (brect.bottom - brect.top) < 12:
-                        continue
+                low = name.lower()
+                if brect is not None and any(tok in low for tok in transport_anchors):
+                    if int(brect.bottom) > int(brect.top) and int(brect.top) > 300:
+                        transport_ys.append(int(brect.top))
+                elif low.startswith("more options for ") and brect is not None:
+                    opt_title = name[len("more options for ") :].strip()
+                    opt_cy = (int(brect.top) + int(brect.bottom)) // 2
+                    more_options_rows.append((norm(_strip_parentheticals(opt_title)), opt_cy, int(brect.left)))
 
-                score = 0.0
-                if low == "play":
-                    score = 35.0 if is_search_page else 90.0
-                else:
-                    label_body = re.sub(r"^play\s+", "", low).strip()
-                    label_norm = norm(label_body)
-                    if is_search_page and any(k in label_body for k in ("playlist", "album", "artist", "podcast", "episode")):
-                        score = 5.0
-                    elif req_norm:
-                        sim = _fuzzy_ratio(req_norm, label_norm)
-                        if req_norm in label_norm:
-                            score = 120.0 + (30.0 if (art_norm and art_norm in label_norm) else 0.0)
-                        elif sim >= 65.0:
-                            score = 70.0 + sim * 0.4 + (20.0 if (art_norm and art_norm in label_norm) else 0.0)
-                        elif not is_search_page:
-                            score = 45.0
-                        else:
-                            continue
-                    else:
-                        score = 60.0
-
-                if score > best_score:
-                    best_score = score
-                    best_btn = btn
+                raw_buttons.append((btn, name, brect))
             except Exception:
                 continue
+
+        # Derive strict cutoff above the bottom player bar & exclude Left Library sidebar
+        bar_cutoff_y = 99999
+        if win_h > 260:
+            bar_cutoff_y = win_bottom - max(95, int(win_h * 0.14))
+        if transport_ys:
+            bar_cutoff_y = min(bar_cutoff_y, min(transport_ys) - 18)
+        sidebar_cutoff_x = win_left + min(340, int(win_w * 0.22)) if win_w > 700 else 0
+
+        best_btn = None
+        best_score = -1.0
+
+        for btn, name, brect in raw_buttons:
+            low = name.lower()
+            if any(tok in low for tok in transport_skip):
+                continue
+            if low != "play" and not low.startswith("play "):
+                continue
+
+            if brect is not None:
+                b_top = int(brect.top)
+                b_bot = int(brect.bottom)
+                b_left = int(brect.left)
+                b_right = int(brect.right)
+                if b_bot <= b_top or b_right <= b_left:
+                    continue
+                # Exclude bottom Now-Playing bar & scrolled offscreen rows below viewport
+                if b_top >= bar_cutoff_y or b_bot > bar_cutoff_y + 12:
+                    continue
+                # Exclude Left Library sidebar playlist cards
+                if sidebar_cutoff_x and b_left < sidebar_cutoff_x and low.startswith("play "):
+                    continue
+                if (b_right - b_left) < 12 or (b_bot - b_top) < 12:
+                    continue
+
+            score = 0.0
+            if low == "play":
+                # On Search view, match bare 'Play' on Top Result card to its same-row 'More options for <Track>'
+                if is_search_page and brect is not None and more_options_rows and req_base:
+                    b_cy = (int(brect.top) + int(brect.bottom)) // 2
+                    row_opt = min(
+                        (opt for opt in more_options_rows if abs(opt[1] - b_cy) <= 45 and opt[2] < int(brect.left)),
+                        key=lambda opt: abs(opt[1] - b_cy),
+                        default=None,
+                    )
+                    if row_opt is not None:
+                        opt_title_norm = row_opt[0]
+                        sim_opt = max(_fuzzy_ratio(req_norm, opt_title_norm), _fuzzy_ratio(req_base, opt_title_norm))
+                        if req_base in opt_title_norm or opt_title_norm in req_base or sim_opt >= 65.0:
+                            score = 135.0
+                        else:
+                            # Stale or mismatched Top Result card — wait for searched result instead
+                            continue
+                    else:
+                        continue
+                else:
+                    score = 30.0 if is_search_page else 90.0
+            else:
+                label_body = re.sub(r"^play\s+", "", low).strip()
+                label_norm = norm(label_body)
+                label_base = norm(_strip_parentheticals(label_body))
+                if is_search_page and any(k in label_body for k in ("playlist", "album", "artist", "podcast", "episode", "radio")):
+                    score = 2.0
+                elif req_norm:
+                    sim = max(
+                        _fuzzy_ratio(req_norm, label_norm),
+                        _fuzzy_ratio(req_base or req_norm, label_base or label_norm),
+                    )
+                    if req_base and (req_base == label_base or req_base in label_base or label_norm == req_norm):
+                        score = 130.0 + (30.0 if (art_norm and art_norm in label_norm) else 0.0)
+                    elif sim >= 65.0:
+                        score = 80.0 + sim * 0.4 + (20.0 if (art_norm and art_norm in label_norm) else 0.0)
+                    elif not is_search_page:
+                        score = 45.0
+                    else:
+                        continue
+                else:
+                    score = 60.0
+
+            if score > best_score:
+                best_score = score
+                best_btn = btn
 
         if best_btn is None:
             return False
@@ -876,15 +958,17 @@ def play_music(
                 if launch_spotify():
                     search_q = " ".join(p for p in (pq.track, pq.album, pq.artist) if p).strip()
                     _open_spotify_uri(f"spotify:search:{urllib.parse.quote(search_q)}")
+                    # Allow Spotify React router to switch onto the new search view before clicking UIA
+                    time.sleep(0.75)
                     clicked = False
-                    deadline = time.monotonic() + 2.2
+                    deadline = time.monotonic() + 3.0
                     while time.monotonic() < deadline:
-                        time.sleep(0.35)
                         _focus_spotify_window()
                         if _try_click_uia_play_button(track_name=pq.track, artist=pq.artist, is_search_page=True):
                             clicked = True
                             break
-                    is_v, active_after = _poll_for_verified_playback(pq.track, "", pq.artist, timeout_s=2.2)
+                        time.sleep(0.35)
+                    is_v, active_after = _poll_for_verified_playback(pq.track, "", pq.artist, timeout_s=2.4)
                     if is_v:
                         return {
                             "success": True,
@@ -1224,31 +1308,32 @@ def play_track(
             "reason": f"Failed to navigate Spotify to '{track_query}': {e}",
         }
 
-    # 4. Wait briefly to see if URI navigation already started the requested track
-    is_verified, active_after = _poll_for_verified_playback(track_query, resolved_title, artist, timeout_s=1.4)
+    # 4. Allow Spotify to finish navigating before first poll/UIA click
+    is_verified, active_after = _poll_for_verified_playback(track_query, resolved_title, artist, timeout_s=1.2)
 
     # 5. Click ONLY the content-area Play button (never Space / bottom player bar)
     if not is_verified:
-        deadline = time.monotonic() + 2.0
+        if is_search_page:
+            time.sleep(0.45)
+        deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             _focus_spotify_window()
-            time.sleep(0.3)
             if _try_click_uia_play_button(
                 track_name=resolved_title or track_query,
                 artist=artist,
                 is_search_page=is_search_page,
             ):
                 is_verified, active_after = _poll_for_verified_playback(
-                    track_query, resolved_title, artist, timeout_s=1.6
+                    track_query, resolved_title, artist, timeout_s=2.0
                 )
                 if is_verified:
                     break
-            elif not is_search_page:
-                is_verified, active_after = _poll_for_verified_playback(
-                    track_query, resolved_title, artist, timeout_s=0.4
-                )
-                if is_verified:
-                    break
+            time.sleep(0.35)
+            is_verified, active_after = _poll_for_verified_playback(
+                track_query, resolved_title, artist, timeout_s=0.3
+            )
+            if is_verified:
+                break
 
     # 6. Strict verification outcome — never claim success when unverified or when paused song resumed!
     if is_verified:

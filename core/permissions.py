@@ -2211,6 +2211,20 @@ class ActionExecutionGuard:
                 return res
 
         # Level 2 (MEDIUM) or Level 3 (HIGH): Confirmation Required
+        # For WhatsApp sends, check exact vs high-similarity contact match BEFORE parking confirmation.
+        if name == "whatsapp_mcp" and str(params.get("action") or "").strip().lower() in ("wa_send", "wa_send_media"):
+            try:
+                from plugins.whatsapp_mcp import preflight_recipient
+
+                ask_msg = preflight_recipient(params)
+                if ask_msg:
+                    dur = (time.monotonic() - start_time) * 1000
+                    res = outcome.normalize_result(ask_msg, action_name=name, duration_ms=dur)
+                    log_action_audit(name, params, str(risk_level.value), "contact_disambiguation", False)
+                    return res
+            except Exception:
+                pass
+
         title, detail, payment_info = ActionPermissionManager.get_confirmation_details(name, params)
 
         from core import confirm

@@ -39,6 +39,8 @@ PLUGIN = {
     "name": "whatsapp_mcp",
     "description": (
         "Read, search, and send WhatsApp messages via whatsapp-mcp. "
+        "When sending to a contact name, always require an exact match first; "
+        "if no exact match exists, list the high-similarity contacts and ask the user to choose. "
         "Messaging only (no calls). Sent messages cannot be undone."
     ),
     "tier": "core",
@@ -121,6 +123,51 @@ def _check_rate_and_dedupe(recipient: str, message: str) -> Optional[str]:
     return None
 
 
+def _format_contact_question(recipient: str, matches: list[dict[str, Any]]) -> str:
+    if matches:
+        cands = ", ".join(f"{idx}) {m.get('sender_display') or m.get('name', '')}" for idx, m in enumerate(matches, 1))
+        return (
+            f"No exact WhatsApp contact match for '{recipient}'. "
+            f"High-similarity contacts found: {cands}. "
+            "Which exact contact should I use?"
+        )
+    return (
+        f"No exact or similar WhatsApp contact found for '{recipient}'. "
+        "Please specify the exact contact name or phone number."
+    )
+
+
+def preflight_recipient(parameters: dict) -> Optional[str]:
+    """Check WhatsApp contact resolution cleanly before parking a send behind confirmation."""
+    if not get_plugin_enabled("whatsapp_mcp"):
+        return None
+    action = str((parameters or {}).get("action") or "").strip().lower()
+    if action not in ("wa_send", "wa_send_media"):
+        return None
+    recipient = str((parameters or {}).get("recipient") or "").strip()
+    if not recipient:
+        return None
+    try:
+        from services.whatsapp_mcp.direct_client import DirectWhatsAppClient
+
+        install_dir = str(get_plugin_setting("whatsapp_mcp", "install_dir", "") or "")
+        client = DirectWhatsAppClient(install_dir=install_dir)
+        if not client.db_path.exists():
+            return None
+        jid, matches = client.resolve_recipient(recipient)
+        if jid:
+            return None
+        return outcome.ask(
+            "whatsapp_mcp",
+            _format_contact_question(recipient, matches),
+            query=recipient,
+            exact_match=False,
+            candidates=[m.get("sender_display", "") for m in matches],
+        )
+    except Exception:
+        return None
+
+
 def run(parameters: dict, player=None, session_memory=None) -> str:
     if not get_plugin_enabled("whatsapp_mcp"):
         return outcome.blocked("whatsapp_mcp", "WhatsApp MCP plugin is disabled.")
@@ -166,7 +213,15 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         if action == "wa_find_contact":
             q = str(parameters.get("query") or "").strip()
             matches = client.find_contact(q)
-            return outcome.done("whatsapp_mcp", count=len(matches), contacts=matches)
+            if matches and all(m.get("exact_match") for m in matches):
+                return outcome.done("whatsapp_mcp", exact_match=True, count=len(matches), contacts=matches)
+            return outcome.ask(
+                "whatsapp_mcp",
+                _format_contact_question(q, matches),
+                exact_match=False,
+                count=len(matches),
+                contacts=matches,
+            )
 
         if action == "wa_read_messages":
             limit = int(parameters.get("limit") or get_plugin_setting("whatsapp_mcp", "history_limit", 20) or 20)
@@ -187,7 +242,12 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             recipient = str(parameters.get("recipient") or "").strip()
             jid, matches = client.resolve_recipient(recipient)
             if not jid:
-                return outcome.failed("whatsapp_mcp", f"Could not resolve chat '{recipient}'.")
+                return outcome.ask(
+                    "whatsapp_mcp",
+                    _format_contact_question(recipient, matches),
+                    exact_match=False,
+                    candidates=[m.get("sender_display", "") for m in matches],
+                )
             client.mark_read(jid)
             return outcome.done("whatsapp_mcp", chat_jid=jid, message="Marked as read.")
 
@@ -199,10 +259,12 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
 
             jid, matches = client.resolve_recipient(recipient)
             if not jid:
-                if matches:
-                    cands = ", ".join(m["sender_display"] for m in matches)
-                    return outcome.blocked("whatsapp_mcp", f"Ambiguous recipient '{recipient}'. Matches: {cands}")
-                return outcome.failed("whatsapp_mcp", f"Contact '{recipient}' not found.")
+                return outcome.ask(
+                    "whatsapp_mcp",
+                    _format_contact_question(recipient, matches),
+                    exact_match=False,
+                    candidates=[m.get("sender_display", "") for m in matches],
+                )
 
             err = _check_rate_and_dedupe(jid, message)
             if err:

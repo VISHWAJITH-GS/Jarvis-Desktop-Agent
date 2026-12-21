@@ -1085,6 +1085,179 @@ def test_notch_settings_jarvis_word_similarity_and_strength(qapp, tmp_path, monk
         assert config_manager.get_wake_word_threshold() == pytest.approx(0.35)
         assert activation_gate._get_wake_threshold() == pytest.approx(0.78)
         assert len(cb_hits) >= 2
+
+        # Startup Actions toggles persist to startup_actions plugin settings
+        assert len(ov._startup_btns) >= 5
+        btn_news, key_news, _ = next(t for t in ov._startup_btns if t[1] == "news")
+        initial_news = bool(config_manager.get_startup_actions_config().get("news", True))
+        btn_news.click()
+        qapp.processEvents()
+        assert bool(config_manager.get_startup_actions_config().get("news")) is (not initial_news)
     finally:
         ov.close()
         ov.deleteLater()
+
+
+def test_display_window_placement_search_left_and_normal_center_cascade(qapp, monkeypatch):
+    from PyQt6.QtWidgets import QLabel
+    from core.domain.display import DisplayPayload, EmailItem
+    from gui.email_list import EmailListWidget
+    from gui.facade import JarvisUI
+
+    monkeypatch.setattr("gui.facade._NotchHost._check_config", lambda self: True)
+    ui = JarvisUI(start_minimized=True)
+    host = ui._win
+    try:
+        avail = host._target_display_screen().availableGeometry()
+
+        # 1. Search display appears on the left side with larger height and medium width, not maximizable
+        ui.show_links(
+            "SEARCH — Python asyncio",
+            [
+                {"title": "Python docs", "url": "https://docs.python.org/3/library/asyncio.html", "source": "docs.python.org"},
+                {"title": "Real Python", "url": "https://realpython.com/async-io-python/", "source": "realpython.com"},
+            ],
+            kind="search",
+        )
+        qapp.processEvents()
+        search_popups = [p for p in host._popups if getattr(p, "_display_role", "") == "search"]
+        assert len(search_popups) == 1
+        sp = search_popups[0]
+        assert sp.x() <= avail.left() + 40
+        assert sp.x() + sp.width() <= avail.left() + avail.width() // 2
+        assert sp.height() >= int(avail.height() * 0.70)
+        assert sp.height() > sp.width()
+        assert avail.contains(sp.geometry())
+        assert sp._maximizable is False
+        assert sp._max_btn is None
+
+        # Close search before checking news at exact left anchor
+        sp.close()
+        qapp.processEvents()
+
+        # 2. News display appears on the left side (same tall/medium profile), not maximizable
+        ui.show_links(
+            "Tech & Regional News",
+            [
+                {"title": "News Story 1", "url": "https://example.com/1", "source": "reuters.com"},
+                {"title": "News Story 2", "url": "https://example.com/2", "source": "bbc.com"},
+            ],
+            kind="news",
+        )
+        qapp.processEvents()
+        news_popups = [p for p in host._popups if getattr(p, "_display_role", "") == "news"]
+        assert len(news_popups) == 1
+        np = news_popups[0]
+        assert np.x() <= avail.left() + 40
+        assert np.x() + np.width() <= avail.left() + avail.width() // 2
+        assert np.height() >= int(avail.height() * 0.70)
+        assert np._maximizable is False
+        assert np._max_btn is None
+
+        # 3. Email display appears on the right side with longer height and shorter width, no outlines
+        emails = [
+            EmailItem(
+                account="user@example.com",
+                sender_name="Alice",
+                sender_email="alice@example.com",
+                subject="Quarterly Review",
+                snippet="Please find the updated notes.",
+                received_at="2026-12-21T10:00:00Z",
+                unread=True,
+            )
+        ]
+        ui.show_content("Latest Emails", payload=DisplayPayload(kind="emails", title="Latest Emails", items=emails, raw=""))
+        qapp.processEvents()
+        email_popups = [p for p in host._popups if getattr(p, "_display_role", "") == "email"]
+        assert len(email_popups) == 1
+        ep = email_popups[0]
+        assert ep.x() >= avail.left() + avail.width() // 2
+        assert ep.x() + ep.width() >= avail.right() - 40
+        assert ep.height() >= int(avail.height() * 0.70)
+        assert ep.width() < np.width()
+        assert ep._maximizable is False
+        assert ep._max_btn is None
+        assert avail.contains(ep.geometry())
+
+        # Email display inner components must have no border outlines
+        email_w = ep.findChild(EmailListWidget)
+        assert email_w is not None
+        for child_lbl in email_w.findChildren(QLabel):
+            assert "border: none" in child_lbl.styleSheet()
+
+        # Any display is movable (via frameless drag) & minimizable & closeable
+        orig_pos = ep.pos()
+        ep._drag_start = orig_pos
+        ep._win_start = orig_pos
+        assert ep.isMinimized() is False
+        ep.move(orig_pos.x() - 10, orig_pos.y() + 10)
+        assert ep.pos() != orig_pos
+        ep.showMinimized()
+        qapp.processEvents()
+        assert ep.isMinimized() is True
+
+        # 4. First normal display opens centered; text-content display IS maximizable
+        d1 = ui.open_display("text", "First normal display body", title="Architecture Notes")
+        qapp.processEvents()
+        win1 = host._displays[d1]
+        assert getattr(win1, "_display_role", "") == "normal"
+        assert win1._maximizable is True
+        assert win1._max_btn.isHidden() is False
+        center_avail_x = avail.left() + avail.width() // 2
+        win1_center_x = win1.x() + win1.width() // 2
+        assert abs(win1_center_x - center_avail_x) <= 4
+        assert avail.contains(win1.geometry())
+
+        # 5. Second normal display opens slightly moved right of the current display
+        d2 = ui.open_display("text", "Second normal display body", title="Design Spec")
+        qapp.processEvents()
+        win2 = host._displays[d2]
+        assert win2.x() > win1.x()
+        assert (win2.x() - win1.x()) <= 80
+        assert win2.y() == win1.y()
+        assert avail.contains(win2.geometry())
+
+        # 6. Rich non-search show_content text popup also cascades right from win2 and IS maximizable
+        long_report = "Detailed metrics summary line. " * 15
+        ui.show_content("Weekly Metrics", long_report)
+        qapp.processEvents()
+        norm_popups = [p for p in host._popups if getattr(p, "_display_role", "") == "normal"]
+        assert len(norm_popups) == 1
+        npop = norm_popups[0]
+        assert npop.x() > win2.x()
+        assert (npop.x() - win2.x()) <= 80
+        assert npop._maximizable is True
+        assert npop._max_btn is not None
+        assert avail.contains(npop.geometry())
+        # Normal text-content display can actually maximize and restore
+        pre_max_geom = npop.geometry()
+        npop.toggle_maximize()
+        qapp.processEvents()
+        assert npop.geometry() == avail
+        npop.toggle_maximize()
+        qapp.processEvents()
+        assert npop.geometry() == pre_max_geom
+
+        # 7. Normal non-text display (e.g. image/task) opens centered after others close, and is NOT maximizable
+        win1.close()
+        win2.close()
+        npop.close()
+        qapp.processEvents()
+
+        d_task = ui.open_display("task", '{"folder": "proj", "steps": []}', title="Build Progress")
+        qapp.processEvents()
+        win_task = host._displays[d_task]
+        assert abs((win_task.x() + win_task.width() // 2) - center_avail_x) <= 4
+        assert win_task._maximizable is False
+        assert win_task._max_btn.isHidden() is True
+
+        # 8. Closing a display window must NOT quit the QApplication event loop
+        assert qapp.quitOnLastWindowClosed() is False
+        ep.close()
+        win_task.close()
+        qapp.processEvents()
+        assert host._is_closed is False
+    finally:
+        host.shutdown_application()
+        qapp.processEvents()
+

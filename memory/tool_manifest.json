@@ -2442,8 +2442,8 @@
       ]
     },
     "actions/spotify_control.py": {
-      "mtime": 1797862593.7861137,
-      "size": 60461,
+      "mtime": 1797863301.1162677,
+      "size": 64636,
       "tools": [
         {
           "behavior": null,
@@ -2501,8 +2501,8 @@
       ]
     },
     "actions/spotify_tools.py": {
-      "mtime": 1796657289.6790998,
-      "size": 21394,
+      "mtime": 1797863301.463021,
+      "size": 21202,
       "tools": [
         {
           "behavior": null,

@@ -150,6 +150,61 @@ class SpotifyRepairTestCase(unittest.TestCase):
         wrong_song_btn.invoke.assert_not_called()
         target_song_btn.invoke.assert_called_once()
 
+    def test_uia_zero_window_rect_top_result_and_typo_match(self):
+        """Even when UIA win.rectangle() is (0,0,0,0), bottom transport + left sidebar are excluded and typo Top Result matches."""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from actions._spotify_match import parse_query, verify_track_match
+
+        self.assertEqual(parse_query("play one name song").track, "one name")
+        self.assertTrue(verify_track_match('Deepthi Suresh - Bindaas (From "Jailer 2")', "bindass"))
+
+        left_sidebar = MagicMock()
+        left_sidebar.window_text.return_value = "Play Liked Songs"
+        left_sidebar.rectangle.return_value = SimpleNamespace(left=30, top=276, right=90, bottom=337)
+
+        now_playing_anchor = MagicMock()
+        now_playing_anchor.window_text.return_value = "Now playing view"
+        now_playing_anchor.rectangle.return_value = SimpleNamespace(left=20, top=990, right=90, bottom=1060)
+
+        bottom_play = MagicMock()
+        bottom_play.window_text.return_value = "Play"
+        bottom_play.rectangle.return_value = SimpleNamespace(left=941, top=989, right=982, bottom=1030)
+
+        top_opts = MagicMock()
+        top_opts.window_text.return_value = 'More options for Bindaas (From "Jailer 2")'
+        top_opts.rectangle.return_value = SimpleNamespace(left=1294, top=205, right=1315, bottom=245)
+
+        top_result_play = MagicMock()
+        top_result_play.window_text.return_value = "Play"
+        top_result_play.rectangle.return_value = SimpleNamespace(left=1394, top=195, right=1455, bottom=255)
+
+        fake_win = MagicMock()
+        fake_win.rectangle.return_value = SimpleNamespace(left=0, top=0, right=0, bottom=0)
+        fake_win.descendants.return_value = [
+            left_sidebar,
+            now_playing_anchor,
+            bottom_play,
+            top_opts,
+            top_result_play,
+        ]
+
+        with (
+            patch("actions.windows_uia.find_window_by_name", return_value=fake_win),
+            patch("actions.spotify_control._find_spotify_hwnd", return_value=12345),
+            patch("win32gui.GetWindowRect", return_value=(0, 0, 1920, 1080)),
+        ):
+            ok = spotify_control._try_click_uia_play_button(
+                track_name="bindass",
+                artist="",
+                is_search_page=True,
+            )
+
+        self.assertTrue(ok)
+        left_sidebar.invoke.assert_not_called()
+        bottom_play.invoke.assert_not_called()
+        top_result_play.invoke.assert_called_once()
+
     def test_duplicate_identical_web_results_auto_play_and_pass_target_uri(self):
         """Web search deduplicates duplicate track+artist hits to auto-play and forwards target_uri."""
         from unittest.mock import patch
