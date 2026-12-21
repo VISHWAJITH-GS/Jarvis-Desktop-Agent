@@ -57,10 +57,7 @@ from PyQt6.QtWidgets import (
     QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar, QSlider,
 )
 
-try:
-    from core.avatar import HoloAvatar
-except Exception:      # pragma: no cover — HUD must never die over cosmetics
-    HoloAvatar = None
+HoloAvatar = None
 
 try:
     from gui.icons_manager import get_uicon
@@ -605,56 +602,43 @@ def _nvml_gpu_windows() -> float:
 
 
 class _SysMetrics:
-    def __init__(self):
-        self.cpu  = 0.0
-        self.mem  = 0.0
-        self.net  = 0.0   
-        self.gpu  = -1.0  
-        self.tmp  = -1.0  
-        self._lock = threading.Lock()
-        self._last_net = psutil.net_io_counters()
-        self._last_net_t = time.time()
-        self._running = True
-        # Probe caches — GPU (NVML) and temperature (WMI) are the expensive
-        # queries; initialise their handles once and reuse them instead of
-        # rebuilding a connection on every poll.
-        self._slow_tick = 0            # gpu/temp refreshed every 3rd cycle
-        self._pynvml    = None         # cached pynvml module + device handle
-        self._pynvml_h  = None
-        self._pynvml_ok = None         # None=untested, False=unavailable here
-        self._nv_unix   = None         # cached (lib, dev) for Linux/macOS NVML
-        self._wmi_conn  = None         # cached WMI connection (creating one is slow)
-        self._wmi_ok    = None         # None=untested, False=unavailable here
-        t = threading.Thread(target=self._loop, daemon=True)
-        t.start()
+    """Lazy system metrics snapshotter (zero background thread until needed)."""
 
-    def _loop(self):
-        while self._running:
-            try:
-                self._update()
-            except Exception:
-                pass
-            time.sleep(2.0)
+    def __init__(self):
+        self.cpu = 0.0
+        self.mem = 0.0
+        self.net = 0.0
+        self.gpu = -1.0
+        self.tmp = -1.0
+        self._lock = threading.Lock()
+        self._last_net = None
+        self._last_net_t = 0.0
+        self._last_update_t = 0.0
+        self._slow_tick = 0
+        self._pynvml = None
+        self._pynvml_h = None
+        self._pynvml_ok = None
+        self._nv_unix = None
+        self._wmi_conn = None
+        self._wmi_ok = None
 
     def _update(self):
         cpu = psutil.cpu_percent(interval=None)
         mem = psutil.virtual_memory().percent
 
-        nc  = psutil.net_io_counters()
+        nc = psutil.net_io_counters()
         now = time.time()
-        dt  = now - self._last_net_t
-        if dt > 0:
+        dt = now - self._last_net_t if self._last_net_t > 0 else 0.0
+        if self._last_net is not None and dt > 0:
             sent = (nc.bytes_sent - self._last_net.bytes_sent) / dt
             recv = (nc.bytes_recv - self._last_net.bytes_recv) / dt
-            net  = (sent + recv) / (1024 * 1024)
+            net = (sent + recv) / (1024 * 1024)
         else:
             net = 0.0
-        self._last_net   = nc
+        self._last_net = nc
         self._last_net_t = now
+        self._last_update_t = time.monotonic()
 
-        # GPU and temperature change slowly and are the most expensive probes
-        # (NVML / WMI) — refresh them every 3rd cycle (~6 s) instead of every
-        # cycle, reusing the previous reading in between.
         self._slow_tick = (self._slow_tick + 1) % 3
         if self._slow_tick == 1:
             gpu = self._get_gpu()
@@ -663,12 +647,11 @@ class _SysMetrics:
             gpu = self.gpu
             tmp = self.tmp
 
-        with self._lock:
-            self.cpu = cpu
-            self.mem = mem
-            self.net = net
-            self.gpu = gpu
-            self.tmp = tmp
+        self.cpu = cpu
+        self.mem = mem
+        self.net = net
+        self.gpu = gpu
+        self.tmp = tmp
 
     def _get_gpu(self) -> float:
         # pynvml — subprocess-free; initialise once and reuse the handle.
@@ -750,6 +733,11 @@ class _SysMetrics:
 
     def snapshot(self) -> dict:
         with self._lock:
+            if (time.monotonic() - self._last_update_t) >= 1.5:
+                try:
+                    self._update()
+                except Exception:
+                    pass
             return {
                 "cpu": self.cpu,
                 "mem": self.mem,
@@ -828,6 +816,5 @@ __all__ = [
     "QGraphicsVideoItem",
     "QAudioOutput",
     "QMediaPlayer",
-    "HoloAvatar",
     "get_uicon",
 ]

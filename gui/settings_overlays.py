@@ -38,7 +38,6 @@ from gui.base import (
     _load_app_fonts,
     keena_font,
     HAVE_VIDEO,
-    HoloAvatar,
     get_uicon,
     QGraphicsVideoItem,
     QAudioOutput,

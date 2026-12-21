@@ -1,53 +1,41 @@
+"""
+gui/facade.py — Lightweight Notch-first Qt UI facade (`JarvisUI`) for JARVIS.
+
+Replaces the heavy MainWindow HUD / 3D avatar / telemetry panels with a thin
+`QObject` signal bridge (`_NotchHost`) driving `NotchWidget` directly, plus
+lazy-loaded floating popups (`SetupOverlay`, `ProvidersOverlay`,
+`JarvisDisplayWindow`, etc.) created only when requested.
+"""
+
 from __future__ import annotations
-from PyQt6.QtCore import *
-from PyQt6.QtGui import *
-from PyQt6.QtWidgets import *
+
 import json
-import math
+import logging
 import os
 import platform
-import random
-import re
-import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from gui.base import *
+from typing import Any, Optional
+
+from PyQt6.QtCore import QObject, QRect, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QKeySequence, QShortcut
+from PyQt6.QtWidgets import QApplication, QVBoxLayout, QWidget
+
 from gui.base import (
-    _WIN_HIDE,
-    _base_dir,
+    API_FILE,
     BASE_DIR,
     CONFIG_DIR,
-    API_FILE,
-    _read_full_config,
-    _DEFAULT_W,
-    _DEFAULT_H,
-    _MIN_W,
-    _MIN_H,
-    _LEFT_W,
-    _RIGHT_W,
     _OS,
-    _ResizeEdge,
-    _detect_resize_edge,
-    _cursor_for_edge,
-    _FramelessWindowResizeMixin,
-    _SysMetrics,
-    _metrics,
-    _nvml_gpu_windows,
     _load_app_fonts,
-    keena_font,
-    HAVE_VIDEO,
-    HoloAvatar,
-    get_uicon,
-    QGraphicsVideoItem,
-    QAudioOutput,
-    QMediaPlayer,
+    _read_full_config,
+    current_palette,
+    retheme_all_widgets,
 )
-from gui.theme import *
-from gui.theme import _RESIZE_MARGIN, _NO_SCROLLBAR_STYLE, _HUE_LINKED, _PALETTE_DEFAULTS, _lerp_color
+from gui.theme import C, DEFAULT_UI_COLOR, _NO_SCROLLBAR_STYLE, apply_ui_accent
 
-from gui.window import MainWindow
+logger = logging.getLogger("jarvis_ui")
 
 
 class _RootShim:
@@ -67,19 +55,7 @@ class _RootShim:
 
 
 def _auto_ui_scale() -> float:
-    """A scale for the interface from the primary screen's usable height.
-
-    Every size in this file — 7 and 8 point text, fixed button heights, panel
-    widths — was laid out on a 1080-pixel-tall screen. Windows only enlarges it
-    when the user has raised display scaling, so on a 1440p monitor left at 100%
-    the whole HUD came out at three-quarters size and the settings text was hard
-    to read. Measured against 900 logical pixels rather than 1080 because the
-    designed sizes were on the small side even there — reported as "generally
-    small" on a 1440p screen already at 125%.
-
-    Windows only, through calls that are not DPI-virtualised — so nothing about
-    the process's DPI awareness is touched before Qt sets it. Elsewhere the
-    system's own scaling is trusted and this returns 1."""
+    """Compute DPI-safe UI scale from primary screen height on Windows."""
     if sys.platform != "win32":
         return 1.0
     try:
@@ -99,9 +75,9 @@ def _auto_ui_scale() -> float:
 
 
 def _apply_ui_scale() -> None:
-    """Set Qt's global scale factor. Must run before QApplication exists."""
+    """Set Qt's global scale factor before QApplication exists."""
     if QApplication.instance() is not None or os.environ.get("QT_SCALE_FACTOR"):
-        return  # too late, or the user set it themselves
+        return
     try:
         from memory.config_manager import get_ui_scale
 
@@ -112,22 +88,964 @@ def _apply_ui_scale() -> None:
         os.environ["QT_SCALE_FACTOR"] = f"{scale:.2f}"
 
 
+class _HistoryLog:
+    """Zero-widget in-memory conversation/system log backing NotchSettingsOverlay."""
+
+    def __init__(self, maxlen: int = 400):
+        self._lines: list[str] = []
+        self._maxlen = maxlen
+
+    def append_log(self, text: str) -> None:
+        line = str(text or "").strip()
+        if not line:
+            return
+        self._lines.append(line)
+        if len(self._lines) > self._maxlen:
+            self._lines = self._lines[-self._maxlen :]
+
+    def toPlainText(self) -> str:
+        return "\n".join(self._lines)
+
+
+class _PopupShell(QWidget):
+    """Lightweight frameless floating host for lazy overlays (Setup, Providers, Settings, etc.)."""
+
+    def __init__(self, child: QWidget, w: int = 560, h: int = 520, title: str = "JARVIS"):
+        super().__init__(None)
+        self.setWindowTitle(title)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+
+        scr = QApplication.primaryScreen()
+        avail = scr.availableGeometry() if scr else QRect(0, 0, 1280, 720)
+        ww = min(int(w), max(360, avail.width() - 32))
+        hh = min(int(h), max(300, avail.height() - 32))
+        self.setGeometry(
+            avail.left() + (avail.width() - ww) // 2,
+            avail.top() + (avail.height() - hh) // 2,
+            ww,
+            hh,
+        )
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        child.setParent(self)
+        lay.addWidget(child)
+
+        # Auto-close shell when overlay hides itself
+        self._child = child
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setInterval(200)
+        self._watch_timer.timeout.connect(self._check_child_hidden)
+        self._watch_timer.start()
+
+    def _check_child_hidden(self) -> None:
+        if self._child is None or not self._child.isVisible():
+            self._watch_timer.stop()
+            self.close()
+
+    def closeEvent(self, event) -> None:
+        self._watch_timer.stop()
+        super().closeEvent(event)
+
+
+class _NotchHost(QObject):
+    """Lightweight Qt main-thread host owning NotchWidget and lazy popups (no MainWindow HUD)."""
+
+    _log_sig = pyqtSignal(str)
+    _state_sig = pyqtSignal(str)
+    _content_sig = pyqtSignal(object)
+    _codejob_sig = pyqtSignal(object)
+    _reconfig_sig = pyqtSignal()
+    _video_close_sig = pyqtSignal()
+    _video_mute_sig = pyqtSignal(bool)
+    _mute_sig = pyqtSignal(bool)
+    _mute_state_sig = pyqtSignal(bool, str)
+    _confirm_sig = pyqtSignal([str, str], [str, str, str])
+    _confirm_hide_sig = pyqtSignal()
+    _quiz_sig = pyqtSignal(str, object, object)
+    _quiz_hide_sig = pyqtSignal()
+    _review_sig = pyqtSignal(str, str, object, object)
+    _open_display_sig = pyqtSignal(str, str, str)
+    _focus_display_sig = pyqtSignal(int)
+    _maximize_display_sig = pyqtSignal(int)
+    _minimize_display_sig = pyqtSignal(int)
+    _close_display_sig = pyqtSignal(int)
+    _stream_user_sig = pyqtSignal(str)
+    _stream_reply_sig = pyqtSignal(str)
+    _jarvis_window_sig = pyqtSignal(str)
+    _jarvis_window_ctrl_sig = pyqtSignal(str)
+    _slide_alert_sig = pyqtSignal(str, str)
+    _reminders_sig = pyqtSignal(str)
+    _tasks_sig = pyqtSignal(str)
+    _memory_actions_sig = pyqtSignal(str)
+    _screen_glow_sig = pyqtSignal(int)
+    _refresh_audio_sig = pyqtSignal()
+    _audio_status_sig = pyqtSignal(object)
+    _model_picker_sig = pyqtSignal()
+    _watcher_badge_sig = pyqtSignal(str, bool)
+    _gesture_state_sig = pyqtSignal(bool)
+    _telemetry_sig = pyqtSignal()
+    _phone_link_controls_sig = pyqtSignal()
+    _show_clock_sig = pyqtSignal(int, str)
+    _show_timer_sig = pyqtSignal(float, str)
+    _hide_center_sig = pyqtSignal()
+    _search_dock_min_sig = pyqtSignal()
+    _notch_state_sig = pyqtSignal(str)
+    _notch_alert_sig = pyqtSignal(str, str, str)
+    _notch_transcript_sig = pyqtSignal(str)
+    _notch_visemes_sig = pyqtSignal(object, float, float)
+    _notch_audio_sig = pyqtSignal(float)
+    _notch_learning_sig = pyqtSignal(bool)
+
+    def __init__(self, start_minimized: bool = True):
+        super().__init__(None)
+        _cfg = _read_full_config()
+        self._assistant_name: str = (_cfg.get("assistant_name") or "JARVIS").strip()
+        _ui_color = (_cfg.get("ui_color") or "").strip()
+        if _ui_color and _ui_color.lower() != DEFAULT_UI_COLOR:
+            apply_ui_accent(_ui_color)
+
+        self._is_closed = False
+        self._muted = False
+        self._state = "LISTENING"
+        self._notch_active = True
+        self._is_minimized_top = True
+        self._log = _HistoryLog()
+        self._notch = None
+        self._popups: list[QWidget] = []
+        self._displays: dict[int, Any] = {}
+        self._display_counter = 0
+        self._reserved_display_ids: set[int] = set()
+        self._minimized_display_ids: set[int] = set()
+        self._screen_glow_overlay = None
+        self._reminders_dock = None
+        self._tasks_dock = None
+        self._memory_actions_dock = None
+        self._remote_overlay = None
+
+        # Callbacks wired by JarvisLive
+        self.on_text_command = None
+        self.on_remote_clicked = None
+        self.on_interrupt = None
+        self.on_mute_toggle = None
+        self.on_voice_change = None
+        self.on_audio_device_change = None
+        self.on_engine_change = None
+        self.request_engine_switch = None
+        self.get_plugins = None
+        self.get_plugin_settings = None
+        self.on_wake_toggle = None
+        self.on_wake_manual = None
+        self.on_wake_install = None
+        self.wake_is_ready = None
+        self.wake_get_state = None
+        self.on_auto_sleep_toggle = None
+        self.auto_sleep_is_enabled = None
+        self.on_routing_mode_change = None
+        self.get_routing_mode = None
+        self.on_push_to_talk = None
+        self.ptt_hold = None
+        self.request_say = None
+
+        # Connect signals
+        self._log_sig.connect(self._on_log_line)
+        self._state_sig.connect(self._apply_state)
+        self._content_sig.connect(self._show_content)
+        self._codejob_sig.connect(self._show_code_job)
+        self._reconfig_sig.connect(self._show_setup)
+        self._confirm_sig.connect(self._show_confirm_banner)
+        self._confirm_hide_sig.connect(self._hide_confirm_banner)
+        self._quiz_sig.connect(self._show_quiz)
+        self._quiz_hide_sig.connect(self._hide_quiz)
+        self._review_sig.connect(self._show_review)
+        self._open_display_sig.connect(self._on_open_display)
+        self._focus_display_sig.connect(self._on_focus_display)
+        self._maximize_display_sig.connect(self._on_maximize_display_win)
+        self._minimize_display_sig.connect(self._on_minimize_display_win)
+        self._close_display_sig.connect(self._on_close_display_win)
+        self._stream_user_sig.connect(self._on_stream_user)
+        self._stream_reply_sig.connect(self._on_stream_reply)
+        self._jarvis_window_sig.connect(self._on_jarvis_window_control)
+        self._jarvis_window_ctrl_sig.connect(self._on_jarvis_window_control)
+        self._slide_alert_sig.connect(self._show_slide_alert)
+        self._reminders_sig.connect(self._show_reminders)
+        self._tasks_sig.connect(self._show_tasks)
+        self._memory_actions_sig.connect(self._show_memory_actions)
+        self._screen_glow_sig.connect(self._on_screen_glow)
+        self._model_picker_sig.connect(self._open_local_model_picker)
+        self._telemetry_sig.connect(self._show_telemetry)
+        self._phone_link_controls_sig.connect(self._open_phone_link_settings)
+        self._show_clock_sig.connect(self._on_show_clock)
+        self._show_timer_sig.connect(self._on_show_timer)
+        self._hide_center_sig.connect(self._on_hide_center_overlay)
+        self._mute_sig.connect(self._set_muted)
+        self._mute_state_sig.connect(self._sync_mute_state)
+        self._notch_state_sig.connect(self._on_notch_state)
+        self._notch_alert_sig.connect(self._on_notch_alert)
+        self._notch_transcript_sig.connect(self._on_notch_transcript)
+        self._notch_visemes_sig.connect(self._on_notch_visemes)
+        self._notch_audio_sig.connect(self._on_notch_audio)
+        self._notch_learning_sig.connect(self._on_notch_learning)
+
+        self._bus_session_state_cb = None
+        try:
+            from ui.event_bus import get_ui_event_bus
+
+            def _on_bus_state(data):
+                if self._is_closed:
+                    return
+                st = str(data.get("to") or data.get("state") or "") if isinstance(data, dict) else str(data or "")
+                if st:
+                    try:
+                        self._notch_state_sig.emit(st)
+                    except RuntimeError:
+                        pass
+
+            self._bus_session_state_cb = _on_bus_state
+            get_ui_event_bus().subscribe("session.state", _on_bus_state)
+        except Exception:
+            pass
+
+        self._screen_time_svc = None
+        try:
+            app_inst = QApplication.instance()
+            if app_inst is not None and app_inst.platformName() != "offscreen":
+                from services.screen_time import get_screen_time_tracker
+
+                self._screen_time_svc = get_screen_time_tracker()
+                self._screen_time_svc.start()
+        except Exception:
+            pass
+
+        self._ready = self._check_config()
+        notch = self._ensure_notch()
+        if not self._ready:
+            self._show_setup()
+        elif start_minimized:
+            notch.show_collapsed()
+        else:
+            notch.show_collapsed()
+            notch.expand()
+
+    def _ensure_notch(self):
+        if self._notch is None:
+            from gui.notch import NotchWidget
+
+            notch = NotchWidget(
+                main_win=self,
+                style="notch",
+                assistant_name=self._assistant_name,
+            )
+            notch.restore_requested.connect(self._on_notch_restore)
+            notch.expand_hud_requested.connect(self._expand_settings_matrix)
+            notch.mute_toggled.connect(self._toggle_mute)
+            notch.sleep_wake_requested.connect(self._tap_wake_manual)
+            notch.stop_requested.connect(self._do_interrupt)
+            notch.shutdown_requested.connect(self.shutdown_application)
+            notch.confirm_answered.connect(self._on_confirm_answered)
+            notch.worker_approval_answered.connect(self._on_notch_worker_approval)
+            notch.mini_style_selected.connect(self._apply_mini_style_change)
+
+            sc_mute = QShortcut(QKeySequence("F4"), notch)
+            sc_mute.activated.connect(self._toggle_mute)
+            sc_intr = QShortcut(QKeySequence("Escape"), notch)
+            sc_intr.activated.connect(self._do_interrupt)
+
+            self._notch = notch
+        return self._notch
+
+    def _on_notch_restore(self) -> None:
+        notch = self._ensure_notch()
+        if notch._progress < 0.35:
+            notch.expand()
+        else:
+            notch.collapse()
+
+    def _expand_settings_matrix(self) -> None:
+        notch = self._ensure_notch()
+        notch.expand()
+        if notch._overlay_mode != "settings":
+            notch._toggle_settings_overlay()
+
+    def _check_config(self) -> bool:
+        try:
+            from memory.config_manager import is_configured
+
+            if is_configured():
+                return True
+        except Exception:
+            pass
+        if not API_FILE.exists():
+            return False
+        try:
+            d = json.loads(API_FILE.read_text(encoding="utf-8"))
+            return bool(d.get("gemini_api_key")) and bool(d.get("os_system"))
+        except Exception:
+            return False
+
+    def _track_popup(self, w: QWidget) -> None:
+        self._popups.append(w)
+        try:
+            w.destroyed.connect(lambda: self._popups.remove(w) if w in self._popups else None)
+        except Exception:
+            pass
+
+    def _open_overlay_popup(self, ov: QWidget, w: int = 560, h: int = 520, title: str = "JARVIS") -> _PopupShell:
+        shell = _PopupShell(ov, w=w, h=h, title=title)
+        self._track_popup(shell)
+        ov.show()
+        shell.show()
+        shell.raise_()
+        shell.activateWindow()
+        return shell
+
+    # ── Notch Signal Slots ──────────────────────────────────────────────────
+
+    def _on_notch_state(self, state: str) -> None:
+        if self._is_closed:
+            return
+        self._state = str(state or "IDLE").upper()
+        if self._notch is not None:
+            self._notch.set_state(self._state)
+
+    def _on_notch_alert(self, title: str, message: str, kind: str) -> None:
+        if not self._is_closed:
+            self._ensure_notch().show_alert(title, message, kind=kind)
+
+    def _on_notch_transcript(self, text: str) -> None:
+        if not self._is_closed and self._notch is not None:
+            self._notch.set_transcript(text)
+
+    def _on_notch_visemes(self, frames: object, hop: float, at: float) -> None:
+        if not self._is_closed and self._notch is not None:
+            self._notch.push_visemes(frames, hop, at)
+
+    def _on_notch_audio(self, level: float) -> None:
+        if not self._is_closed and self._notch is not None:
+            self._notch.set_audio_level(level)
+
+    def _on_notch_learning(self, observing: bool) -> None:
+        if not self._is_closed and self._notch is not None:
+            self._notch.set_learning_observing(bool(observing))
+
+    def _on_show_clock(self, duration_sec: int, style: str) -> None:
+        if not self._is_closed:
+            self._ensure_notch().show_clock(duration_sec=duration_sec, style=style)
+
+    def _on_show_timer(self, duration_sec: float, label: str) -> None:
+        if not self._is_closed:
+            self._ensure_notch().show_timer(duration_sec=duration_sec, label=label)
+
+    def _on_hide_center_overlay(self) -> None:
+        if not self._is_closed and self._notch is not None:
+            self._notch.clear_timer_overlay()
+
+    def _on_log_line(self, text: str) -> None:
+        self._log.append_log(text)
+        asst = self._assistant_name.upper()
+        if text.startswith("You: "):
+            clean_u = text[5:].strip()
+            if self._notch is not None and clean_u:
+                self._notch.set_transcript(f"You: {clean_u}")
+        elif text.startswith(f"{asst}: ") or text.startswith("JARVIS: "):
+            idx = text.find(": ")
+            clean_r = text[idx + 2 :].strip()
+            if self._notch is not None and clean_r:
+                self._notch.set_transcript(clean_r)
+
+    def _on_stream_user(self, text: str) -> None:
+        if self._notch is not None and str(text or "").strip():
+            self._notch.set_transcript(f"You: {str(text).strip()}", record=False)
+
+    def _on_stream_reply(self, text: str) -> None:
+        if self._notch is not None and str(text or "").strip():
+            self._notch.set_transcript(str(text).strip(), record=False)
+
+    def _apply_state(self, state: str) -> None:
+        st = str(state or "IDLE").upper()
+        self._state = st
+        if self._notch is not None:
+            self._notch.set_state(st)
+        try:
+            from core.telemetry_service import get_event_bus
+
+            get_event_bus().emit_status_pill(agent_state=st)
+            get_event_bus().emit_event("STATE", f"state -> {st.lower()}", level="info")
+        except Exception:
+            pass
+
+    def _do_interrupt(self) -> None:
+        if self.on_interrupt:
+            self.on_interrupt()
+
+    def _toggle_mute(self) -> None:
+        if self.on_mute_toggle:
+            try:
+                self.on_mute_toggle()
+                return
+            except Exception:
+                pass
+        self._set_muted(not self._muted)
+
+    def _sync_mute_state(self, muted: bool, hud_state: str = "") -> None:
+        self._muted = bool(muted)
+        target = (hud_state or ("MUTED" if self._muted else "LISTENING")).upper()
+        self._apply_state(target)
+        if self._notch is not None:
+            self._notch.set_muted(self._muted)
+
+    def _set_muted(self, muted: bool, note: str = "") -> None:
+        muted = bool(muted)
+        if muted == self._muted:
+            return
+        self._muted = muted
+        if self._notch is not None:
+            self._notch.set_muted(muted)
+        if muted:
+            self._apply_state("MUTED")
+            self._log.append_log("SYS: Microphone muted." + (f" {note}" if note else ""))
+        else:
+            self._apply_state("LISTENING")
+            self._log.append_log("SYS: Microphone active." + (f" {note}" if note else ""))
+
+    def _tap_wake_manual(self) -> None:
+        if self.on_wake_manual:
+            try:
+                self.on_wake_manual()
+            except Exception:
+                pass
+
+    # ── Confirmation & Approvals ────────────────────────────────────────────
+
+    def _show_confirm_banner(self, title: str, detail: str, tier: str = "MEDIUM") -> None:
+        self._ensure_notch().show_confirm(title, detail, tier=tier)
+
+    def _hide_confirm_banner(self) -> None:
+        if self._notch is not None and getattr(self._notch, "_proactive_mode", None) == "confirm":
+            self._notch.hide_confirm()
+
+    def _on_confirm_answered(self, accepted: bool) -> None:
+        from core.confirm import ConfirmationManager, resolve_ui_confirm
+
+        try:
+            if ConfirmationManager.get_pending() is None and resolve_ui_confirm(accepted):
+                self._hide_confirm_banner()
+                return
+            if not accepted:
+                self._hide_confirm_banner()
+                ConfirmationManager.resolve_by_button(False)
+            else:
+                executed, _msg = ConfirmationManager.resolve_by_button(True, player=self)
+                if executed:
+                    self._hide_confirm_banner()
+                else:
+                    if self._notch is not None and getattr(self._notch, "_proactive_mode", None) == "confirm":
+                        self._notch.set_confirm_button_confirmed(True)
+                    self._log.append_log("SYS: Button confirmed. Please speak confirmation to execute.")
+        except Exception as exc:
+            self._hide_confirm_banner()
+            self._log.append_log(f"ERR: Confirmation failed — {exc}")
+
+    def _on_notch_worker_approval(self, task_id: str, approved: bool) -> None:
+        def _work():
+            try:
+                from core.dispatcher import BackgroundWorkflowDispatcher
+
+                BackgroundWorkflowDispatcher.get_instance().resolve_worker_approval(task_id, bool(approved))
+            except Exception:
+                pass
+
+        threading.Thread(target=_work, daemon=True, name="notch-worker-approval").start()
+
+    def _show_slide_alert(self, title: str, message: str) -> None:
+        if str(title or "").strip().upper().startswith("ANTIGRAVITY"):
+            return
+        self._ensure_notch().show_alert(title, message, kind="alert")
+
+    def _show_code_job(self, job: dict) -> None:
+        if job:
+            self._ensure_notch().show_task_progress(job)
+
+    # ── Settings & Popups (Lazy) ────────────────────────────────────────────
+
+    def _apply_mini_style_change(self, style: str) -> None:
+        from memory.config_manager import save_mini_style
+
+        norm = save_mini_style(style)
+        if self._notch is not None:
+            self._notch.set_style(norm)
+
+    def _preview_ui_color(self, hex_color: str) -> None:
+        old = current_palette()
+        if apply_ui_accent(hex_color):
+            retheme_all_widgets(old, current_palette())
+            if self._notch is not None:
+                self._notch.retheme()
+
+    def _show_setup(self) -> None:
+        from gui.overlays import SetupOverlay
+
+        ov = SetupOverlay()
+        ov.done.connect(self._on_setup_done)
+        self._open_overlay_popup(ov, w=460, h=390, title="JARVIS Initialisation")
+
+    def _on_setup_done(self, key: str, os_name: str) -> None:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        API_FILE.write_text(
+            json.dumps({"gemini_api_key": key, "os_system": os_name}, indent=4),
+            encoding="utf-8",
+        )
+        self._ready = True
+        self._apply_state("LISTENING")
+        self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
+        self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
+        self._ensure_notch().show_collapsed()
+
+    def _open_customize(self) -> None:
+        from gui.overlays import CustomizeOverlay
+        from memory.config_manager import get_mini_style
+
+        cfg = _read_full_config()
+        ov = CustomizeOverlay(
+            cfg.get("assistant_name", "JARVIS") or "JARVIS",
+            cfg.get("user_name", ""),
+            cfg.get("ui_color", "") or DEFAULT_UI_COLOR,
+            cfg.get("voice_name", ""),
+            mini_style=get_mini_style(),
+        )
+        ov.on_preview = self._preview_ui_color
+        ov.mini_style_selected.connect(self._apply_mini_style_change)
+        ov.saved.connect(self._apply_name_update)
+        self._open_overlay_popup(ov, w=CustomizeOverlay._OW, h=CustomizeOverlay._OH, title="Customize JARVIS")
+
+    def _apply_name_update(self, name: str, user_name: str, ui_color: str = "", voice: str = "") -> None:
+        self._assistant_name = name.strip() or "JARVIS"
+        if self._notch is not None:
+            self._notch._assistant_name = self._assistant_name.upper()
+            self._notch.update()
+        if ui_color:
+            self._preview_ui_color(ui_color)
+        voice_changed = False
+        if voice:
+            from memory.config_manager import get_voice, save_voice
+
+            if voice != get_voice():
+                save_voice(voice)
+                voice_changed = True
+        try:
+            data = _read_full_config()
+            data["assistant_name"] = self._assistant_name
+            data["user_name"] = user_name.strip()
+            if ui_color:
+                data["ui_color"] = ui_color.strip().lower()
+            API_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+        except Exception as exc:
+            self._log.append_log(f"ERR: Config save failed — {exc}")
+        if voice_changed and self.on_voice_change:
+            self.on_voice_change()
+
+    def _open_providers(self) -> None:
+        from gui.providers_panel import ProvidersOverlay
+
+        ov = ProvidersOverlay()
+        ov.changed.connect(self._on_providers_applied)
+        ov.adjustSize()
+        self._open_overlay_popup(ov, w=max(560, ov.width()), h=max(480, ov.height()), title="Providers")
+
+    def _on_providers_applied(self) -> None:
+        if self.on_engine_change:
+            self.on_engine_change()
+        elif self.request_engine_switch:
+            from memory import config_manager
+
+            self.request_engine_switch(config_manager.get_active_engine())
+        elif self.on_audio_device_change:
+            self.on_audio_device_change()
+
+    def _open_plugin_manager(self) -> None:
+        from gui.overlays import PluginManagerOverlay
+
+        plugins = self.get_plugins() if self.get_plugins else []
+        ov = PluginManagerOverlay(plugins)
+        ov.adjustSize()
+        self._open_overlay_popup(ov, w=max(540, ov.width()), h=max(460, ov.height()), title="Plugins")
+
+    def _open_confirmation_tiers(self) -> None:
+        from gui.overlays import ConfirmationTiersOverlay
+
+        ov = ConfirmationTiersOverlay()
+        self._open_overlay_popup(
+            ov, w=getattr(ConfirmationTiersOverlay, "_OW", 540), h=580, title="Confirmation Tiers"
+        )
+
+    def _open_permissions_drawer(self) -> None:
+        from gui.settings_overlays import PermissionsDrawerOverlay
+
+        ov = PermissionsDrawerOverlay()
+        self._open_overlay_popup(
+            ov, w=getattr(PermissionsDrawerOverlay, "_OW", 640), h=600, title="Permissions"
+        )
+
+    def _open_memory_panel(self) -> None:
+        from gui.overlays import MemoryOverlay
+
+        ov = MemoryOverlay()
+        ov.adjustSize()
+        self._open_overlay_popup(ov, w=max(520, ov.width()), h=max(460, ov.height()), title="Memory")
+
+    def _open_remote(self) -> None:
+        if not self.on_remote_clicked:
+            self._log.append_log("SYS: Dashboard not running — remote unavailable.")
+            return
+        res = self.on_remote_clicked()
+        if not res:
+            return
+        from gui.settings_overlays import RemoteKeyOverlay
+
+        url = res[0]
+        key = res[1]
+        auto = res[2] if len(res) >= 3 else ""
+        manual = res[3] if len(res) >= 4 else url
+        berr = res[4] if len(res) >= 5 else ""
+        ov = RemoteKeyOverlay(url, key, auto_login_url=auto, manual_url=manual, expiry_secs=600, bind_error=berr)
+        ov.set_new_key_callback(self.on_remote_clicked)
+        self._remote_overlay = ov
+        self._open_overlay_popup(ov, w=RemoteKeyOverlay._OW, h=RemoteKeyOverlay._OH, title="Remote Access")
+
+    def _open_phone_link_settings(self) -> None:
+        from gui.settings_overlays import PhoneLinkControlsOverlay
+
+        ov = PhoneLinkControlsOverlay()
+        self._open_overlay_popup(ov, w=480, h=420, title="Phone Link")
+
+    def _open_local_model_picker(self, can_switch_to_gemini: bool = False) -> None:
+        from gui.overlays import LocalModelPickerOverlay
+
+        ov = LocalModelPickerOverlay(can_switch_to_gemini=can_switch_to_gemini)
+        ov.model_selected.connect(self._on_local_model_chosen)
+        ov.switch_to_gemini.connect(self._on_switch_to_gemini)
+        ov.adjustSize()
+        self._open_overlay_popup(ov, w=max(480, ov.width()), h=max(360, ov.height()), title="Select Model")
+
+    def _on_local_model_chosen(self, model_name: str) -> None:
+        from memory import config_manager
+
+        config_manager.configure_local_ollama_model(model_name)
+        config_manager.set_active_engine(config_manager.ENGINE_LOCAL)
+        if self.request_engine_switch:
+            self.request_engine_switch(config_manager.ENGINE_LOCAL)
+        elif self.on_engine_change:
+            self.on_engine_change()
+
+    def _on_switch_to_gemini(self) -> None:
+        from memory import config_manager
+
+        config_manager.set_active_engine(config_manager.ENGINE_GEMINI_LIVE)
+        if self.request_engine_switch:
+            self.request_engine_switch(config_manager.ENGINE_GEMINI_LIVE)
+        elif self.on_engine_change:
+            self.on_engine_change()
+
+    def _toggle_brain_engine(self) -> None:
+        from memory import config_manager
+
+        cur = config_manager.get_active_engine()
+        self._open_local_model_picker(can_switch_to_gemini=(cur == config_manager.ENGINE_LOCAL))
+
+    def _toggle_wake_word(self) -> None:
+        from memory.config_manager import get_wake_word_enabled, save_wake_word_enabled
+
+        nxt = not get_wake_word_enabled()
+        save_wake_word_enabled(nxt)
+        if self.on_wake_toggle:
+            threading.Thread(target=lambda: self.on_wake_toggle(nxt), daemon=True, name="wake-toggle").start()
+
+    def _toggle_ptt(self) -> None:
+        from memory.config_manager import get_push_to_talk_enabled, save_push_to_talk_enabled
+
+        nxt = not get_push_to_talk_enabled()
+        save_push_to_talk_enabled(nxt)
+        if self.on_push_to_talk:
+            try:
+                self.on_push_to_talk(nxt)
+            except Exception:
+                pass
+
+    def _toggle_brief(self) -> None:
+        from memory.config_manager import get_brief_enabled, save_brief_enabled
+
+        save_brief_enabled(not get_brief_enabled())
+
+    def _toggle_autostart(self) -> None:
+        try:
+            if _OS == "Windows":
+                import winreg
+
+                script = str(BASE_DIR / "main.py")
+                reg = winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\Run",
+                    0,
+                    winreg.KEY_ALL_ACCESS,
+                )
+                try:
+                    winreg.QueryValueEx(reg, "JARVIS_AI")
+                    winreg.DeleteValue(reg, "JARVIS_AI")
+                except FileNotFoundError:
+                    pythonw = Path(sys.executable).parent / "pythonw.exe"
+                    exe = str(pythonw if pythonw.exists() else sys.executable)
+                    winreg.SetValueEx(reg, "JARVIS_AI", 0, winreg.REG_SZ, f'"{exe}" "{script}"')
+                winreg.CloseKey(reg)
+        except Exception:
+            pass
+
+    def _on_mic_combo_changed(self, text: str) -> None:
+        from core.audio_devices import DEFAULT_LABEL, DEFAULT_VALUE
+        from memory.config_manager import save_conversation_microphone
+
+        val = DEFAULT_VALUE if (not text or text == DEFAULT_LABEL) else text
+        save_conversation_microphone(val)
+        if self.on_audio_device_change:
+            threading.Thread(target=self.on_audio_device_change, daemon=True, name="ui-mic-apply").start()
+
+    def _on_spk_combo_changed(self, text: str) -> None:
+        from core.audio_devices import DEFAULT_LABEL, DEFAULT_VALUE
+        from memory.config_manager import save_output_device
+
+        val = DEFAULT_VALUE if (not text or text == DEFAULT_LABEL) else text
+        save_output_device(val)
+        if self.on_audio_device_change:
+            threading.Thread(target=self.on_audio_device_change, daemon=True, name="ui-spk-apply").start()
+
+    def _on_voice_combo_changed(self, text: str) -> None:
+        from memory.config_manager import get_voice, save_voice
+
+        if text and text != get_voice():
+            save_voice(text)
+            if self.on_voice_change:
+                threading.Thread(target=self.on_voice_change, daemon=True, name="ui-voice-apply").start()
+
+    # ── Display & Floating Content Windows (Lazy) ───────────────────────────
+
+    def _get_next_display_id(self, reserve: bool = False) -> int:
+        self._display_counter += 1
+        while self._display_counter in self._displays or self._display_counter in self._reserved_display_ids:
+            self._display_counter += 1
+        if reserve:
+            self._reserved_display_ids.add(self._display_counter)
+        return self._display_counter
+
+    def _on_open_display(self, content_type: str, source, encoded_title: str) -> int:
+        from gui.display_windows import JarvisDisplayWindow
+
+        disp_id = None
+        title = encoded_title
+        if isinstance(encoded_title, str) and ":" in encoded_title:
+            head, rest = encoded_title.split(":", 1)
+            if head.isdigit():
+                disp_id = int(head)
+                title = rest
+        if disp_id is None:
+            disp_id = self._get_next_display_id(reserve=False)
+        self._reserved_display_ids.discard(disp_id)
+
+        win = JarvisDisplayWindow(disp_id, f"DISPLAY {disp_id}", content_type, source, title=title)
+        win.closed.connect(self._on_display_closed)
+        self._displays[disp_id] = win
+        win.show()
+        win.raise_()
+        return disp_id
+
+    def _on_display_closed(self, disp_id: int) -> None:
+        self._displays.pop(disp_id, None)
+        self._minimized_display_ids.discard(disp_id)
+
+    def _on_focus_display(self, display_id: int) -> None:
+        target = self._displays.get(display_id) if display_id else (list(self._displays.values())[-1] if self._displays else None)
+        if target is not None:
+            target.show()
+            target.raise_()
+            target.activateWindow()
+
+    def _on_maximize_display_win(self, display_id: int) -> None:
+        targets = [self._displays[display_id]] if display_id in self._displays else list(self._displays.values())
+        for w in targets:
+            w.maximize_window()
+
+    def _on_minimize_display_win(self, display_id: int) -> None:
+        targets = [self._displays[display_id]] if display_id in self._displays else list(self._displays.values())
+        for w in targets:
+            w.minimize_to_dock()
+
+    def _on_close_display_win(self, display_id: int) -> None:
+        if display_id == 0:
+            for w in list(self._displays.values()):
+                try:
+                    w.close()
+                except Exception:
+                    pass
+            self._displays.clear()
+        elif display_id in self._displays:
+            try:
+                self._displays[display_id].close()
+            except Exception:
+                pass
+
+    def _show_content(self, payload) -> None:
+        from core.domain.display import DisplayPayload
+        from gui.display_renderers import build_content_widget
+        from ui.display_parse import sniff
+
+        if not isinstance(payload, DisplayPayload):
+            payload = sniff(str(payload or ""), title="")
+        title = (payload.title or "BRIEFING")[:48]
+        host = QWidget()
+        host.setStyleSheet(f"background: {C.DARK}; border: 1px solid {C.BORDER}; border-radius: 8px;")
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(10, 10, 10, 10)
+        w = build_content_widget(payload, host)
+        lay.addWidget(w, 1)
+        self._open_overlay_popup(host, w=580, h=480, title=title)
+
+    def _show_review(self, title: str, summary: str, findings, unclear) -> None:
+        lines = [summary] if summary else []
+        for f in findings or []:
+            lines.append(f"• {f.get('heading', '')}: {f.get('detail', '')}")
+        if unclear:
+            lines.append("Unclear: " + "; ".join(str(u) for u in unclear))
+        self._show_content("\n\n".join(lines) or title)
+
+    def _show_quiz(self, topic: str, questions, grader=None) -> None:
+        if questions:
+            self._ensure_notch().show_alert(f"QUIZ · {topic or 'Session'}", f"{len(questions)} question(s) ready.", kind="alert")
+
+    def _hide_quiz(self) -> None:
+        pass
+
+    def _show_reminders(self, scope: str = "upcoming") -> None:
+        from gui.display_windows import RemindersDisplayWindow
+
+        if self._reminders_dock is None:
+            self._reminders_dock = RemindersDisplayWindow()
+        self._reminders_dock.popup(scope)
+
+    def _show_tasks(self, scope: str = "all") -> None:
+        from gui.display_windows import TasksDisplayWindow
+
+        if self._tasks_dock is None:
+            self._tasks_dock = TasksDisplayWindow()
+        self._tasks_dock.popup(scope)
+
+    def _show_memory_actions(self, tab: str = "memory") -> None:
+        from gui.display_windows import MemoryActionsDisplayWindow
+
+        if self._memory_actions_dock is None:
+            self._memory_actions_dock = MemoryActionsDisplayWindow()
+        self._memory_actions_dock.popup(tab)
+
+    def _show_telemetry(self) -> None:
+        notch = self._ensure_notch()
+        notch.expand()
+        if notch._overlay_mode != "settings":
+            notch._toggle_settings_overlay()
+        if notch._settings_overlay is not None:
+            notch._settings_overlay._seg.set_current("telemetry", emit_signal=True)
+
+    def _on_screen_glow(self, duration_ms: int = 2500) -> None:
+        from gui.overlays import ScreenGlowOverlay
+
+        if self._screen_glow_overlay is None:
+            self._screen_glow_overlay = ScreenGlowOverlay()
+        scr = self._notch._target_screen() if self._notch is not None else None
+        half_w = (self._notch.width() * 0.5) if (self._notch is not None and self._notch.isVisible()) else 90.0
+        self._screen_glow_overlay.trigger_glow(int(duration_ms), target_screen=scr, notch_half_w=half_w)
+
+    def _on_jarvis_window_control(self, action: str) -> None:
+        act = (action or "").lower().strip()
+        notch = self._ensure_notch()
+        if act == "minimize":
+            notch.collapse(force=True)
+        elif act in ("maximize", "restore"):
+            notch.expand()
+
+    def shutdown_application(self) -> None:
+        if self._is_closed:
+            return
+        self._is_closed = True
+        try:
+            if self._bus_session_state_cb is not None:
+                from ui.event_bus import get_ui_event_bus
+
+                get_ui_event_bus().unsubscribe("session.state", self._bus_session_state_cb)
+                self._bus_session_state_cb = None
+        except Exception:
+            pass
+        if self._screen_time_svc is not None:
+            try:
+                self._screen_time_svc.stop()
+            except Exception:
+                pass
+        if self._screen_glow_overlay is not None:
+            try:
+                self._screen_glow_overlay.hide_glow()
+                self._screen_glow_overlay.close()
+            except Exception:
+                pass
+        for w in list(self._popups) + list(self._displays.values()):
+            try:
+                w.close()
+            except Exception:
+                pass
+        self._popups.clear()
+        self._displays.clear()
+        for dock in (self._reminders_dock, self._tasks_dock, self._memory_actions_dock):
+            if dock is not None:
+                try:
+                    dock.close()
+                except Exception:
+                    pass
+        if self._notch is not None:
+            try:
+                self._notch.hide_notch()
+                self._notch.close()
+                self._notch.deleteLater()
+            except Exception:
+                pass
+            self._notch = None
+        try:
+            from core import platform_hooks
+
+            platform_hooks.call_hook("shutdown_jarvis")
+        except Exception:
+            pass
+        app = QApplication.instance()
+        if app is not None and app.platformName() != "offscreen":
+            app.quit()
+
+    def close(self) -> None:
+        self.shutdown_application()
+
+    def deleteLater(self) -> None:
+        self.close()
+        super().deleteLater()
+
+
 class JarvisUI:
-    def __init__(self, face_path: str, size=None, start_minimized: bool = True):
+    def __init__(self, face_path: str = "", size=None, start_minimized: bool = True):
         _apply_ui_scale()
         self._is_closed = False
         self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
         self._app.setStyleSheet((self._app.styleSheet() or "") + "\n" + _NO_SCROLLBAR_STYLE)
         _load_app_fonts()
-        self._win = MainWindow(face_path)
+        self._win = _NotchHost(start_minimized=start_minimized)
         self.root = _RootShim(self._app, self)
-        self._win.show()
-        if start_minimized and self._win._get_mini_style() != "orb":
-            if getattr(self._win, "_ready", False):
-                self._win.toggle_minimize_top(True)
-            else:
-                self._win._start_minimized_after_setup = True
 
     def _is_alive(self) -> bool:
         if getattr(self, "_is_closed", False):
@@ -140,18 +1058,15 @@ class JarvisUI:
     @property
     def muted(self) -> bool:
         try:
-            if not self._is_alive():
-                return True
-            return self._win._muted
+            return True if not self._is_alive() else self._win._muted
         except (RuntimeError, AttributeError):
             return True
 
     @muted.setter
     def muted(self, v: bool):
         try:
-            if not self._is_alive():
-                return
-            self._win._mute_sig.emit(bool(v))
+            if self._is_alive():
+                self._win._mute_sig.emit(bool(v))
         except (RuntimeError, AttributeError):
             pass
 
@@ -184,7 +1099,6 @@ class JarvisUI:
         self.mic_muted = False
 
     def restore_jarvis(self) -> None:
-        """Thread-safe: restore Jarvis HUD back to normal."""
         try:
             if self._is_alive():
                 self._win._jarvis_window_sig.emit("restore")
@@ -192,25 +1106,20 @@ class JarvisUI:
             pass
 
     def open_confirmation_tiers(self) -> None:
-        """Thread-safe: open the Confirmation Tiers overlay."""
         try:
             if self._is_alive():
-                from PyQt6.QtCore import QTimer
                 QTimer.singleShot(0, self._win._open_confirmation_tiers)
         except (RuntimeError, AttributeError):
             pass
 
     def open_permissions_drawer(self) -> None:
-        """Thread-safe: open the Permissions Drawer overlay."""
         try:
             if self._is_alive():
-                from PyQt6.QtCore import QTimer
                 QTimer.singleShot(0, self._win._open_permissions_drawer)
         except (RuntimeError, AttributeError):
             pass
 
     def open_phone_link_controls(self) -> None:
-        """Thread-safe: open JARVIS's Phone Link feature toggle dialog."""
         try:
             if self._is_alive():
                 self._win._phone_link_controls_sig.emit()
@@ -218,12 +1127,9 @@ class JarvisUI:
             pass
 
     def sync_mute_state(self, muted: bool, hud_state: str = "") -> None:
-        """Thread-safe: atomically update mute indicator and exact HUD state
-        (e.g. MUTED, SLEEPING, LISTENING)."""
         try:
-            if not self._is_alive():
-                return
-            self._win._mute_state_sig.emit(bool(muted), str(hud_state or ""))
+            if self._is_alive():
+                self._win._mute_state_sig.emit(bool(muted), str(hud_state or ""))
         except (RuntimeError, AttributeError):
             pass
 
@@ -237,7 +1143,7 @@ class JarvisUI:
 
     @property
     def current_file(self) -> str | None:
-        return self._win._drop_zone.current_file()
+        return None
 
     @property
     def on_text_command(self):
@@ -297,18 +1203,14 @@ class JarvisUI:
         self._win.request_engine_switch = cb
 
     def show_local_model_picker(self):
-        """Thread-safe: Request to display the local brain model picker on screen."""
         sig = getattr(self._win, "_model_picker_sig", None)
         if sig is not None:
             sig.emit()
 
     def show_confirm(self, title: str, detail: str, tier: str = "MEDIUM") -> None:
-        """Thread-safe: raise the irreversible-action gate. Called from action
-        handlers running in executor threads, so it goes through a signal."""
         self._win._confirm_sig.emit(str(title)[:120], str(detail)[:300], str(tier))
 
     def hide_confirm(self) -> None:
-        """Thread-safe: take the gate down."""
         self._win._confirm_hide_sig.emit()
 
     @property
@@ -384,23 +1286,14 @@ class JarvisUI:
         self._win.get_routing_mode = cb
 
     def set_audio_level(self, level: float) -> None:
-        """Thread-safe: feed a 0.0–1.0 live audio level to the HUD waveform.
-        Called from the audio threads; a plain float store is atomic under the
-        GIL, so no signal/lock is needed for this cosmetic value."""
         try:
-            self._win.hud.set_audio_level(level)
             if getattr(self._win, "_notch_active", False):
                 self._win._notch_audio_sig.emit(float(level))
         except Exception:
             pass
 
     def glance(self, dx: float, dy: float, hold: float = 1.1) -> None:
-        """Ask the avatar to look somewhere for a moment (see HoloAvatar.glance)."""
-        try:
-            if self._avatar is not None:
-                self._avatar.glance(dx, dy, hold)
-        except Exception:
-            pass
+        pass
 
     @property
     def ptt_hold(self):
@@ -419,11 +1312,7 @@ class JarvisUI:
         self._win.on_push_to_talk = cb
 
     def push_visemes(self, frames, hop: float, at: float) -> None:
-        """Thread-safe: post a schedule of (level, openness, width) mouth frames
-        for JARVIS's own speech. `at` is the wall-clock time the batch begins to
-        sound, not the time of the call. See HudCanvas.push_visemes()."""
         try:
-            self._win.hud.push_visemes(frames, hop, at)
             if getattr(self._win, "_notch_active", False) and frames:
                 self._win._notch_visemes_sig.emit(list(frames), float(hop), float(at))
         except Exception:
@@ -431,77 +1320,64 @@ class JarvisUI:
 
     def notify_phone_connected(self) -> None:
         try:
-            if not self._is_alive():
-                return
-            self._win.notify_phone_connected()
+            if self._is_alive() and self._win._remote_overlay and self._win._remote_overlay.isVisible():
+                self._win._remote_overlay.mark_connected()
         except (RuntimeError, AttributeError):
             pass
 
     def set_state(self, state: str):
         try:
-            if not self._is_alive():
-                return
-            self._win._state_sig.emit(state)
+            if self._is_alive():
+                self._win._state_sig.emit(state)
         except (RuntimeError, AttributeError):
             pass
 
     def notch_set_state(self, state: str) -> None:
-        """Thread-safe: update the Notch/Island state dot and animation."""
         try:
-            if not self._is_alive():
-                return
-            self._win._notch_state_sig.emit(str(state or ""))
+            if self._is_alive():
+                self._win._notch_state_sig.emit(str(state or ""))
         except (RuntimeError, AttributeError):
             pass
 
     def notch_alert(self, title: str, message: str, kind: str = "alert") -> None:
-        """Thread-safe: proactively expand the Notch/Island with an alert."""
         try:
-            if not self._is_alive():
-                return
-            self._win._notch_alert_sig.emit(str(title or ""), str(message or ""), str(kind or "alert"))
+            if self._is_alive():
+                self._win._notch_alert_sig.emit(str(title or ""), str(message or ""), str(kind or "alert"))
         except (RuntimeError, AttributeError):
             pass
 
     def notch_set_transcript(self, text: str) -> None:
-        """Thread-safe: update the Notch/Island last transcript line."""
         try:
-            if not self._is_alive():
-                return
-            self._win._notch_transcript_sig.emit(str(text or ""))
+            if self._is_alive():
+                self._win._notch_transcript_sig.emit(str(text or ""))
         except (RuntimeError, AttributeError):
             pass
 
     def notch_set_learning(self, observing: bool) -> None:
-        """Thread-safe: show/hide red learning indicator dot on the expanded Notch."""
         try:
-            if not self._is_alive():
-                return
-            self._win._notch_learning_sig.emit(bool(observing))
+            if self._is_alive():
+                self._win._notch_learning_sig.emit(bool(observing))
         except (RuntimeError, AttributeError):
             pass
 
     def write_log(self, text: str):
         try:
-            if not self._is_alive():
-                return
-            self._win._log_sig.emit(text)
+            if self._is_alive():
+                self._win._log_sig.emit(text)
         except (RuntimeError, AttributeError):
             pass
 
     def stream_user_text(self, text: str):
         try:
-            if not self._is_alive():
-                return
-            self._win._stream_user_sig.emit(str(text or ""))
+            if self._is_alive():
+                self._win._stream_user_sig.emit(str(text or ""))
         except (RuntimeError, AttributeError):
             pass
 
     def stream_reply_text(self, text: str):
         try:
-            if not self._is_alive():
-                return
-            self._win._stream_reply_sig.emit(str(text or ""))
+            if self._is_alive():
+                self._win._stream_reply_sig.emit(str(text or ""))
         except (RuntimeError, AttributeError):
             pass
 
@@ -517,7 +1393,6 @@ class JarvisUI:
         content_type: str | None = None,
         language: str | None = None,
     ):
-        """Thread-safe: display structured or plain content in the panel below the HUD."""
         try:
             if not self._is_alive():
                 return
@@ -535,7 +1410,6 @@ class JarvisUI:
             pass
 
     def show_links(self, title: str, links: list, kind: str = "search") -> None:
-        """Thread-safe: display structured search/news Link cards."""
         from core.domain.display import DisplayPayload, Link
 
         norm_links = [
@@ -552,7 +1426,6 @@ class JarvisUI:
         self.show_content(title, payload=DisplayPayload(kind=kind, title=title[:48], items=norm_links, raw=raw))
 
     def show_code(self, title: str, code: str, language: str = "") -> None:
-        """Thread-safe: display syntax-highlighted code."""
         from core.domain.display import DisplayPayload
 
         self.show_content(
@@ -561,7 +1434,6 @@ class JarvisUI:
         )
 
     def show_table(self, title: str, columns: list[str], rows: list[list]) -> None:
-        """Thread-safe: display a sortable table."""
         from core.domain.display import DisplayPayload
 
         raw_lines = ["\t".join(str(c) for c in columns)] + ["\t".join(str(v) for v in r) for r in rows]
@@ -573,7 +1445,6 @@ class JarvisUI:
         )
 
     def show_images(self, title: str, paths: list[str]) -> None:
-        """Thread-safe: display a clickable 2-column image grid."""
         from core.domain.display import DisplayPayload
 
         self.show_content(
@@ -582,56 +1453,43 @@ class JarvisUI:
         )
 
     def show_code_job(self, job: dict) -> None:
-        """Thread-safe: draw the coding agent's live progress in the panel."""
         try:
-            if not self._is_alive():
-                return
-            self._win._codejob_sig.emit(dict(job))
+            if self._is_alive():
+                self._win._codejob_sig.emit(dict(job))
         except (RuntimeError, AttributeError):
             pass
 
     def show_quiz(self, topic: str, questions, grade=None) -> None:
-        """Thread-safe: put an interactive quiz on the board."""
         try:
-            if not self._is_alive():
-                return
-            self._win._quiz_sig.emit(str(topic or ""), list(questions or []), grade)
+            if self._is_alive():
+                self._win._quiz_sig.emit(str(topic or ""), list(questions or []), grade)
         except (RuntimeError, AttributeError):
             pass
 
     def hide_quiz(self) -> None:
-        """Thread-safe: clear any quiz currently on the board."""
         try:
-            if not self._is_alive():
-                return
-            self._win._quiz_hide_sig.emit()
+            if self._is_alive():
+                self._win._quiz_hide_sig.emit()
         except (RuntimeError, AttributeError):
             pass
 
     def show_review(self, title: str, summary: str, findings, unclear=None) -> None:
-        """Thread-safe: lay a document review into the panel below the HUD."""
         try:
-            if not self._is_alive():
-                return
-            self._win._review_sig.emit(str(title or ""), str(summary or ""), list(findings or []), list(unclear or []))
+            if self._is_alive():
+                self._win._review_sig.emit(str(title or ""), str(summary or ""), list(findings or []), list(unclear or []))
         except (RuntimeError, AttributeError):
             pass
 
     def prompt_reconfig(self):
-        """Thread-safe: show the API key setup overlay (e.g. after an auth error)."""
         try:
-            if not self._is_alive():
-                return
-            self._win._ready = False
-            self._win._reconfig_sig.emit()
+            if self._is_alive():
+                self._win._ready = False
+                self._win._reconfig_sig.emit()
         except (RuntimeError, AttributeError):
             pass
 
     def show_video(self, source: str, title: str = "", muted: bool = True, audio_source: str = "") -> None:
-        """Video display on HUD is removed per user request. Opens in external player or JARVIS browser."""
         try:
-            import os, threading
-
             s = str(source or "")
             if os.path.exists(s):
                 os.startfile(s)
@@ -639,46 +1497,29 @@ class JarvisUI:
                 def _open():
                     try:
                         from actions.browser import get_browser_provider_manager
+
                         get_browser_provider_manager().open_url(s, foreground=True, purpose="media")
                     except Exception:
                         pass
+
                 threading.Thread(target=_open, daemon=True, name="gui-open-url").start()
             self.write_log(f"▶ Opened video '{title or s}' in external player.")
         except Exception:
             pass
 
     def stop_video(self) -> None:
-        """Thread-safe: close the video and give the HUD back to the avatar."""
-        try:
-            if not self._is_alive():
-                return
-            self._win._video_close_sig.emit()
-        except (RuntimeError, AttributeError):
-            pass
+        pass
 
     def set_video_muted(self, muted: bool) -> None:
-        """Thread-safe: silence or unsilence whatever is playing."""
-        try:
-            if not self._is_alive():
-                return
-            self._win._video_mute_sig.emit(bool(muted))
-        except (RuntimeError, AttributeError):
-            pass
+        pass
 
     def video_is_playing(self) -> bool:
-        try:
-            if not self._is_alive():
-                return False
-            return bool(self._win.video_is_playing())
-        except (RuntimeError, AttributeError):
-            return False
+        return False
 
     @property
     def assistant_name(self) -> str:
         try:
-            if not self._is_alive():
-                return "JARVIS"
-            return self._win._assistant_name
+            return "JARVIS" if not self._is_alive() else self._win._assistant_name
         except (RuntimeError, AttributeError):
             return "JARVIS"
 
@@ -690,24 +1531,21 @@ class JarvisUI:
             self.set_state("LISTENING")
 
     def show_task_progress(self, task_data: dict) -> int:
-        """Thread-safe: show or update plan & task progress in dedicated display window with actions."""
         try:
-            if not self._is_alive():
-                return 0
-            self._win._codejob_sig.emit(task_data)
-            return 1
+            if self._is_alive():
+                self._win._codejob_sig.emit(task_data)
+                return 1
         except (RuntimeError, AttributeError):
-            return 0
+            pass
+        return 0
 
     def show_plan(self, title: str, plan_data: dict) -> int:
-        """Thread-safe: show plan in dedicated display window with actions."""
         data = dict(plan_data or {})
         data.setdefault("folder", title)
         data.setdefault("request", title)
         return self.show_task_progress(data)
 
     def open_display(self, content_type: str, source: str, title: str = "") -> int:
-        """Thread-safe: Open an image or video in a new named floating display window."""
         try:
             if not self._is_alive():
                 return 0
@@ -718,7 +1556,6 @@ class JarvisUI:
             return 0
 
     def focus_display(self, display_id: int = 0) -> bool:
-        """Thread-safe: Focus display N (or latest if 0) and bring to front in center of screen."""
         try:
             if not self._is_alive():
                 return False
@@ -728,7 +1565,6 @@ class JarvisUI:
             return False
 
     def maximize_display_window(self, display_id: int = 0) -> bool:
-        """Thread-safe: Maximize display N (or 0 for all)."""
         try:
             if not self._is_alive():
                 return False
@@ -738,7 +1574,6 @@ class JarvisUI:
             return False
 
     def minimize_display_window(self, display_id: int = 0) -> bool:
-        """Thread-safe: Minimize display N to the left edge dock (or 0 for all)."""
         try:
             if not self._is_alive():
                 return False
@@ -748,7 +1583,6 @@ class JarvisUI:
             return False
 
     def close_display_window(self, display_id: int = 0) -> bool:
-        """Thread-safe: Close display N (or 0 for all)."""
         try:
             if not self._is_alive():
                 return False
@@ -758,7 +1592,6 @@ class JarvisUI:
             return False
 
     def get_open_displays(self) -> list[dict]:
-        """Thread-safe query for currently open displays."""
         try:
             if not self._is_alive():
                 return []
@@ -779,7 +1612,6 @@ class JarvisUI:
             return []
 
     def show_screen_glow(self, duration_ms: int = 2500):
-        """Thread-safe: Trigger red glowing screen edge overlay indicating screen observation."""
         try:
             if self._is_alive():
                 self._win._screen_glow_sig.emit(int(duration_ms))
@@ -787,7 +1619,6 @@ class JarvisUI:
             pass
 
     def show_memory_actions_display(self, tab: str = "memory"):
-        """Thread-safe: Open the dedicated Memory and Actions management platform."""
         try:
             if self._is_alive():
                 self._win._memory_actions_sig.emit(str(tab))
@@ -795,7 +1626,6 @@ class JarvisUI:
             pass
 
     def show_slide_alert(self, message: str, title: str = "SYSTEM ALERT"):
-        """Thread-safe: Trigger sliding down HUD system alert."""
         try:
             if self._is_alive():
                 self._win._slide_alert_sig.emit(str(title), str(message))
@@ -803,23 +1633,12 @@ class JarvisUI:
             pass
 
     def set_watcher_badge(self, text: str, active: bool = True):
-        """Thread-safe: Update the HUD active watcher badge."""
-        try:
-            if self._is_alive():
-                self._win._watcher_badge_sig.emit(str(text), bool(active))
-        except (RuntimeError, AttributeError):
-            pass
+        pass
 
     def set_gesture_state(self, enabled: bool):
-        """Thread-safe: Sync gesture control toggle state in GUI Settings Drawer."""
-        try:
-            if self._is_alive():
-                self._win._gesture_state_sig.emit(bool(enabled))
-        except (RuntimeError, AttributeError):
-            pass
+        pass
 
     def show_reminders(self, scope: str = "upcoming"):
-        """Thread-safe: Show or update reminders dock."""
         try:
             if self._is_alive():
                 self._win._reminders_sig.emit(str(scope))
@@ -827,7 +1646,6 @@ class JarvisUI:
             pass
 
     def show_tasks(self, scope: str = "all"):
-        """Thread-safe: Display the active to-do list and task management window."""
         try:
             if self._is_alive():
                 self._win._tasks_sig.emit(str(scope or "all"))
@@ -835,7 +1653,6 @@ class JarvisUI:
             pass
 
     def show_telemetry(self):
-        """Thread-safe: Display the master telemetry command center window."""
         try:
             if self._is_alive():
                 self._win._telemetry_sig.emit()
@@ -843,7 +1660,6 @@ class JarvisUI:
             pass
 
     def show_clock(self, duration_sec: int = 15, style: str = "") -> None:
-        """Thread-safe: Display the clock replacing the center Arc Reactor animation."""
         try:
             if self._is_alive():
                 self._win._show_clock_sig.emit(int(duration_sec), str(style or ""))
@@ -851,7 +1667,6 @@ class JarvisUI:
             pass
 
     def show_timer(self, duration_sec: float, label: str = "Timer") -> None:
-        """Thread-safe: Display the countdown timer replacing the center Arc Reactor animation."""
         try:
             if self._is_alive():
                 self._win._show_timer_sig.emit(float(duration_sec), str(label or "Timer"))
@@ -859,7 +1674,6 @@ class JarvisUI:
             pass
 
     def hide_center_overlay(self) -> None:
-        """Thread-safe: Restore the center Arc Reactor animation."""
         try:
             if self._is_alive():
                 self._win._hide_center_sig.emit()
@@ -867,19 +1681,12 @@ class JarvisUI:
             pass
 
     def show_todo_list(self, scope: str = "all"):
-        """Thread-safe alias for show_tasks."""
         self.show_tasks(scope=scope)
 
     def toggle_search_dock_minimize(self):
-        """Thread-safe: Toggle minimizing / restoring the search dock."""
-        try:
-            if self._is_alive():
-                self._win._search_dock_min_sig.emit()
-        except (RuntimeError, AttributeError):
-            pass
+        pass
 
     def jarvis_window_control(self, action: str):
-        """Thread-safe: Control JARVIS main window (minimize/maximize/restore)."""
         try:
             if self._is_alive():
                 self._win._jarvis_window_ctrl_sig.emit(str(action))
@@ -887,34 +1694,22 @@ class JarvisUI:
             pass
 
     def minimize_jarvis(self):
-        """Thread-safe: Minimize JARVIS."""
         self.jarvis_window_control("minimize")
 
     def refresh_audio_devices(self):
-        """Thread-safe: Trigger audio device dropdown refresh."""
-        try:
-            if self._is_alive():
-                self._win._refresh_audio_sig.emit()
-        except (RuntimeError, AttributeError):
-            pass
+        pass
 
     def update_audio_status(self, status: dict) -> None:
-        """Thread-safe: Push verified AudioManager status snapshot to the UI."""
-        try:
-            if self._is_alive():
-                self._win._audio_status_sig.emit(dict(status or {}))
-        except (RuntimeError, AttributeError):
-            pass
+        pass
 
     def maximize_jarvis(self):
-        """Thread-safe: Maximize / restore JARVIS."""
         self.jarvis_window_control("maximize")
 
     def is_jarvis_minimized(self) -> bool:
-        """Query if JARVIS is currently minimized."""
         try:
             if not self._is_alive():
                 return False
-            return bool(getattr(self._win, "_is_minimized_top", False) or self._win.isMinimized())
+            n = self._win._notch
+            return bool(n is not None and n._progress < 0.35)
         except (RuntimeError, AttributeError):
             return False

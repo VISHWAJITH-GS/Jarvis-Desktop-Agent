@@ -580,29 +580,32 @@ class HomePage(QWidget):
         sc = self._sc
         is_user = str(role).lower() == "you"
         card = QFrame()
-        if is_user:
-            card.setStyleSheet(
-                f"QFrame {{ background: {pal.card_hover_css}; border: 1px solid {pal.card_border_css}; "
-                f"border-right: {round(3 * sc)}px solid {pal.accent_hex}; border-radius: {round(9 * sc)}px; }}"
-            )
-        else:
-            card.setStyleSheet(
-                f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; "
-                f"border-left: {round(3 * sc)}px solid {pal.accent_hex}; border-radius: {round(9 * sc)}px; }}"
-            )
+        card.setProperty("chat_role", "you" if is_user else "jarvis")
         cl = QVBoxLayout(card)
         cl.setContentsMargins(round(9 * sc), round(4 * sc), round(9 * sc), round(4 * sc))
         cl.setSpacing(round(1 * sc))
         rlbl = QLabel("YOU" if is_user else "JARVIS")
         rlbl.setFont(QFont("Montserrat", max(6, round(7.0 * sc)), QFont.Weight.Bold))
-        rlbl.setStyleSheet(f"color: {pal.accent_hex if not is_user else pal.text_dim_hex}; background: transparent; border: none;")
+        rlbl.setProperty("chat_part", "role_you" if is_user else "role_jarvis")
         cl.addWidget(rlbl)
         mlbl = QLabel(str(msg))
         mlbl.setWordWrap(True)
         mlbl.setFont(QFont("Montserrat", max(7, round(8.4 * sc))))
-        mlbl.setStyleSheet(f"color: {pal.text_hex}; background: transparent; border: none;")
+        mlbl.setProperty("chat_part", "msg")
         cl.addWidget(mlbl)
         return card
+
+    def _apply_history_host_css(self, pal) -> None:
+        sc = self._sc
+        rad = round(9 * sc)
+        bw = round(3 * sc)
+        self._hist_host.setStyleSheet(
+            f'QFrame[chat_role="you"] {{ background: {pal.card_hover_css}; border: 1px solid {pal.card_border_css}; border-right: {bw}px solid {pal.accent_hex}; border-radius: {rad}px; }}'
+            f'QFrame[chat_role="jarvis"] {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-left: {bw}px solid {pal.accent_hex}; border-radius: {rad}px; }}'
+            f'QLabel[chat_part="role_you"] {{ color: {pal.text_dim_hex}; background: transparent; border: none; }}'
+            f'QLabel[chat_part="role_jarvis"] {{ color: {pal.accent_hex}; background: transparent; border: none; }}'
+            f'QLabel[chat_part="msg"] {{ color: {pal.text_hex}; background: transparent; border: none; }}'
+        )
 
     def _render_history(self) -> None:
         pal = notch_palette()
@@ -630,6 +633,7 @@ class HomePage(QWidget):
                 pass
             return
 
+        self._apply_history_host_css(pal)
         while self._hist_lay.count() > 1:
             it = self._hist_lay.takeAt(0)
             if it.widget():
@@ -1211,20 +1215,40 @@ class SystemPage(QWidget):
                         self._cached_ssid = "Network"
 
                 if sys.platform == "win32":
+                    _com_init = False
+                    spk = None
                     try:
                         import comtypes
                         from pycaw.pycaw import AudioUtilities
 
                         comtypes.CoInitialize()
+                        _com_init = True
                         spk = AudioUtilities.GetSpeakers()
                         fname = getattr(spk, "FriendlyName", "") or ""
                         if fname:
                             self._cached_audio_dev = fname.split("(")[0].strip()[:22]
                     except Exception:
                         pass
+                    finally:
+                        spk = None
+                        if _com_init:
+                            try:
+                                comtypes.CoUninitialize()
+                            except Exception:
+                                pass
 
             # Live volume + mute readout
+            _com_vol_init = False
+            ep = None
             try:
+                if sys.platform == "win32":
+                    try:
+                        import comtypes
+
+                        comtypes.CoInitialize()
+                        _com_vol_init = True
+                    except Exception:
+                        pass
                 from actions.computer_settings import volume_get
 
                 vol = volume_get()
@@ -1238,6 +1262,15 @@ class SystemPage(QWidget):
 
                     ep = _win_endpoint_volume()
                     snap["vol_muted"] = bool(ep.GetMute())
+                except Exception:
+                    pass
+                finally:
+                    ep = None
+            if _com_vol_init:
+                try:
+                    import comtypes
+
+                    comtypes.CoUninitialize()
                 except Exception:
                     pass
 
@@ -4137,35 +4170,62 @@ class MediaPage(QWidget):
         self._sync_dynamic_view()
 
     def refresh_async(self) -> None:
-        if self._inflight:
+        if self._inflight or not self._active:
             return
         self._inflight = True
 
         def _work():
-            snap: dict[str, Any] = {"sessions": [], "playing": False, "source": "Idle", "title": "", "artist": "", "vol": self._vol, "muted": self._vol_muted}
-            try:
-                from actions._windows_media import list_all_media_sessions
+            if not self._active:
+                self._inflight = False
+                return
+            _com_init = False
+            if sys.platform == "win32":
+                try:
+                    import comtypes
 
-                sessions = list_all_media_sessions()
-                snap["sessions"] = sessions
-                if sessions:
-                    top = sessions[0]
-                    snap["playing"] = bool(top.get("playing", False))
-                    snap["source"] = str(top.get("source") or "Media")
-                    snap["title"] = str(top.get("title") or snap["source"])
-                    snap["artist"] = str(top.get("artist") or snap["source"])
-            except Exception:
-                pass
+                    comtypes.CoInitialize()
+                    _com_init = True
+                except Exception:
+                    pass
             try:
-                from actions.windows_control import get_volume
+                snap: dict[str, Any] = {"sessions": [], "playing": False, "source": "Idle", "title": "", "artist": "", "vol": self._vol, "muted": self._vol_muted}
+                try:
+                    from actions._windows_media import list_all_media_sessions
 
-                snap["vol"] = max(0, min(100, int(get_volume())))
-            except Exception:
-                pass
-            try:
-                self._data_sig.emit(snap)
-            except RuntimeError:
-                pass
+                    sessions = list_all_media_sessions()
+                    snap["sessions"] = sessions
+                    if sessions:
+                        top = sessions[0]
+                        snap["playing"] = bool(top.get("playing", False))
+                        snap["source"] = str(top.get("source") or "Media")
+                        snap["title"] = str(top.get("title") or snap["source"])
+                        snap["artist"] = str(top.get("artist") or snap["source"])
+                except Exception:
+                    pass
+                if not self._active:
+                    self._inflight = False
+                    return
+                try:
+                    from actions.windows_control import get_volume
+
+                    snap["vol"] = max(0, min(100, int(get_volume())))
+                except Exception:
+                    pass
+                if not self._active:
+                    self._inflight = False
+                    return
+                try:
+                    self._data_sig.emit(snap)
+                except RuntimeError:
+                    self._inflight = False
+            finally:
+                if _com_init:
+                    try:
+                        import comtypes
+
+                        comtypes.CoUninitialize()
+                    except Exception:
+                        pass
 
         threading.Thread(target=_work, daemon=True, name="notch-media-poll").start()
 
@@ -4911,6 +4971,11 @@ class NotchSettingsOverlay(QWidget):
     def _on_tab_changed(self, tab_id: str) -> None:
         idx = {"settings": 0, "audio": 1, "telemetry": 2, "chat": 3, "tasks": 4}.get(tab_id, 0)
         self._stack.setCurrentIndex(idx)
+        if idx == 2 and self._active:
+            if not self._tele_tick.isActive():
+                self._tele_tick.start()
+        else:
+            self._tele_tick.stop()
         if idx == 1:
             self._refresh_audio_combos()
         elif idx == 2:

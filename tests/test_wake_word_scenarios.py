@@ -166,10 +166,9 @@ class TestWakeWordHypotheses(unittest.TestCase):
             mgr.switch_to_sleep_input()
             initial_stream = mgr._in_stream
 
-            # Simulate UI wake mic combo change while SLEEPING
-            from gui.window_audio import WindowAudioMixin
-            window_mixin = WindowAudioMixin()
-            window_mixin._on_wake_mic_combo_changed("USB Microphone")
+            # Simulate wake mic device preference change while SLEEPING
+            mgr.set_wake_microphone("USB Microphone")
+            mgr.switch_to_sleep_input()
 
             # Wait briefly for thread to apply
             time.sleep(0.15)

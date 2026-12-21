@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import QApplication
 # Ensure single QApplication exists
 app = QApplication.instance() or QApplication([])
 
-from ui import MainWindow, JarvisUI, SlideDownAlert, RemindersDisplayWindow, LeftSearchDock
+from ui import JarvisUI, RemindersDisplayWindow, JarvisDisplayWindow
 from core import permissions
 from actions.computer_settings import computer_settings, _detect_action
 from actions.windows_control import windows_control
@@ -32,29 +32,13 @@ class TestRemindersAlertsWindowControls(unittest.TestCase):
         cls.player = JarvisUI(face_path="")
         cls.win = cls.player._win
 
-    def test_01_search_display_minimization_button_and_collapse(self):
-        """Search display has a minimization button and collapses/restores cleanly."""
-        self.assertTrue(hasattr(self.win, "_content_min_btn"))
-        self.assertTrue(hasattr(self.win, "left_search_dock"))
-        dock = self.win.left_search_dock
-
-        # Popup search content
-        self.win._show_content("WHERE TO DOWNLOAD SKILLRACK", "Download links here...")
-        self.assertFalse(getattr(dock, "_collapsed", False))
-        self.assertEqual(self.win._content_min_btn.text().strip(), "MIN")
-
-        # Toggle minimize (collapse)
-        dock.toggle_minimize()
-        self.assertTrue(dock._collapsed)
-        self.assertEqual(dock.height(), 46)
-        self.assertEqual(self.win._content_min_btn.text().strip(), "RESTORE")
-        self.assertFalse(self.win._content_display.isVisible())
-
-        # Toggle restore
-        dock.toggle_minimize()
-        self.assertFalse(dock._collapsed)
-        self.assertEqual(self.win._content_min_btn.text().strip(), "MIN")
-        self.assertTrue(self.win._content_display.isVisible())
+    def test_01_notch_content_and_alert_routing(self):
+        """Alerts route cleanly to the Notch without raising."""
+        self.player.show_slide_alert("RAM nearly exhausted", title="MEMORY CRITICAL")
+        app.processEvents()
+        self.assertEqual(self.win._notch._proactive_mode, "alert")
+        self.win._notch._dismiss_proactive_alert()
+        app.processEvents()
 
     def test_02_confirmation_does_not_popup_display(self):
         """Confirmed runner executes directly and does not call show_content."""
@@ -87,23 +71,13 @@ class TestRemindersAlertsWindowControls(unittest.TestCase):
                 mock_player.show_content.assert_not_called()
                 mock_player.write_log.assert_called()
 
-    def test_03_slide_down_alert_properties_and_animation(self):
-        """SlideDownAlert has top-center placement, glowing red styling, and black text."""
-        alert = SlideDownAlert()
-        alert.popup_alert("CRITICAL HARDWARE", "CPU temperature is 92°C — safe limit exceeded.")
-
-        self.assertIn("SlideAlertFrame", alert._frame.objectName())
-        # Check text colors
-        self.assertIn("color: #000000", alert._title_lbl.styleSheet())
-        self.assertIn("color: #000000", alert._msg_lbl.styleSheet())
-        self.assertEqual(alert._title_lbl.text(), "CRITICAL HARDWARE")
-        self.assertIn("CPU temperature is 92°C", alert._msg_lbl.text())
-        self.assertIsNotNone(alert._pos_anim)
-
-        # Player thread-safe helper
-        self.player.show_slide_alert("RAM nearly exhausted", title="MEMORY CRITICAL")
+    def test_03_notch_proactive_alert_dismiss(self):
+        """Notch alert displays and dismisses cleanly."""
+        self.player.show_slide_alert("CPU temperature is 92°C", title="CRITICAL HARDWARE")
         app.processEvents()
-        self.assertIsNotNone(self.win._slide_alert)
+        self.assertEqual(self.win._notch._proactive_mode, "alert")
+        self.win._notch._dismiss_proactive_alert()
+        self.assertIsNone(self.win._notch._proactive_mode)
 
     def test_04_reminders_display_window_management(self):
         """RemindersDisplayWindow opens, filters, and renders cards."""
@@ -187,25 +161,11 @@ class TestRemindersAlertsWindowControls(unittest.TestCase):
             self.assertIn("[ComputerControl] test message", printed_str)
             self.assertTrue(printed_str.startswith("["))
 
-    def test_08_remind_and_mem_act_in_expanded_drawer(self):
-        """Remind and Mem/Act buttons removed from collapse bar, present in expanded drawer."""
-        # 1. Collapsed bar buttons: MIC, EXPAND, CHAT, MINI, CLOSE
-        btn_texts = [
-            self.win.hud_ctrl_bar.layout().itemAt(i).widget().text().strip()
-            for i in range(self.win.hud_ctrl_bar.layout().count())
-            if self.win.hud_ctrl_bar.layout().itemAt(i).widget()
-        ]
-        self.assertNotIn("REMIND", btn_texts)
-        self.assertNotIn("MEM/ACT", btn_texts)
-        self.assertIn("MIC", btn_texts)
-        self.assertIn("EXPAND", btn_texts)
-        self.assertIn("CHAT", btn_texts)
-
-        # 2. Expanded drawer has the buttons in header
-        self.assertTrue(hasattr(self.win, "_drawer_rem_btn"))
-        self.assertTrue(hasattr(self.win, "_drawer_mem_btn"))
-        self.assertEqual(self.win._drawer_rem_btn.text().strip(), "REMIND")
-        self.assertEqual(self.win._drawer_mem_btn.text().strip(), "MEM/ACT")
+    def test_08_notch_dock_present(self):
+        """Notch bottom dock exposes quick tabs and shutdown control."""
+        notch = self.win._ensure_notch()
+        self.assertIn("home", notch._dock._btns)
+        self.assertIn("system", notch._dock._btns)
 
     def test_09_frameless_window_resizing_and_scrollbars(self):
         """Frameless windows support edge and corner resizing (shrink & expand) like native Windows apps."""
@@ -216,7 +176,6 @@ class TestRemindersAlertsWindowControls(unittest.TestCase):
             _cursor_for_edge,
             _FramelessWindowResizeMixin,
             JarvisDisplayWindow,
-            BottomChatDock,
             _NO_SCROLLBAR_STYLE,
         )
 
@@ -224,12 +183,9 @@ class TestRemindersAlertsWindowControls(unittest.TestCase):
         self.assertIn("QScrollBar:vertical", _NO_SCROLLBAR_STYLE)
         self.assertIn("width: 0px !important", _NO_SCROLLBAR_STYLE)
 
-        # 2. All display windows inherit _FramelessWindowResizeMixin
-        self.assertTrue(issubclass(MainWindow, _FramelessWindowResizeMixin))
+        # 2. Display windows inherit _FramelessWindowResizeMixin
         self.assertTrue(issubclass(JarvisDisplayWindow, _FramelessWindowResizeMixin))
-        self.assertTrue(issubclass(LeftSearchDock, _FramelessWindowResizeMixin))
         self.assertTrue(issubclass(RemindersDisplayWindow, _FramelessWindowResizeMixin))
-        self.assertTrue(issubclass(BottomChatDock, _FramelessWindowResizeMixin))
 
         # 3. Create a test JarvisDisplayWindow
         disp = JarvisDisplayWindow(101, "TEST_DISP", "text", "Sample content for resize test")

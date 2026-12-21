@@ -13,6 +13,7 @@ Hard invariants:
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import sys
@@ -21,6 +22,8 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional, Tuple
+
+logger = logging.getLogger("notch")
 
 from PyQt6.QtCore import (
     QEasingCurve,
@@ -90,6 +93,11 @@ _GWL_EXSTYLE = -20
 _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_NOACTIVATE = 0x08000000
 _WDA_EXCLUDEFROMCAPTURE = 0x00000011
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_NOZORDER = 0x0004
+_SWP_NOACTIVATE = 0x0010
+_SWP_FRAMECHANGED = 0x0020
 
 
 # ── Pure Data & Mapping Functions (No Qt Objects) ────────────────────────────
@@ -265,6 +273,15 @@ def _apply_win32_window_policies(
             desired = ex_style | _WS_EX_NOACTIVATE | _WS_EX_TOOLWINDOW
         if desired != ex_style:
             set_long(hwnd, _GWL_EXSTYLE, desired)
+            user32.SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_FRAMECHANGED,
+            )
     except Exception:
         pass
     if set_affinity:
@@ -1100,7 +1117,6 @@ class NotchWidget(QWidget):
             self._pinned = False
             self._overlay_mode = None
             self._release_text_input_focus()
-            self.restore_requested.emit()
             try:
                 fn()
             except Exception as exc:
@@ -1271,7 +1287,14 @@ class NotchWidget(QWidget):
         if not self._input_focus_active:
             self._input_focus_active = True
             try:
-                _apply_win32_window_policies(int(self.winId()), allow_activate=True, set_affinity=False)
+                hwnd = int(self.winId())
+                _apply_win32_window_policies(hwnd, allow_activate=True, set_affinity=False)
+                if sys.platform == "win32" and hwnd:
+                    app = QApplication.instance()
+                    if app is not None and app.platformName() != "offscreen":
+                        import ctypes
+
+                        ctypes.windll.user32.SetForegroundWindow(hwnd)
             except Exception:
                 pass
         try:
@@ -1332,7 +1355,7 @@ class NotchWidget(QWidget):
                     scr = self._pinned_screen
             except Exception:
                 scr = None
-        if scr is None and self._main_win is not None:
+        if scr is None and isinstance(self._main_win, QWidget):
             try:
                 scr = app.screenAt(self._main_win.frameGeometry().center())
             except Exception:
@@ -1360,7 +1383,7 @@ class NotchWidget(QWidget):
                     getattr(scr, sig).connect(slot)
                 except Exception:
                     pass
-        if not self._win_handle_connected and self._main_win is not None:
+        if not self._win_handle_connected and isinstance(self._main_win, QWidget):
             try:
                 wh = self._main_win.windowHandle()
                 if wh is not None:

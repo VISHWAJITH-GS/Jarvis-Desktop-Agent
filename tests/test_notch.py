@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import QApplication
 from core import undo as core_undo
 from core.confirm import ConfirmationManager
 from core.domain.engine import SessionState
-from gui.facade import JarvisUI
+from gui.facade import JarvisUI, _NotchHost
 from gui.notch import (
     COLLAPSED_H,
     COLLAPSED_W,
@@ -39,7 +39,6 @@ from gui.notch import (
 from gui.notch_pages import open_url_in_allowed_browser
 from gui.overlays import CustomizeOverlay
 from gui.theme import C, DEFAULT_UI_COLOR
-from gui.window import MainWindow
 from memory import config_manager
 from ui.event_bus import get_ui_event_bus
 
@@ -190,17 +189,17 @@ def test_notch_widget_smoke_animation_flags_and_interactions(qapp):
 
 def test_all_eight_notch_screens_lazy_and_interactive(qapp, tmp_path, monkeypatch):
     cfg_file = tmp_path / "api_keys.json"
-    cfg_file.write_text(json.dumps({"mini_style": "notch", "assistant_name": "JARVIS", "os_system": "windows"}), encoding="utf-8")
+    cfg_file.write_text(json.dumps({"gemini_api_key": "test-key", "mini_style": "notch", "assistant_name": "JARVIS", "os_system": "windows"}), encoding="utf-8")
     monkeypatch.setattr(config_manager, "CONFIG_FILE", cfg_file)
     monkeypatch.setattr(config_manager, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(config_manager, "get_user_data_dir", lambda: tmp_path)
     config_manager._CONFIG_CACHE_MTIME_NS = None
 
     monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
-    win = MainWindow("")
+    monkeypatch.setattr("gui.facade._NotchHost._check_config", lambda self: True)
+    ui = JarvisUI(face_path="", start_minimized=True)
+    win = ui._win
     try:
-        win.show()
-        win.toggle_mini_mode(True)
         n = win._notch
         assert n is not None
 
@@ -440,10 +439,9 @@ def test_notch_proactive_priority_confirm_approval_timer_and_antigravity_exclude
     ConfirmationManager.reset_state()
     monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
 
-    win = MainWindow("")
+    ui = JarvisUI(face_path="", start_minimized=True)
+    win = ui._win
     try:
-        win.show()
-        win.toggle_mini_mode(True)
         n = win._notch
         assert n is not None
 
@@ -517,10 +515,10 @@ def test_notch_proactive_priority_confirm_approval_timer_and_antigravity_exclude
 
 def test_jarvis_starts_in_notch_mode_and_switches_live(qapp, tmp_path, monkeypatch):
     cfg_file = tmp_path / "api_keys.json"
-    cfg_file.write_text(json.dumps({"mini_style": "notch", "assistant_name": "JARVIS", "os_system": "windows"}), encoding="utf-8")
+    cfg_file.write_text(json.dumps({"gemini_api_key": "test-key", "mini_style": "notch", "assistant_name": "JARVIS", "os_system": "windows"}), encoding="utf-8")
     monkeypatch.setattr(config_manager, "CONFIG_FILE", cfg_file)
     monkeypatch.setattr(config_manager, "CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(MainWindow, "_check_config", lambda self: True)
+    monkeypatch.setattr(_NotchHost, "_check_config", lambda self: True)
     config_manager._CONFIG_CACHE_MTIME_NS = None
 
     # 'island' legacy config value normalizes cleanly to 'notch'
@@ -531,19 +529,15 @@ def test_jarvis_starts_in_notch_mode_and_switches_live(qapp, tmp_path, monkeypat
     win = ui._win
     try:
         assert win._notch_active is True
-        assert win.isVisible() is False
         assert win._notch is not None
-        assert win.hud._tmr.isActive() is False
 
         # CustomizeOverlay has only 'notch' and 'orb'
-        ov = CustomizeOverlay(mini_style="notch", parent=win.centralWidget())
+        ov = CustomizeOverlay(mini_style="notch")
         assert set(ov._mini_style_btns.keys()) == {"notch", "orb"}
         ov.mini_style_selected.connect(win._apply_mini_style_change)
         ov._on_mini_style_pick("orb")
         ov._save()
         assert config_manager.get_mini_style() == "orb"
-        assert win._notch_active is False
-        assert win.hud._mini_mode is True
 
         # Switch back to notch live without restart
         win._apply_mini_style_change("notch")
@@ -564,7 +558,7 @@ def test_jarvis_starts_in_notch_mode_and_switches_live(qapp, tmp_path, monkeypat
 
 def test_worker_thread_facade_calls_mutate_notch_on_main_thread(qapp, monkeypatch):
     monkeypatch.setattr("memory.config_manager.get_mini_style", lambda: "notch")
-    monkeypatch.setattr(MainWindow, "_check_config", lambda self: True)
+    monkeypatch.setattr(_NotchHost, "_check_config", lambda self: True)
     ui = JarvisUI(face_path="", start_minimized=True)
     win = ui._win
     try:
@@ -673,7 +667,7 @@ def test_collapsed_idle_label_listening_equalizer_and_speaking_text(qapp):
 
 
 def test_screen_glow_traces_from_notch_to_bottom_center(qapp):
-    from gui.docks import ScreenGlowOverlay
+    from gui.overlays import ScreenGlowOverlay
 
     glow = ScreenGlowOverlay()
     try:

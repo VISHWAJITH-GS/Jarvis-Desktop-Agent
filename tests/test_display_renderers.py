@@ -65,7 +65,7 @@ def test_table_payload_renders_visible_rows():
 def test_prose_and_display_window_fill_maximized_width():
     app = _app()
     from PyQt6.QtGui import QTextLength, QTextTable
-    from gui.telemetry_and_displays import JarvisDisplayWindow
+    from gui.display_windows import JarvisDisplayWindow
 
     md_table = "| Day | P1 (09:00 AM) | P2 (09:50 AM) | P3 (11:00 AM) |\n|---|---|---|---|\n| Mon | IEA (24AMPE0) | HAI (24AM630) | DLCV (24AM620) |"
     win = JarvisDisplayWindow(1, "DISPLAY 1", "text", md_table, title="TIMETABLE")

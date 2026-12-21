@@ -61,35 +61,19 @@ class TestConfirmationWindowState(unittest.TestCase):
         self.app = QApplication.instance() or QApplication(sys.argv)
 
     def test_confirmation_unminimizes_and_restores(self):
-        from ui import MainWindow
+        from ui import JarvisUI
 
-        win = MainWindow("assets/face.gif")
-
-        # Scenario 1: Window was minimized to taskbar
-        win.showMinimized()
-        self.assertTrue(win.isMinimized())
+        ui = JarvisUI(start_minimized=True)
+        win = ui._win
+        notch = win._notch
+        self.assertIsNotNone(notch)
 
         win._show_confirm_banner("Permission Needed", "Connect Bluetooth device?")
-        self.assertFalse(win.isMinimized(), "Minimized window must be restored")
-        self.assertFalse(win.isMaximized(), "Minimized window should restore to normal, not stay minimized")
+        self.assertEqual(notch._proactive_mode, "confirm")
+        self.assertTrue(notch._expanded_target)
+
         win._hide_confirm_banner()
-
-        # Scenario 2: Arc Reactor top orb mini mode
-        win._is_minimized_top = True
-        win._show_confirm_banner("Permission Needed", "Connect Bluetooth device?")
-        self.assertFalse(win._is_minimized_top, "Mini orb must be restored to normal HUD")
-        win._hide_confirm_banner()
-
-        # Scenario 3: Window was not minimized -> displayed in maximized way
-        win.showNormal()
-        win._is_minimized_top = False
-        win._show_confirm_banner("Permission Needed", "Connect Bluetooth device?")
-        self.assertTrue(win.isMaximized(), "Open window should be displayed in maximized way")
-
-        # When hidden, it restores
-        win._hide_confirm_banner()
-        self.assertFalse(win.isMaximized(), "Should restore back to normal once confirmed/cancelled")
-
+        self.assertIsNone(notch._proactive_mode)
         win.close()
 
 

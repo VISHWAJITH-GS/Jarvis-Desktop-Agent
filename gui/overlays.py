@@ -38,7 +38,6 @@ from gui.base import (
     _load_app_fonts,
     keena_font,
     HAVE_VIDEO,
-    HoloAvatar,
     get_uicon,
     QGraphicsVideoItem,
     QAudioOutput,
@@ -47,7 +46,192 @@ from gui.base import (
 from gui.theme import *
 from gui.theme import _RESIZE_MARGIN, _NO_SCROLLBAR_STYLE, _HUE_LINKED, _PALETTE_DEFAULTS, _lerp_color
 
-from gui.widgets import *
+
+class ScreenGlowOverlay(QWidget):
+    """
+    Full-screen transparent overlay that illuminates glowing red edges
+    emanating from both sides of the top-center Notch and meeting at bottom-center
+    whenever JARVIS observes or captures the display.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(None)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+
+        self._glow_alpha = 0
+        self._trace_progress = 0.0
+        self._trace_start_t = 0.0
+        self._trace_duration_s = 0.55
+        self._notch_half_w = 90.0
+
+        self._trace_timer = QTimer(self)
+        self._trace_timer.setInterval(16)
+        self._trace_timer.timeout.connect(self._on_trace_tick)
+
+        self._fade_timer = QTimer(self)
+        self._fade_timer.timeout.connect(self._on_fade_step)
+        self._auto_hide_timer = QTimer(self)
+        self._auto_hide_timer.setSingleShot(True)
+        self._auto_hide_timer.timeout.connect(self.hide_glow)
+
+        self.reposition()
+
+    def reposition(self, target_screen=None, notch_half_w: float | None = None):
+        scr = target_screen or QApplication.primaryScreen()
+        if scr is not None:
+            self.setGeometry(scr.geometry())
+        if notch_half_w is not None:
+            self._notch_half_w = max(20.0, float(notch_half_w))
+
+    def trigger_glow(self, duration_ms: int = 2500, target_screen=None, notch_half_w: float | None = None):
+        """Trigger animated red edge beams from both sides of the Notch to bottom-center."""
+        self.reposition(target_screen=target_screen, notch_half_w=notch_half_w)
+        self._glow_alpha = 255
+        self._trace_progress = 0.0
+        self._trace_start_t = time.monotonic()
+        self.show()
+        self.raise_()
+        self.update()
+        self._fade_timer.stop()
+        self._trace_timer.start()
+        self._auto_hide_timer.start(max(600, int(duration_ms)))
+
+    def hide_glow(self):
+        self._trace_timer.stop()
+        self._fade_timer.start(30)
+
+    def _on_trace_tick(self):
+        el = time.monotonic() - self._trace_start_t
+        raw = min(1.0, max(0.0, el / max(0.1, self._trace_duration_s)))
+        self._trace_progress = 1.0 - (1.0 - raw) ** 3
+        if raw >= 1.0:
+            self._trace_timer.stop()
+        self.update()
+
+    def _on_fade_step(self):
+        self._glow_alpha = max(0, self._glow_alpha - 25)
+        if self._glow_alpha <= 0:
+            self._fade_timer.stop()
+            self._trace_timer.stop()
+            self.hide()
+        self.update()
+
+    @staticmethod
+    def _slice_polyline(pts: list[tuple[float, float]], target_dist: float) -> list[tuple[float, float]]:
+        if not pts:
+            return []
+        out = [pts[0]]
+        rem = max(0.0, float(target_dist))
+        for i in range(1, len(pts)):
+            x0, y0 = pts[i - 1]
+            x1, y1 = pts[i]
+            seg = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
+            if seg <= 1e-6:
+                continue
+            if rem >= seg:
+                out.append((x1, y1))
+                rem -= seg
+            else:
+                u = rem / seg
+                out.append((x0 + (x1 - x0) * u, y0 + (y1 - y0) * u))
+                break
+        return out
+
+    @staticmethod
+    def _polyline_length(pts: list[tuple[float, float]]) -> float:
+        tot = 0.0
+        for i in range(1, len(pts)):
+            dx = pts[i][0] - pts[i - 1][0]
+            dy = pts[i][1] - pts[i - 1][1]
+            tot += (dx * dx + dy * dy) ** 0.5
+        return tot
+
+    def paintEvent(self, event):
+        if not self.isVisible() or self._glow_alpha <= 0:
+            return
+
+        painter = QPainter(self)
+        if not painter.isActive():
+            return
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            w = float(self.width())
+            h = float(self.height())
+            if w <= 20 or h <= 20:
+                return
+            alpha = self._glow_alpha
+            cx = w * 0.5
+            start_off = min(self._notch_half_w, w * 0.30)
+
+            left_full = [
+                (cx - start_off, 1.0),
+                (1.0, 1.0),
+                (1.0, h - 2.0),
+                (cx, h - 2.0),
+            ]
+            right_full = [
+                (cx + start_off, 1.0),
+                (w - 2.0, 1.0),
+                (w - 2.0, h - 2.0),
+                (cx, h - 2.0),
+            ]
+
+            branch_len = self._polyline_length(left_full)
+            prog = max(0.04, min(1.0, self._trace_progress if self._trace_progress > 0.0 else 1.0))
+            traced_dist = branch_len * prog
+            left_pts = self._slice_polyline(left_full, traced_dist)
+            right_pts = self._slice_polyline(right_full, traced_dist)
+
+            paths = []
+            tips = []
+            for pts in (left_pts, right_pts):
+                if len(pts) >= 2:
+                    pth = QPainterPath()
+                    pth.moveTo(pts[0][0], pts[0][1])
+                    for px, py in pts[1:]:
+                        pth.lineTo(px, py)
+                    paths.append(pth)
+                    tips.append(pts[-1])
+
+            layers = [
+                (16.0, int(alpha * 0.10)),
+                (10.0, int(alpha * 0.22)),
+                (6.0, int(alpha * 0.45)),
+                (3.0, int(alpha * 0.85)),
+            ]
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for stroke, la in layers:
+                pen = QPen(
+                    QColor(255, 23, 68, min(255, la)),
+                    stroke,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+                painter.setPen(pen)
+                for pth in paths:
+                    painter.drawPath(pth)
+
+            for tx, ty in tips:
+                rad = 26.0 if prog >= 0.94 else 18.0
+                rg = QRadialGradient(tx, ty, rad)
+                rg.setColorAt(0.0, QColor(255, 230, 235, min(255, alpha)))
+                rg.setColorAt(0.35, QColor(255, 23, 68, min(255, int(alpha * 0.85))))
+                rg.setColorAt(1.0, QColor(255, 23, 68, 0))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(rg)
+                painter.drawEllipse(int(tx - rad), int(ty - rad), int(rad * 2), int(rad * 2))
+        finally:
+            if painter.isActive():
+                painter.end()
 
 
 class SetupOverlay(QWidget):
