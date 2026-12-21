@@ -613,7 +613,7 @@ class TestConfirmationProtocolAndNvidiaFix(unittest.TestCase):
         hide_mock = MagicMock()
         confirm.bind(show=show_mock, hide=hide_mock)
 
-        # 1. Medium-level task ('confirmation') -> voice-only, NO visual popup!
+        # 1. Medium-level task ('confirmation') -> BOTH voice AND visual Notch confirm banner!
         prompt_med = confirm.request_action(
             action="windows_control",
             parameters={"action": "set_audio_output", "target": "OPPO Enco Buds2"},
@@ -623,10 +623,11 @@ class TestConfirmationProtocolAndNvidiaFix(unittest.TestCase):
             run=lambda: "Switched",
         )
         self.assertIn("[CONFIRMATION_PENDING]", prompt_med)
-        show_mock.assert_not_called()
-        self.assertFalse(confirm.get_pending().visual_prompt)
+        show_mock.assert_called_once()
+        self.assertEqual(show_mock.call_args.args[:2], ("Change Audio Output", "Switch speaker to OPPO Enco Buds2"))
+        self.assertTrue(confirm.get_pending().visual_prompt)
 
-        # 2. High-level task ('high_impact') -> BOTH voice AND visual click popup!
+        # 2. High-level task ('high_impact') -> BOTH voice AND visual Notch confirm banner!
         prompt_hi = confirm.request_action(
             action="shutdown_jarvis",
             parameters={},
@@ -636,10 +637,11 @@ class TestConfirmationProtocolAndNvidiaFix(unittest.TestCase):
             run=lambda: "Shutdown",
         )
         self.assertIn("[CONFIRMATION_PENDING]", prompt_hi)
-        show_mock.assert_called_once_with("Shut Down JARVIS", "Completely close JARVIS.")
+        self.assertEqual(show_mock.call_count, 2)
+        self.assertEqual(show_mock.call_args.args[:2], ("Shut Down JARVIS", "Completely close JARVIS."))
         self.assertTrue(confirm.get_pending().visual_prompt)
 
-        # 3. Replacing a high-impact visual prompt with a medium voice-only prompt hides the stale banner!
+        # 3. Replacing with another confirmation also updates the visual Notch confirm banner!
         confirm.request_action(
             action="file_controller",
             parameters={"action": "rename"},
@@ -648,8 +650,8 @@ class TestConfirmationProtocolAndNvidiaFix(unittest.TestCase):
             detail="Rename a.txt to b.txt",
             run=lambda: "Renamed",
         )
-        hide_mock.assert_called()
-        self.assertEqual(show_mock.call_count, 1)
+        self.assertEqual(show_mock.call_count, 3)
+        self.assertTrue(confirm.get_pending().visual_prompt)
 
     def test_sleep_and_shutdown_permissions(self):
         self.assertEqual(ActionPermissionManager.get_risk_level("sleep_jarvis", {}), ActionRiskLevel.IMMEDIATE)

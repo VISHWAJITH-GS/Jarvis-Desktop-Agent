@@ -40,6 +40,7 @@ DEFAULT_VALUE = ""
 
 _cache: dict[str, list[str]] | None = None
 _cache_lock = threading.Lock()
+_query_lock = threading.Lock()
 
 # Which host API each direction settled on, so resolve() opens the same endpoint
 # the picker listed. Filled in by _query().
@@ -120,7 +121,7 @@ _PREFERRED_APIS = {
 # detail: DirectSound input passes a callback stream and fails a blocking read,
 # so an earlier version of this probe rejected a microphone that works perfectly
 # in the app. Probe the mode you ship, not the mode that is easier to write.
-_PROBE_SECONDS = {"output": 0.6, "input": 0.35}
+_PROBE_SECONDS = {"output": 0.12, "input": 0.10}
 
 # Cache: {(api_name_or_None, kind): bool}
 _probe_results: dict = {}
@@ -130,7 +131,7 @@ def _transport_works(idx: int, kind: str, api_key) -> bool:
     """Does this host API actually move audio, or only pretend to?
 
     Probed once per API per direction and cached. Output writes silence, so the
-    probe is inaudible; input reads and discards."""
+    probe is inaudible; input reads and discards (early-exiting on first frames)."""
     if api_key in _probe_results:
         return _probe_results[api_key]
 
@@ -139,50 +140,56 @@ def _transport_works(idx: int, kind: str, api_key) -> bool:
         import sounddevice as sd
 
         rate = _RATES.get(kind, 16000)
-        secs = _PROBE_SECONDS.get(kind, 0.5)
+        secs = _PROBE_SECONDS.get(kind, 0.12)
 
-        # Each direction is probed the way main.py actually uses it. That is not
-        # a detail: DirectSound input passes a callback stream and fails a
-        # blocking read, so probing the wrong mode rejected a microphone that
-        # works perfectly in the app.
         if kind == "output":
-            # main.py writes with stream.write() — a real sink is rate-limited
-            # by the hardware clock, a fake one swallows the buffer instantly.
-            st = sd.RawOutputStream(samplerate=rate, channels=1, dtype="int16", blocksize=1024, device=idx)
-            st.start()
-            t0 = time.monotonic()
-            st.write(bytes(int(rate * secs) * 2))  # silence — inaudible
-            elapsed = time.monotonic() - t0
-            st.stop()
-            st.close()
-            ok = elapsed > secs * 0.5
+            api_name = str(api_key[0] or "").lower() if isinstance(api_key, tuple) and api_key else ""
+            if "directsound" in api_name:
+                _probe_results[api_key] = False
+                return False
+            # Real sinks pace by the hardware clock; silent sinks return in ~0 ms.
+            st = sd.RawOutputStream(samplerate=rate, channels=1, dtype="int16", blocksize=512, device=idx)
+            try:
+                st.start()
+                t0 = time.monotonic()
+                st.write(bytes(int(rate * secs) * 2))
+                elapsed = time.monotonic() - t0
+            finally:
+                try:
+                    st.stop()
+                    st.close()
+                except Exception:
+                    pass
+            ok = elapsed > secs * 0.4
             if not ok:
-                print(
-                    f"[Audio] output: host API reports success but moves no "
-                    f"audio ({elapsed * 1000:.0f} ms for {secs * 1000:.0f} ms) "
-                    f"— skipping it"
+                logger.debug(
+                    "[Audio] output %s moved no audio (%.0fms for %.0fms) — skipping",
+                    api_key,
+                    elapsed * 1000,
+                    secs * 1000,
                 )
         else:
-            # main.py reads through a callback — count what arrives.
+            got_frames = threading.Event()
             frames = [0]
 
             def _cb(indata, n, *_a):
                 frames[0] += n
+                if n > 0:
+                    got_frames.set()
 
-            st = sd.InputStream(samplerate=rate, channels=1, dtype="int16", blocksize=1024, device=idx, callback=_cb)
-            st.start()
-            time.sleep(secs)
-            st.stop()
-            st.close()
-            ok = frames[0] > rate * secs * 0.3
-            # If a strict frame threshold failed (e.g. Bluetooth device taking a moment to wake up),
-            # but the stream opened without error and delivered frames or opened clean, accept it as fallback.
-            if not ok and frames[0] > 0:
-                ok = True
-            elif not ok and _usable(idx, kind):
-                ok = True
+            st = sd.InputStream(samplerate=rate, channels=1, dtype="int16", blocksize=512, device=idx, callback=_cb)
+            try:
+                st.start()
+                got_frames.wait(timeout=secs)
+            finally:
+                try:
+                    st.stop()
+                    st.close()
+                except Exception:
+                    pass
+            ok = frames[0] > 0 or _usable(idx, kind)
     except Exception as e:
-        print(f"[Audio] {kind} transport probe failed: {e}")
+        logger.debug("[Audio] %s transport probe failed (%s): %s", kind, api_key, e)
         ok = False
 
     _probe_results[api_key] = ok
@@ -246,34 +253,32 @@ def resample_pcm_int16(samples, src_rate: int, dst_rate: int):
 
 
 def find_supported_rate(idx: Optional[int], kind: str, preferred_rate: Optional[int] = None) -> Optional[int]:
-    """Probe and return a working hardware sample rate for `idx` ('input' or 'output').
+    """Return a supported hardware sample rate for `idx` ('input' or 'output').
 
-    Rejects Windows DirectSound output (known silent sink). Tries `preferred_rate`
-    first, then the device's default_samplerate, then standard fallback rates.
-    Returns None if the device cannot be opened at any supported rate.
+    Rejects Windows DirectSound output (known silent sink). Uses lightweight
+    PortAudio format checks (`check_input_settings` / `check_output_settings`)
+    instead of opening and closing full hardware streams on every candidate rate,
+    eliminating Bluetooth HFP triggers and multi-second startup stalls.
     """
     try:
         import sounddevice as sd
 
         target = int(preferred_rate or _RATES.get(kind, 16000))
-
-        # Reject DirectSound output (silent sink on Windows 11)
-        if kind == "output" and idx is not None:
-            try:
-                apis = [a.get("name", "").lower() for a in sd.query_hostapis()]
-                dev_info = sd.query_devices(idx)
-                hostapi_id = dev_info.get("hostapi", -1)
-                api_name = apis[hostapi_id] if 0 <= hostapi_id < len(apis) else ""
-                if "directsound" in api_name:
-                    return None
-            except Exception:
-                pass
-
-        # Build ordered candidate rate list: target -> device default -> fallbacks
-        candidates: list[int] = [target]
+        apis = [a.get("name", "").lower() for a in sd.query_hostapis()]
         try:
             dev_info = sd.query_devices(idx) if idx is not None else sd.query_devices(kind=kind)
-            default_sr = int(round(float(dev_info.get("default_samplerate") or 0)))
+        except Exception:
+            dev_info = {}
+
+        if kind == "output" and idx is not None:
+            hostapi_id = dev_info.get("hostapi", -1) if isinstance(dev_info, dict) else -1
+            api_name = apis[hostapi_id] if 0 <= hostapi_id < len(apis) else ""
+            if "directsound" in api_name:
+                return None
+
+        candidates: list[int] = [target]
+        try:
+            default_sr = int(round(float(dev_info.get("default_samplerate") or 0))) if isinstance(dev_info, dict) else 0
             if default_sr > 0 and default_sr not in candidates:
                 candidates.append(default_sr)
         except Exception:
@@ -282,7 +287,16 @@ def find_supported_rate(idx: Optional[int], kind: str, preferred_rate: Optional[
             if r not in candidates:
                 candidates.append(r)
 
+        check_fn = sd.check_input_settings if kind == "input" else sd.check_output_settings
         for rate in candidates:
+            try:
+                check_fn(device=idx, samplerate=rate, channels=1, dtype="int16")
+                return rate
+            except Exception:
+                continue
+
+        # Fallback to direct stream open when format-check differs (e.g. driver quirks or mocked streams)
+        for rate in candidates[:2]:
             st = None
             try:
                 if kind == "input":
@@ -319,14 +333,14 @@ def find_supported_rate(idx: Optional[int], kind: str, preferred_rate: Optional[
 
 
 def configure(input_rate: int, output_rate: int) -> None:
-    """Tell this module the sample rates the audio streams will use, so the
-    picker can rule out devices that cannot be opened at them.
-
-    Drops any cached list: which devices are usable depends on the rate, so a
-    list built under the old rates would be stale."""
+    """Tell this module the sample rates the audio streams will use."""
     global _cache
-    _RATES["input"] = int(input_rate)
-    _RATES["output"] = int(output_rate)
+    in_r = int(input_rate)
+    out_r = int(output_rate)
+    if _RATES.get("input") == in_r and _RATES.get("output") == out_r:
+        return
+    _RATES["input"] = in_r
+    _RATES["output"] = out_r
     with _cache_lock:
         _cache = None
 
@@ -407,11 +421,19 @@ def _query() -> dict[str, list[str]]:
                     api = apis[h_id].lower() if 0 <= h_id < len(apis) else ""
                     if api_filter not in api:
                         continue
+                # Warm BT cache for the full display name using our single-pass metadata map
+                # so truncated MME names don't trigger repeated COM GetAllDevices() queries.
+                disp = _display_name(name, devices)
+                if disp != name:
+                    is_bluetooth_device(disp)
                 if not _usable(idx, kind):
                     continue
                 seen.add(name)
                 found.append((idx, name))
             return found
+
+        if _platform_is() == "Windows":
+            _warm_bt_metadata_cache()
 
         # Each direction picks its own host API. They are genuinely different
         # problems — on Windows the microphone works on DirectSound while the
@@ -424,8 +446,23 @@ def _query() -> dict[str, list[str]]:
                 found = _collect(api_filter, kind)
                 if not found:
                     continue
-                # One probe per API per direction, cached, on this thread.
-                if not _transport_works(found[0][0], kind, (api_filter, kind)):
+                # Pick a non-Bluetooth device first for the transport probe so Bluetooth
+                # HFP devices are never forced awake during discovery. If all endpoints on
+                # this host API are Bluetooth input devices, accept without waking HFP.
+                probe_candidates = [(i, n) for i, n in found if not (kind == "input" and is_bluetooth_device(n))]
+                if not probe_candidates:
+                    _chosen_api[kind] = api_filter
+                    out[kind] = [_display_name(n, devices) for _i, n in found]
+                    break
+                probed_ok = False
+                for p_idx, _p_name in probe_candidates:
+                    if _transport_works(p_idx, kind, (api_filter, kind)):
+                        probed_ok = True
+                        break
+                    # Only clear negative probe result if another non-BT candidate exists
+                    if len(probe_candidates) > 1:
+                        _probe_results.pop((api_filter, kind), None)
+                if not probed_ok:
                     continue
                 _chosen_api[kind] = api_filter
                 out[kind] = [_display_name(n, devices) for _i, n in found]
@@ -444,11 +481,14 @@ def prefetch() -> None:
     settings drawer never pays for enumeration on the Qt thread."""
 
     def _work():
-        global _cache
-        result = _query()
-        with _cache_lock:
-            _cache = result
-        print(f"[Audio] {len(result['input'])} input / {len(result['output'])} output devices found")
+        with _query_lock:
+            with _cache_lock:
+                if _cache is not None:
+                    return
+            result = _query()
+            with _cache_lock:
+                globals()["_cache"] = result
+            print(f"[Audio] {len(result['input'])} input / {len(result['output'])} output devices found")
 
     threading.Thread(target=_work, daemon=True, name="audio-devices").start()
 
@@ -477,35 +517,44 @@ def reset_portaudio_if_idle() -> bool:
             return False
 
 
-def invalidate_cache(reset_portaudio: bool = False) -> None:
+def invalidate_cache(reset_portaudio: bool = False, clear_probes: bool = False) -> None:
     """Drop cached device queries so newly connected Bluetooth devices are discovered.
 
     PortAudio is ONLY reset when `reset_portaudio=True` AND no streams are active.
+    Host-API transport probe results are preserved unless `clear_probes` or
+    `reset_portaudio` is True, avoiding redundant seconds-long stream probes.
     """
     global _cache, _probe_results
     with _cache_lock:
         _cache = None
-        _probe_results = {}
+        if clear_probes or reset_portaudio:
+            _probe_results = {}
         _chosen_api["input"] = None
         _chosen_api["output"] = None
     with _bt_detection_lock:
         _bt_detection_cache.clear()
+        _bt_endpoint_map.clear()
+        globals()["_bt_endpoint_map_ts"] = 0.0
     if reset_portaudio:
         reset_portaudio_if_idle()
 
 
 def list_devices(kind: str, refresh: bool = False) -> list[str]:
-    """Device names for 'input' or 'output'. Falls back to a synchronous query
-    if the prefetch has not landed yet — correctness over the cache."""
+    """Device names for 'input' or 'output'. Single-flight guarded so concurrent
+    callers share one PortAudio enumeration pass."""
     global _cache
     if refresh:
         invalidate_cache(reset_portaudio=False)
     with _cache_lock:
         cached = _cache
     if cached is None:
-        cached = _query()
-        with _cache_lock:
-            _cache = cached
+        with _query_lock:
+            with _cache_lock:
+                cached = _cache
+            if cached is None:
+                cached = _query()
+                with _cache_lock:
+                    _cache = cached
     return list(cached.get(kind, []))
 
 
@@ -823,6 +872,8 @@ def measure_input(name: str, seconds: float = 3.0, on_level=None) -> dict:
 
 
 _bt_detection_cache: dict[str, tuple[bool, float]] = {}
+_bt_endpoint_map: dict[str, bool] = {}
+_bt_endpoint_map_ts: float = 0.0
 _bt_detection_lock = threading.Lock()
 _BT_CACHE_TTL = 15.0  # seconds
 
@@ -835,6 +886,86 @@ EXCLUDED_INPUT_KEYWORDS = (
     "obs",
     "steam streaming",
 )
+
+
+def _classify_pycaw_dev(dev) -> tuple[str, str, bool] | None:
+    """Extract (dev_id, friendly_name, is_bluetooth) from a single pycaw MMDevice."""
+    try:
+        dev_id = str(getattr(dev, "id", "") or "").strip()
+        friendly = getattr(dev, "FriendlyName", "") or ""
+    except Exception:
+        return None
+
+    props = getattr(dev, "properties", {})
+    for _k, v in props.items():
+        if isinstance(v, str):
+            v_u = v.upper()
+            if any(b in v_u for b in ("BTHENUM", "BTHHFENUM", "BTH\\", "BTHLE\\", "MICROSOFT_BLUETOOTH", "BTHA2DPSRC")):
+                return dev_id, friendly, True
+            if "HDAUDIO\\" in v_u or v_u == "HDAUDIO" or "USB\\" in v_u or v_u == "USB":
+                return dev_id, friendly, False
+
+    dev_id_u = dev_id.upper()
+    if any(b in dev_id_u for b in ("BTHENUM", "BTHHFENUM", "BTH\\", "BTHLE\\")):
+        return dev_id, friendly, True
+
+    fn_low = friendly.lower()
+    return dev_id, friendly, ("hands-free" in fn_low or "bluetooth" in fn_low)
+
+
+def _warm_bt_metadata_cache() -> dict[str, bool]:
+    """Build a single-pass CoreAudio Bluetooth lookup map (360ms once instead of per-device)."""
+    global _bt_endpoint_map_ts
+    if _platform_is() != "Windows":
+        return {}
+    now = time.monotonic()
+    with _bt_detection_lock:
+        if _bt_endpoint_map and (now - _bt_endpoint_map_ts) < _BT_CACHE_TTL:
+            return _bt_endpoint_map
+
+    mapping: dict[str, bool] = {}
+    _com_init = False
+    devs: list = []
+    try:
+        try:
+            import comtypes
+
+            comtypes.CoInitialize()
+            _com_init = True
+        except Exception:
+            pass
+        from pycaw.pycaw import AudioUtilities
+
+        now_fill = time.monotonic()
+        devs = list(AudioUtilities.GetAllDevices())
+        with _bt_detection_lock:
+            for dev in devs:
+                parsed = _classify_pycaw_dev(dev)
+                if not parsed:
+                    continue
+                dev_id, friendly, is_bt = parsed
+                if dev_id:
+                    mapping[f"id:{dev_id.upper()}"] = is_bt
+                    _bt_detection_cache[dev_id] = (is_bt, now_fill)
+                f_fold = _fold(friendly)
+                if f_fold:
+                    mapping[f"name:{f_fold}"] = is_bt
+                    _bt_detection_cache[friendly] = (is_bt, now_fill)
+            _bt_endpoint_map.clear()
+            _bt_endpoint_map.update(mapping)
+            _bt_endpoint_map_ts = time.monotonic()
+    except Exception as e:
+        logger.debug("CoreAudio Bluetooth warmup error: %s", e)
+    finally:
+        devs.clear()
+        if _com_init:
+            try:
+                import comtypes
+
+                comtypes.CoUninitialize()
+            except Exception:
+                pass
+    return _bt_endpoint_map
 
 
 def _detect_bluetooth_via_endpoint_metadata(name: str) -> bool | None:
@@ -862,26 +993,9 @@ def _detect_bluetooth_via_endpoint_metadata(name: str) -> bool | None:
             matches_name = bool(friendly_folded and friendly_folded == wanted)
 
             if matches_id or matches_name:
-                props = getattr(dev, "properties", {})
-                for _k, v in props.items():
-                    if isinstance(v, str):
-                        v_u = v.upper()
-                        if any(
-                            b in v_u
-                            for b in ("BTHENUM", "BTHHFENUM", "BTH\\", "BTHLE\\", "MICROSOFT_BLUETOOTH", "BTHA2DPSRC")
-                        ):
-                            return True
-                        if "HDAUDIO\\" in v_u or v_u == "HDAUDIO" or "USB\\" in v_u or v_u == "USB":
-                            return False
-
-                dev_id_u = dev_id.upper()
-                if any(b in dev_id_u for b in ("BTHENUM", "BTHHFENUM", "BTH\\", "BTHLE\\")):
-                    return True
-
-                fn_low = friendly.lower()
-                if "hands-free" in fn_low or "bluetooth" in fn_low:
-                    return True
-                return False
+                parsed = _classify_pycaw_dev(dev)
+                if parsed is not None:
+                    return parsed[2]
     except Exception as e:
         logger.debug("CoreAudio Bluetooth metadata check error: %s", e)
     return None
@@ -903,19 +1017,35 @@ def is_bluetooth_device(name: str) -> bool:
             res, ts = _bt_detection_cache[wanted]
             if (now - ts) < _BT_CACHE_TTL:
                 return res
+        if _bt_endpoint_map and (now - _bt_endpoint_map_ts) < _BT_CACHE_TTL:
+            id_hit = _bt_endpoint_map.get(f"id:{wanted.upper()}")
+            if id_hit is not None:
+                _bt_detection_cache[wanted] = (id_hit, now)
+                return id_hit
+            w_fold = _fold(wanted)
+            name_hit = _bt_endpoint_map.get(f"name:{w_fold}")
+            if name_hit is not None:
+                _bt_detection_cache[wanted] = (name_hit, now)
+                return name_hit
+            # Endpoint map already holds all active CoreAudio endpoints; skip slow GetAllDevices re-scan
+            # and fall straight through to safe keyword heuristics for truncated/pseudo names.
+            meta_ready = True
+        else:
+            meta_ready = False
 
     # 1. Primary: Endpoint metadata from OS audio subsystem
     meta_result = None
-    try:
-        plat = _platform_is()
-        if plat == "Windows":
-            meta_result = _detect_bluetooth_via_endpoint_metadata(wanted)
-        elif plat == "Darwin":
-            meta_result = _detect_bluetooth_macos(wanted)
-        elif plat == "Linux":
-            meta_result = _detect_bluetooth_linux(wanted)
-    except Exception:
-        meta_result = None
+    if not meta_ready:
+        try:
+            plat = _platform_is()
+            if plat == "Windows":
+                meta_result = _detect_bluetooth_via_endpoint_metadata(wanted)
+            elif plat == "Darwin":
+                meta_result = _detect_bluetooth_macos(wanted)
+            elif plat == "Linux":
+                meta_result = _detect_bluetooth_linux(wanted)
+        except Exception:
+            meta_result = None
 
     if meta_result is not None:
         with _bt_detection_lock:

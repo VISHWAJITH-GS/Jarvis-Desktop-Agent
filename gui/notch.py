@@ -1983,7 +1983,7 @@ class NotchWidget(QWidget):
             self._confirm_tier = str(item.get("tier", "MEDIUM")).upper()
             self._confirm_remaining = 60
             self._confirm_button_done = False
-            hdr_txt = "⚠ CONFIRM (VOICE + BTN)" if "HIGH" in self._confirm_tier else "⚠ CONFIRM ACTION"
+            hdr_txt = "⚠ CONFIRM · SPEAK OR CLICK" if "HIGH" in self._confirm_tier else "✓ CONFIRM ACTION · SPEAK OR CLICK"
             self._pro_title_lbl.setText(hdr_txt)
             col_h = pal.red_hex if "HIGH" in self._confirm_tier else pal.accent_hex
             self._pro_title_lbl.setStyleSheet(f"color: {col_h}; background: transparent;")
@@ -2006,6 +2006,8 @@ class NotchWidget(QWidget):
             self._badge_lbl.hide()
             self._proactive_timer.start()
 
+        if not self.isVisible():
+            self.show_collapsed()
         self._stack.setCurrentWidget(self._proactive_page)
         self._sync_header_for_current()
         self._restyle_chrome()

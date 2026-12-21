@@ -958,3 +958,83 @@ def test_notch_typing_and_lightweight_updates_performance(qapp, tmp_path, monkey
         notch.hide_notch()
         notch.close()
         notch.deleteLater()
+
+
+def test_notch_confirm_displays_for_all_tiers_and_accepts_audio_or_button(qapp, tmp_path, monkeypatch):
+    from core import confirm
+
+    cfg_file = tmp_path / "api_keys.json"
+    cfg_file.write_text(json.dumps({"gemini_api_key": "test-key", "mini_style": "notch", "assistant_name": "JARVIS", "os_system": "windows"}), encoding="utf-8")
+    monkeypatch.setattr(config_manager, "CONFIG_FILE", cfg_file)
+    monkeypatch.setattr(config_manager, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config_manager, "get_user_data_dir", lambda: tmp_path)
+    config_manager._CONFIG_CACHE_MTIME_NS = None
+    monkeypatch.setattr("gui.facade._NotchHost._check_config", lambda self: True)
+
+    ui = JarvisUI(face_path="", start_minimized=True)
+    confirm.reset_state()
+    confirm.bind(show=ui.show_confirm, hide=ui.hide_confirm, log=ui.write_log)
+    try:
+        n = ui._win._notch
+        assert n is not None
+
+        # 1. Medium confirmation triggers Notch banner with Confirm/Cancel + accepts audio confirm
+        ran_audio = []
+        prompt1 = confirm.request_action(
+            action="windows_control",
+            parameters={"action": "set_audio_device", "target": "Speakers"},
+            risk_level="confirmation",
+            title="Switch Audio Devices",
+            detail="Switch speaker to Speakers",
+            run=lambda: (ran_audio.append("ok"), "Switched")[1],
+        )
+        qapp.processEvents()
+        assert "[CONFIRMATION_PENDING]" in prompt1
+        assert n._proactive_mode == "confirm"
+        assert "SPEAK OR CLICK" in n._pro_title_lbl.text()
+        assert not n._btn_confirm.isHidden()
+        assert not n._btn_cancel.isHidden()
+
+        res = confirm.intercept_confirmation("confirm", turn_id="other-turn")
+        qapp.processEvents()
+        assert res is not None and res.success is True
+        assert ran_audio == ["ok"]
+        assert n._proactive_mode is None
+
+        # 2. High-risk confirmation triggers Notch banner + accepts clicking CONFIRM button alone
+        ran_btn = []
+        prompt2 = confirm.request_action(
+            action="delete_file",
+            parameters={"path": "tmp.txt"},
+            risk_level="high_impact",
+            title="Delete File",
+            detail="Delete tmp.txt permanently",
+            run=lambda: (ran_btn.append("deleted"), "Deleted")[1],
+        )
+        qapp.processEvents()
+        assert "[CONFIRMATION_PENDING]" in prompt2
+        assert n._proactive_mode == "confirm"
+        assert "SPEAK OR CLICK" in n._pro_title_lbl.text()
+
+        n._btn_confirm.click()
+        for _ in range(25):
+            qapp.processEvents()
+            if ran_btn:
+                break
+            time.sleep(0.02)
+        assert ran_btn == ["deleted"]
+        assert confirm.get_pending() is None
+        assert n._proactive_mode is None
+
+        # 3. Short indications via show_content route ONLY to Notch (no floating popup window)
+        ui.show_content("Bluetooth", "Connected to OPPO Enco Buds2 successfully.")
+        qapp.processEvents()
+        assert ui._win._popups == []
+        assert n._proactive_mode == "alert"
+        assert "OPPO Enco Buds2" in n._pro_body_lbl.text()
+        n._dismiss_proactive_alert()
+        qapp.processEvents()
+    finally:
+        confirm.reset_state()
+        ui._win.close()
+        qapp.processEvents()

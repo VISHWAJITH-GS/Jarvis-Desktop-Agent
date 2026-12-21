@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from PyQt6.QtCore import QObject, QRect, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PyQt6.QtGui import QFont, QKeySequence, QShortcut
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from gui.base import (
     API_FILE,
@@ -153,6 +153,13 @@ class _PopupShell(QWidget):
         self._watch_timer.stop()
         super().closeEvent(event)
 
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
 
 class _NotchHost(QObject):
     """Lightweight Qt main-thread host owning NotchWidget and lazy popups (no MainWindow HUD)."""
@@ -166,7 +173,7 @@ class _NotchHost(QObject):
     _video_mute_sig = pyqtSignal(bool)
     _mute_sig = pyqtSignal(bool)
     _mute_state_sig = pyqtSignal(bool, str)
-    _confirm_sig = pyqtSignal([str, str], [str, str, str])
+    _confirm_sig = pyqtSignal(str, str, str)
     _confirm_hide_sig = pyqtSignal()
     _quiz_sig = pyqtSignal(str, object, object)
     _quiz_hide_sig = pyqtSignal()
@@ -897,6 +904,23 @@ class _NotchHost(QObject):
             except Exception:
                 pass
 
+    @staticmethod
+    def _extract_indication_text(payload) -> Optional[str]:
+        """Return compact single-paragraph text if payload is a status/indication, else None."""
+        kind = str(getattr(payload, "kind", "") or "").strip().lower()
+        if kind not in ("", "prose", "text", "briefing"):
+            return None
+        raw = str(getattr(payload, "raw", "") or "").strip()
+        if not raw:
+            items = getattr(payload, "items", None) or []
+            if items and all(isinstance(b, tuple) and len(b) >= 2 and b[0] == "prose" for b in items):
+                raw = "\n".join(str(b[1] or "") for b in items).strip()
+            elif items and all(isinstance(b, str) for b in items):
+                raw = "\n".join(items).strip()
+        if not raw or len(raw) > 240 or raw.count("\n") > 3 or "```" in raw or "|" in raw:
+            return None
+        return raw
+
     def _show_content(self, payload) -> None:
         from core.domain.display import DisplayPayload
         from gui.display_renderers import build_content_widget
@@ -905,13 +929,46 @@ class _NotchHost(QObject):
         if not isinstance(payload, DisplayPayload):
             payload = sniff(str(payload or ""), title="")
         title = (payload.title or "BRIEFING")[:48]
+
+        # Short status/indication messages belong ONLY in the Notch, never a floating box.
+        indication_body = self._extract_indication_text(payload)
+        if indication_body is not None:
+            self._ensure_notch().show_alert(title, indication_body, kind="alert")
+            return
+
         host = QWidget()
         host.setStyleSheet(f"background: {C.DARK}; border: 1px solid {C.BORDER}; border-radius: 8px;")
         lay = QVBoxLayout(host)
-        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setContentsMargins(10, 8, 10, 10)
+        lay.setSpacing(6)
+
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(2, 0, 2, 0)
+        lbl = QLabel(title)
+        lbl.setFont(QFont("Montserrat", 9, QFont.Weight.Bold))
+        lbl.setStyleSheet(f"color: {C.PRI}; background: transparent; border: none;")
+        hdr.addWidget(lbl, 1)
+
+        btn_css = (
+            f"QPushButton {{ background: transparent; color: {C.TEXT_DIM}; border: 1px solid {C.BORDER}; "
+            f"border-radius: 4px; padding: 2px 8px; }}"
+            f"QPushButton:hover {{ color: {C.TEXT}; border-color: {C.PRI}; }}"
+        )
+        btn_min = QPushButton("—")
+        btn_min.setFixedSize(26, 22)
+        btn_min.setStyleSheet(btn_css)
+        btn_close = QPushButton("✕")
+        btn_close.setFixedSize(26, 22)
+        btn_close.setStyleSheet(btn_css)
+        hdr.addWidget(btn_min)
+        hdr.addWidget(btn_close)
+        lay.addLayout(hdr)
+
         w = build_content_widget(payload, host)
         lay.addWidget(w, 1)
-        self._open_overlay_popup(host, w=580, h=480, title=title)
+        shell = self._open_overlay_popup(host, w=580, h=480, title=title)
+        btn_min.clicked.connect(shell.showMinimized)
+        btn_close.clicked.connect(shell.close)
 
     def _show_review(self, title: str, summary: str, findings, unclear) -> None:
         lines = [summary] if summary else []

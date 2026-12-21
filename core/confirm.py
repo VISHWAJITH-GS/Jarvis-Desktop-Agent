@@ -459,13 +459,11 @@ class PendingAction:
                     break
 
     def is_dual_confirmation_required(self) -> bool:
-        """HIGH tier actions require BOTH voice confirmation AND on-screen button press."""
-        return self.tier == RiskTier.HIGH
+        """Both audio and Notch confirm button are presented; either alone confirms execution."""
+        return False
 
     def is_fully_confirmed(self) -> bool:
-        """Check if all required confirmation factors have been satisfied."""
-        if self.is_dual_confirmation_required():
-            return self.voice_confirmed and self.button_confirmed
+        """True once either voice or button confirmation has been received."""
         return self.voice_confirmed or self.button_confirmed
 
 
@@ -524,13 +522,15 @@ _VISUAL_CONFIRM_LEVELS = ("high_impact", "high", "heavy", "sensitive", "destruct
 
 
 def requires_visual_prompt(risk_level: str, payment_details: Optional[dict] = None, tier: Optional[RiskTier] = None) -> bool:
-    """Confirmation UI policy: HIGH tier actions strictly require visual prompt."""
-    if tier == RiskTier.HIGH:
-        return True
-    if payment_details:
+    """All confirmation-gated tiers surface the Confirm/Cancel buttons in the Notch alongside audio."""
+    if tier == RiskTier.LOW:
+        return False
+    if payment_details or tier in (RiskTier.MEDIUM, RiskTier.HIGH):
         return True
     lvl = str(risk_level or "").strip().lower()
-    return any(tok in lvl for tok in _VISUAL_CONFIRM_LEVELS)
+    if lvl in ("low", "immediate", "none"):
+        return False
+    return True
 
 
 # Callbacks wired to UI banner
@@ -690,13 +690,7 @@ class ConfirmationManager:
         except Exception:
             pass
 
-        # HIGH tier fail-closed safeguard: If HUD is unavailable, reject action immediately
-        if parsed_tier == RiskTier.HIGH and not is_hud_available():
-            refuse_msg = "High-risk actions require on-screen confirmation; please open the Jarvis window."
-            _log(f"SYS: Refused high-risk action '{title}' because HUD is unavailable.")
-            return f"[CONFIRMATION_REFUSED] {refuse_msg}"
-
-        show_visual = (parsed_tier == RiskTier.HIGH) or requires_visual_prompt(risk_level, payment_details=payment_details, tier=parsed_tier)
+        show_visual = requires_visual_prompt(risk_level, payment_details=payment_details, tier=parsed_tier)
 
         p = cls.save_pending(
             tool=action,
@@ -716,13 +710,15 @@ class ConfirmationManager:
         p.prompt_count += 1
         if p.prompt_count > 1:
             _log(f"SYS: Already prompted for pending action '{p.title}' (count={p.prompt_count})")
-            return f"[CONFIRMATION_PENDING] Still awaiting confirmation for {title}. Say confirm to proceed or no to cancel."
+            return (
+                f"[CONFIRMATION_PENDING] Still awaiting confirmation for {title}. "
+                f"Say confirm or click Confirm on the notch to proceed, or say no to cancel."
+            )
 
         if show_visual:
             cb_to_call = _show_cb if _show_cb is not None else (getattr(player, "show_confirm", None) if player else None)
             if cb_to_call is not None:
                 try:
-                    # Pass tier if signature supports it, else title and detail
                     import inspect
                     sig = inspect.signature(cb_to_call)
                     if len(sig.parameters) >= 3:
@@ -734,7 +730,7 @@ class ConfirmationManager:
                         cb_to_call(title, detail)
                     except Exception:
                         pass
-            _log(f"SYS: Awaiting confirmation — {title} [{parsed_tier.value}] (id={p.id})")
+            _log(f"SYS: Awaiting confirmation (voice or notch button) — {title} [{parsed_tier.value}] (id={p.id})")
         else:
             if _hide_cb is not None:
                 try:
@@ -748,23 +744,23 @@ class ConfirmationManager:
         if player is not None and getattr(player, "mic_muted", False):
             is_mic_muted = True
 
-        # Voice prompt phrasing
+        # Voice prompt phrasing (mentions both audio and notch Confirm button)
         if payment_details:
             amt = payment_details.get("amount") or "the specified amount"
             recip = payment_details.get("recipient") or payment_details.get("merchant") or "the merchant"
             return (
                 f"[CONFIRMATION_PENDING] Shall I proceed with payment of {amt} to {recip}? "
-                f"Say confirm to execute, or no to cancel."
+                f"Say confirm or click Confirm on the notch to execute, or say no to cancel."
             )
         elif is_mic_muted:
             return (
                 f"[CONFIRMATION_PENDING] Shall I proceed with {title}? "
-                f"Note: microphone is muted, please click Confirm or unmute."
+                f"Note: microphone is muted, please click Confirm on the notch or unmute."
             )
         elif parsed_tier == RiskTier.HIGH:
             return (
                 f"[CONFIRMATION_PENDING] Shall I proceed with {title}? "
-                f"Note: {detail}. Say confirm AND click CONFIRM on screen to execute, or say no to cancel."
+                f"Note: {detail}. Say confirm or click Confirm on the notch to execute, or say no to cancel."
             )
         elif detail and any(k in action.lower() or k in title.lower() for k in ("send", "reply", "email", "mail", "prompt", "whatsapp_send", "send_message", "wa_send")):
             msg_body = detail
@@ -774,19 +770,19 @@ class ConfirmationManager:
                 msg_body = msg_body[9:].strip()
             return (
                 f"[CONFIRMATION_PENDING] Shall I {title.lower() if title.lower().startswith('send') else f'send to {title}'}: "
-                f"{msg_body}? Say confirm to send, or no to cancel. "
+                f"{msg_body}? Say confirm or click Confirm on the notch to send, or say no to cancel. "
                 f"(Ask the user out loud now — NOT sent yet.)"
             )
         elif detail:
             return (
                 f"[CONFIRMATION_PENDING] Shall I proceed with {title}: {detail}? "
-                f"Say confirm to execute, or no to cancel. "
+                f"Say confirm or click Confirm on the notch to execute, or say no to cancel. "
                 f"(Ask the user out loud now — NOT executed yet.)"
             )
         else:
             return (
                 f"[CONFIRMATION_PENDING] Shall I proceed with {title}? "
-                f"Say confirm to execute, or no to cancel. "
+                f"Say confirm or click Confirm on the notch to execute, or say no to cancel. "
                 f"(Ask the user out loud now — NOT executed yet.)"
             )
 
@@ -1447,12 +1443,15 @@ def is_strict_draft_confirm(utterance: str) -> bool:
 
 
 def is_strict_draft_cancel(utterance: str) -> bool:
-    """True ONLY if utterance is essentially just a cancel phrase."""
+    """True ONLY if utterance is essentially a short cancel phrase."""
     clean = re.sub(r"[.!?,;:\s]+$", "", (utterance or "").strip().lower())
     clean = re.sub(r"^[.!?,;:\s]+", "", clean)
     if not clean:
         return False
-    return clean in CANCEL_WORDS
+    if clean in CANCEL_WORDS:
+        return True
+    norm = _normalize_text(clean)
+    return bool(norm and len(norm.split()) <= 4 and matches_cancel(norm))
 
 
 def supersede_pending(action_id: str) -> bool:

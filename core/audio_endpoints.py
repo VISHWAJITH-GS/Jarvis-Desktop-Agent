@@ -199,7 +199,6 @@ def set_default_endpoint(device_name_or_id: str, kind: str = "output") -> bool:
             # 0: eConsole, 1: eMultimedia, 2: eCommunications
             for role in (0, 1, 2):
                 policy.SetDefaultEndpoint(target_id, role)
-            _invalidate_cache()
             return True
         finally:
             try:

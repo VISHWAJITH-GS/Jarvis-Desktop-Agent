@@ -69,7 +69,7 @@ def test_medium_tier_voice_cancellation():
     assert get_pending() is None
 
 
-def test_high_tier_dual_confirmation_voice_then_button():
+def test_high_tier_accepts_voice_only_and_rejects_duplicate_button():
     called = []
 
     def mock_cb():
@@ -84,24 +84,22 @@ def test_high_tier_dual_confirmation_voice_then_button():
         turn_id="turn_1",
     )
 
-    # 1. Voice confirm alone does not execute
+    # 1. Voice confirm executes immediately
     res_voice = intercept_confirmation("yes, confirm", turn_id="turn_2")
     assert res_voice is not None
-    assert res_voice.success is False
-    assert called == []
-    assert "button" in res_voice.message.lower()
-    assert pending.voice_confirmed is True
-    assert pending.button_confirmed is False
-
-    # 2. Physical button click completes the dual confirmation
-    ok, msg = resolve_by_button(accepted=True, action_id=pending.id, sync=True)
-    assert ok is True
+    assert res_voice.success is True
     assert called == [True]
-    assert "files deleted" in msg.lower()
+    assert "files deleted" in res_voice.message.lower()
     assert get_pending() is None
 
+    # 2. Clicking the button afterwards does not re-execute
+    ok, msg = resolve_by_button(accepted=True, action_id=pending.id, sync=True)
+    assert ok is False
+    assert called == [True]
+    assert "already" in msg.lower()
 
-def test_high_tier_dual_confirmation_button_then_voice():
+
+def test_high_tier_accepts_button_only_and_rejects_duplicate_voice():
     called = []
 
     def mock_cb():
@@ -116,21 +114,18 @@ def test_high_tier_dual_confirmation_button_then_voice():
         turn_id="turn_1",
     )
 
-    # 1. Button click alone does not execute
+    # 1. Physical button click executes immediately
     ok, msg = resolve_by_button(accepted=True, action_id=pending.id, sync=True)
-    assert ok is False
-    assert called == []
-    assert "say confirm" in msg.lower() or "voice" in msg.lower()
-    assert pending.button_confirmed is True
-    assert pending.voice_confirmed is False
+    assert ok is True
+    assert called == [True]
+    assert "system shutdown executed" in msg.lower()
+    assert get_pending() is None
 
-    # 2. Spoken confirmation completes dual confirmation
+    # 2. Spoken confirmation afterwards does not re-execute
     res_voice = intercept_confirmation("confirm", turn_id="turn_2")
     assert res_voice is not None
-    assert res_voice.success is True
     assert called == [True]
-    assert "system shutdown executed" in res_voice.message.lower()
-    assert get_pending() is None
+    assert res_voice.data.get("duplicate") is True
 
 
 def test_synthetic_clicks_blocked_on_button():
