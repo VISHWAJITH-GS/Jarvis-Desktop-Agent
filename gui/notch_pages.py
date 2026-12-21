@@ -4775,6 +4775,61 @@ class NotchSettingsOverlay(QWidget):
         rui_l.addWidget(self._btn_st_tog, 1, 3)
         hl.addWidget(r_ui)
 
+        # 2b. Jarvis Word Detection (Similarity & Strength)
+        hl.addWidget(_sec("JARVIS WORD DETECTION"))
+        r_wk = self._row_card()
+        rw_g = QGridLayout(r_wk)
+        rw_g.setContentsMargins(round(10 * sc), round(6 * sc), round(10 * sc), round(6 * sc))
+        rw_g.setSpacing(round(6 * sc))
+
+        self._lbl_wake_sim = QLabel("Word Similarity")
+        self._lbl_wake_sim.setFont(QFont("Montserrat", max(8, round(8.4 * sc)), QFont.Weight.DemiBold))
+        rw_g.addWidget(self._lbl_wake_sim, 0, 0)
+
+        self._sl_wake_sim = QSlider(Qt.Orientation.Horizontal)
+        self._sl_wake_sim.setRange(50, 95)
+        self._sl_wake_sim.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._sl_wake_sim.setToolTip("Fuzzy phonetic match required for 'Jarvis' (lower = more lenient, higher = stricter)")
+        rw_g.addWidget(self._sl_wake_sim, 0, 1)
+
+        self._val_wake_sim = QLabel("55%")
+        self._val_wake_sim.setFont(QFont("Montserrat", max(7, round(8.0 * sc)), QFont.Weight.Bold))
+        self._val_wake_sim.setFixedWidth(round(40 * sc))
+        self._val_wake_sim.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        rw_g.addWidget(self._val_wake_sim, 0, 2)
+
+        self._lbl_wake_str = QLabel("Detection Strength")
+        self._lbl_wake_str.setFont(QFont("Montserrat", max(8, round(8.4 * sc)), QFont.Weight.DemiBold))
+        rw_g.addWidget(self._lbl_wake_str, 1, 0)
+
+        self._sl_wake_str = QSlider(Qt.Orientation.Horizontal)
+        self._sl_wake_str.setRange(5, 70)
+        self._sl_wake_str.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._sl_wake_str.setToolTip("Wake model confidence threshold (lower = more sensitive, higher = fewer false wakes)")
+        rw_g.addWidget(self._sl_wake_str, 1, 1)
+
+        self._val_wake_str = QLabel("20%")
+        self._val_wake_str.setFont(QFont("Montserrat", max(7, round(8.0 * sc)), QFont.Weight.Bold))
+        self._val_wake_str.setFixedWidth(round(40 * sc))
+        self._val_wake_str.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        rw_g.addWidget(self._val_wake_str, 1, 2)
+
+        try:
+            from memory.config_manager import get_wake_similarity_threshold, get_wake_word_threshold
+
+            sim_pct = max(50, min(95, round(get_wake_similarity_threshold() * 100)))
+            str_pct = max(5, min(70, round(get_wake_word_threshold() * 100)))
+        except Exception:
+            sim_pct, str_pct = 55, 20
+        self._sl_wake_sim.setValue(sim_pct)
+        self._val_wake_sim.setText(f"{sim_pct}%")
+        self._sl_wake_str.setValue(str_pct)
+        self._val_wake_str.setText(f"{str_pct}%")
+
+        self._sl_wake_sim.valueChanged.connect(self._on_wake_sim_changed)
+        self._sl_wake_str.valueChanged.connect(self._on_wake_str_changed)
+        hl.addWidget(r_wk)
+
         # 3. Behavior, Security & Drawers
         hl.addWidget(_sec("HUD CONTROLS, SECURITY & TOOLS"))
         r_acts = self._row_card()
@@ -5191,6 +5246,38 @@ class NotchSettingsOverlay(QWidget):
             pass
         self.retheme()
 
+    def _on_wake_sim_changed(self, pct: int) -> None:
+        pct = max(50, min(95, int(pct)))
+        self._val_wake_sim.setText(f"{pct}%")
+        try:
+            from memory.config_manager import save_wake_similarity_threshold
+
+            save_wake_similarity_threshold(pct / 100.0)
+        except Exception:
+            pass
+        cb = getattr(self._main_win, "on_wake_settings_changed", None) if self._main_win is not None else None
+        if cb:
+            try:
+                cb()
+            except Exception:
+                pass
+
+    def _on_wake_str_changed(self, pct: int) -> None:
+        pct = max(5, min(70, int(pct)))
+        self._val_wake_str.setText(f"{pct}%")
+        try:
+            from memory.config_manager import save_wake_word_threshold
+
+            save_wake_word_threshold(pct / 100.0)
+        except Exception:
+            pass
+        cb = getattr(self._main_win, "on_wake_settings_changed", None) if self._main_win is not None else None
+        if cb:
+            try:
+                cb()
+            except Exception:
+                pass
+
     def show_countdown_timer(self, duration_sec: float, label: str = "Timer") -> None:
         """Immediately switch to Countdown view and display a newly started timer."""
         dur = max(1.0, float(duration_sec))
@@ -5291,8 +5378,29 @@ class NotchSettingsOverlay(QWidget):
                     f"QFrame {{ background: {pal.card_css}; border: 1px solid {pal.card_border_css}; border-radius: {round(10 * sc)}px; }}"
                 )
 
-        for l in (self._lbl_brain, self._lbl_mini, self._lbl_hud, self._lbl_brw, self._lbl_st, self._tel_info, self._tasks_lbl) + tuple(self._aud_lbls):
+        for l in (
+            self._lbl_brain,
+            self._lbl_mini,
+            self._lbl_hud,
+            self._lbl_brw,
+            self._lbl_st,
+            self._lbl_wake_sim,
+            self._lbl_wake_str,
+            self._tel_info,
+            self._tasks_lbl,
+        ) + tuple(self._aud_lbls):
             l.setStyleSheet(f"color: {pal.text_med_hex}; background: transparent; border: none;")
+
+        for vl in (self._val_wake_sim, self._val_wake_str):
+            vl.setStyleSheet(f"color: {pal.accent_hex}; background: transparent; border: none;")
+
+        sl_css = (
+            f"QSlider::groove:horizontal {{ height: {round(4 * sc)}px; background: {pal.track_css}; border-radius: {round(2 * sc)}px; }}"
+            f"QSlider::sub-page:horizontal {{ background: {pal.accent_hex}; border-radius: {round(2 * sc)}px; }}"
+            f"QSlider::handle:horizontal {{ width: {round(11 * sc)}px; height: {round(11 * sc)}px; margin: -{round(4 * sc)}px 0; border-radius: {round(5 * sc)}px; background: {pal.text_hex}; }}"
+        )
+        self._sl_wake_sim.setStyleSheet(sl_css)
+        self._sl_wake_str.setStyleSheet(sl_css)
 
         self._engine_lbl.setStyleSheet(
             f"color: {pal.text_dim_hex}; background: {pal.card_css}; border: 1px solid {pal.card_border_css}; "

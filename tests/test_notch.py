@@ -11,6 +11,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+import numpy  # noqa: F401 — avoid background thread mid-import race with pytest.approx
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -1038,3 +1039,52 @@ def test_notch_confirm_displays_for_all_tiers_and_accepts_audio_or_button(qapp, 
         confirm.reset_state()
         ui._win.close()
         qapp.processEvents()
+
+
+def test_notch_settings_jarvis_word_similarity_and_strength(qapp, tmp_path, monkeypatch):
+    from core import activation_gate
+    from gui.notch_pages import NotchSettingsOverlay
+
+    cfg_file = tmp_path / "api_keys.json"
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "gemini_api_key": "test-key",
+                "mini_style": "notch",
+                "assistant_name": "JARVIS",
+                "os_system": "windows",
+                "wake_word_threshold": 0.20,
+                "wake_similarity_threshold": 0.55,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config_manager, "CONFIG_FILE", cfg_file)
+    monkeypatch.setattr(config_manager, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config_manager, "get_user_data_dir", lambda: tmp_path)
+    monkeypatch.delenv("JARVIS_WAKE_THRESHOLD", raising=False)
+    config_manager._CONFIG_CACHE_MTIME_NS = None
+
+    cb_hits = []
+
+    class _StubWin:
+        on_wake_settings_changed = lambda self: cb_hits.append(True)
+
+    ov = NotchSettingsOverlay(main_win=_StubWin(), scale=1.0)
+    try:
+        assert ov._sl_wake_sim.value() == 55
+        assert ov._sl_wake_str.value() == 20
+
+        ov._sl_wake_sim.setValue(78)
+        ov._sl_wake_str.setValue(35)
+        qapp.processEvents()
+
+        assert ov._val_wake_sim.text() == "78%"
+        assert ov._val_wake_str.text() == "35%"
+        assert config_manager.get_wake_similarity_threshold() == pytest.approx(0.78)
+        assert config_manager.get_wake_word_threshold() == pytest.approx(0.35)
+        assert activation_gate._get_wake_threshold() == pytest.approx(0.78)
+        assert len(cb_hits) >= 2
+    finally:
+        ov.close()
+        ov.deleteLater()

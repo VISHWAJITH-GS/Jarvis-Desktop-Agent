@@ -22,6 +22,7 @@
     "Jarvis"
   ],
   "wake_word_threshold": 0.5,
+  "wake_similarity_threshold": 0.55,
   "push_to_talk_enabled": false,
   "morning_brief_enabled": false,
   "thinking_enabled": false,

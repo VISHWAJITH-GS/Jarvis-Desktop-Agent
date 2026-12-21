@@ -255,6 +255,19 @@ class LiveVoiceMixin:
         # what they are waiting to see.
         return wake_install(logger=lambda m: print(f"[Wake] {m}"), notify=lambda m: self.ui.write_log(f"SYS: {m}"))
 
+    def _ui_wake_settings_changed(self) -> None:
+        """Apply updated wake-word strength and similarity thresholds live without restarting."""
+        try:
+            from memory.config_manager import get_wake_word_threshold
+
+            new_th = get_wake_word_threshold()
+            self._wake_threshold = new_th
+            with self._wake_detector_lock:
+                if self._wake_detector is not None:
+                    self._wake_detector.threshold = new_th
+        except Exception:
+            pass
+
     # ── Hybrid Bluetooth Audio Routing & Transition Control ──────────────────
 
     def _ui_routing_mode_change(self, mode: str) -> None:

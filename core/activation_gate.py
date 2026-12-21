@@ -73,9 +73,17 @@ _FIRST_WORD_RE = re.compile(r"^([^\s.,!?;:\-–—\"']+)(.*)$", re.DOTALL)
 
 
 def _get_wake_threshold() -> float:
+    raw_env = os.environ.get("JARVIS_WAKE_THRESHOLD")
+    if raw_env is not None and str(raw_env).strip():
+        try:
+            return max(0.5, min(1.0, float(raw_env)))
+        except ValueError:
+            pass
     try:
-        return max(0.5, min(1.0, float(os.environ.get("JARVIS_WAKE_THRESHOLD", "0.55"))))
-    except ValueError:
+        from memory.config_manager import get_wake_similarity_threshold
+
+        return max(0.5, min(1.0, float(get_wake_similarity_threshold())))
+    except Exception:
         return 0.55
 
 

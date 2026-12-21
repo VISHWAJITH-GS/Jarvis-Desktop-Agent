@@ -251,6 +251,7 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         self.ui.on_wake_toggle = self._ui_wake_toggle  # (enable: bool) -> str
         self.ui.on_wake_manual = self._ui_wake_manual  # () -> toggle awake/asleep
         self.ui.on_wake_install = self._ui_wake_install  # () -> (ok, msg)
+        self.ui.on_wake_settings_changed = self._ui_wake_settings_changed
         self.ui.auto_sleep_is_enabled = lambda: self._auto_sleep_enabled
         self.ui.on_auto_sleep_toggle = self._ui_auto_sleep_toggle
 

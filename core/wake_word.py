@@ -563,9 +563,6 @@ class WakeWordDetector:
             )
 
         effective_threshold = self._threshold
-        if word and word.lower().strip() in ("jarvis", "hey jarvis", "hey_jarvis"):
-            effective_threshold = min(self._threshold, 0.12)
-
         if score >= effective_threshold and word:
             self._trigger_detection(word, score)
             return word, score

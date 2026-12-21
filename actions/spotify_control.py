@@ -375,6 +375,20 @@ def _search_library_candidates(pq) -> list[dict]:
     return candidates
 
 
+def _extract_artist_from_snippet(snippet: str, title_raw: str = "") -> str:
+    """Extract artist name from public Spotify DDG snippets (e.g. 'Song · The Weeknd · 2020')."""
+    for src in (snippet or "", title_raw or ""):
+        m = re.search(r"(?:Song|Single|Album|Track|EP)\s*[·•]\s*([^·•\n|]+)", src, re.IGNORECASE)
+        if m:
+            art = m.group(1).strip()
+            if art and not re.fullmatch(r"\d{4}", art):
+                return art.split(",")[0].strip()
+        m2 = re.search(r"-\s*song and lyrics by\s+([^|\n]+)", src, re.IGNORECASE)
+        if m2:
+            return m2.group(1).strip()
+    return ""
+
+
 def _search_spotify_web_api(query: str, artist: str = "", scope: str = "track") -> Optional[dict]:
     """Search Spotify Web API (limit=10, market=from_token) and pick best via _spotify_match."""
     from actions import _spotify_api
@@ -485,9 +499,11 @@ def search_spotify_track(query: str, artist: str = "") -> Optional[dict]:
         if m:
             track_id = m.group(1)
             t_clean = re.split(r"\s*[-|]\s*", title_raw)[0].replace("song and lyrics by", "").strip()
+            cand_art = artist or _extract_artist_from_snippet(r.get("snippet", ""), title_raw)
             candidates.append(
                 {
                     "title": t_clean or query,
+                    "artist": cand_art,
                     "track_id": track_id,
                     "url": url,
                     "uri": f"spotify:track:{track_id}",
@@ -542,24 +558,111 @@ def _open_spotify_uri(uri: str) -> bool:
         return False
 
 
-def _try_click_uia_play_button() -> bool:
-    """Attempt to click the primary 'Play' button inside Spotify via Windows UI Automation."""
+def _try_click_uia_play_button(
+    track_name: str = "",
+    artist: str = "",
+    is_search_page: bool = False,
+) -> bool:
+    """Click the searched/navigated track's Play button inside Spotify's main view.
+
+    Strictly ignores the bottom Now-Playing transport bar (which resumes whatever
+    previously paused song is loaded instead of playing the searched track).
+    """
     if not _IS_WINDOWS:
         return False
     try:
         from actions import windows_uia
+        from actions._spotify_match import _fuzzy_ratio, norm
 
         win = windows_uia.find_window_by_name("Spotify")
         if not win:
             return False
+
+        try:
+            wrect = win.rectangle()
+            win_top = int(wrect.top)
+            win_bottom = int(wrect.bottom)
+            win_h = max(1, win_bottom - win_top)
+            bar_cutoff_y = win_bottom - max(95, int(win_h * 0.14))
+        except Exception:
+            win_top = 0
+            win_bottom = 99999
+            win_h = 0
+            bar_cutoff_y = 99999
+
+        req_norm = norm(track_name)
+        art_norm = norm(artist)
+        transport_skip = (
+            "pause", "previous", "next", "skip", "shuffle", "repeat",
+            "queue", "connect to a device", "mute", "unmute", "volume",
+            "lyrics", "now playing", "close", "minimize", "maximize", "restore",
+        )
+
+        best_btn = None
+        best_score = -1.0
+
         for btn in win.descendants(control_type="Button"):
             try:
                 name = (btn.window_text() or "").strip()
-                if name.lower() == "play" or name.lower().startswith("play "):
-                    btn.invoke()
-                    return True
+                if not name:
+                    continue
+                low = name.lower()
+                if any(tok in low for tok in transport_skip):
+                    continue
+                if low != "play" and not low.startswith("play "):
+                    continue
+
+                brect = None
+                try:
+                    brect = btn.rectangle()
+                except Exception:
+                    brect = None
+
+                if brect is not None and win_h > 260:
+                    if brect.top >= bar_cutoff_y or brect.bottom > win_bottom - 88:
+                        continue
+                    if (brect.right - brect.left) < 12 or (brect.bottom - brect.top) < 12:
+                        continue
+
+                score = 0.0
+                if low == "play":
+                    score = 35.0 if is_search_page else 90.0
+                else:
+                    label_body = re.sub(r"^play\s+", "", low).strip()
+                    label_norm = norm(label_body)
+                    if is_search_page and any(k in label_body for k in ("playlist", "album", "artist", "podcast", "episode")):
+                        score = 5.0
+                    elif req_norm:
+                        sim = _fuzzy_ratio(req_norm, label_norm)
+                        if req_norm in label_norm:
+                            score = 120.0 + (30.0 if (art_norm and art_norm in label_norm) else 0.0)
+                        elif sim >= 65.0:
+                            score = 70.0 + sim * 0.4 + (20.0 if (art_norm and art_norm in label_norm) else 0.0)
+                        elif not is_search_page:
+                            score = 45.0
+                        else:
+                            continue
+                    else:
+                        score = 60.0
+
+                if score > best_score:
+                    best_score = score
+                    best_btn = btn
             except Exception:
                 continue
+
+        if best_btn is None:
+            return False
+
+        try:
+            best_btn.invoke()
+            return True
+        except Exception:
+            try:
+                best_btn.click_input()
+                return True
+            except Exception:
+                return False
     except Exception:
         pass
     return False
@@ -649,11 +752,12 @@ def search_spotify_candidates(pq) -> tuple[Any, str, Optional[str]]:
                 if m:
                     tid = m.group(1)
                     t_clean = re.split(r"\s*[-|]\s*", title_raw)[0].replace("song and lyrics by", "").strip()
+                    cand_art = pq.artist or _extract_artist_from_snippet(r.get("snippet", ""), title_raw)
                     web_cands.append(
                         {
                             "title": t_clean or pq.track,
                             "name": t_clean or pq.track,
-                            "artist": pq.artist,
+                            "artist": cand_art,
                             "snippet": r.get("snippet", ""),
                             "track_id": tid,
                             "uri": f"spotify:track:{tid}",
@@ -663,7 +767,16 @@ def search_spotify_candidates(pq) -> tuple[Any, str, Optional[str]]:
                         }
                     )
             if web_cands:
-                return decide(web_cands, pq), "web_search", last_error_kind
+                from actions._spotify_match import norm as _sp_norm
+
+                deduped: list[dict] = []
+                seen_keys: set[tuple[str, str]] = set()
+                for c in web_cands:
+                    k = (_sp_norm(str(c.get("title") or "")), _sp_norm(str(c.get("artist") or "")))
+                    if k not in seen_keys:
+                        seen_keys.add(k)
+                        deduped.append(c)
+                return decide(deduped, pq), "web_search", last_error_kind
         except Exception as e:
             logger.debug(f"[Spotify] Web fallback search error: {e}")
 
@@ -758,17 +871,20 @@ def play_music(
                 fallback_tier = "desktop_uri"
             elif err_kind == "AUTH_EXPIRED" and pq.scope == "track":
                 # No Spotify Web API credentials configured and web search had no confident match:
-                # let Spotify Desktop's own fuzzy search handle it directly.
+                # let Spotify Desktop's search page find the requested song cleanly.
                 fallback_tier = "desktop_search"
                 if launch_spotify():
-                    active_before = get_spotify_active_track()
                     search_q = " ".join(p for p in (pq.track, pq.album, pq.artist) if p).strip()
                     _open_spotify_uri(f"spotify:search:{urllib.parse.quote(search_q)}")
-                    time.sleep(0.8)
-                    _focus_spotify_window()
-                    if not _try_click_uia_play_button():
-                        _send_media_key("enter")
-                    is_v, active_after = _poll_for_verified_playback(pq.track, "", pq.artist, timeout_s=2.0)
+                    clicked = False
+                    deadline = time.monotonic() + 2.2
+                    while time.monotonic() < deadline:
+                        time.sleep(0.35)
+                        _focus_spotify_window()
+                        if _try_click_uia_play_button(track_name=pq.track, artist=pq.artist, is_search_page=True):
+                            clicked = True
+                            break
+                    is_v, active_after = _poll_for_verified_playback(pq.track, "", pq.artist, timeout_s=2.2)
                     if is_v:
                         return {
                             "success": True,
@@ -782,17 +898,20 @@ def play_music(
                             "fallback_tier": "desktop_search",
                             "message": f"Now playing '{active_after}' on Spotify.",
                         }
-                    if active_after and active_after != active_before:
+                    if active_after:
                         return {
-                            "success": True,
+                            "success": False,
                             "verified": False,
-                            "status": "unverified",
+                            "status": "failed",
                             "action": "play_track",
                             "track": pq.track,
                             "current_track": active_after,
                             "match_tier": "desktop_search",
                             "fallback_tier": "desktop_search",
-                            "reason": f"Searched Spotify Desktop for '{search_q}'; now playing '{active_after}'.",
+                            "reason": (
+                                f"Searched Spotify Desktop for '{search_q}' (clicked={clicked}), but Spotify is playing "
+                                f"'{active_after}' instead of the requested track."
+                            ),
                         }
                 return {
                     "success": False,
@@ -1018,7 +1137,7 @@ def play_music(
             }
 
         if t_res.error_kind == _spotify_api.SpotifyErrorKind.PREMIUM_REQUIRED:
-            res = play_track(matched_title, artist=matched_artist)
+            res = play_track(matched_title, artist=matched_artist, target_uri=uri, matched_title=matched_title)
             res["fallback_tier"] = "desktop_uri"
             if not res.get("success"):
                 res["reason"] = (
@@ -1027,19 +1146,25 @@ def play_music(
                 res["error_kind"] = "PREMIUM_REQUIRED"
             return res
 
-    # Fallback: desktop URI + UIA + window-title verification
-    res = play_track(pq.track, artist=pq.artist)
+    # Fallback: reuse already-resolved track URI/title instead of searching again from scratch
+    res = play_track(pq.track, artist=matched_artist or pq.artist, target_uri=uri, matched_title=matched_title)
     res["match_tier"] = decision.tier
     res["match_score"] = decision.score
     res["fallback_tier"] = fallback_tier
     return res
 
 
-def play_track(track_name: str, artist: str = "") -> dict:
+def play_track(
+    track_name: str,
+    artist: str = "",
+    *,
+    target_uri: str = "",
+    matched_title: str = "",
+) -> dict:
     """
     Explicitly find, select, initiate, and VERIFY playback of a specific track.
-    Distinguishes successful navigation from verified playback and NEVER claims
-    playback succeeded unless confirmed. Handles Spotify Free and cross-platform playback.
+    Distinguishes successful navigation from verified playback and NEVER clicks the
+    bottom Now-Playing bar's paused-track Play button when starting a searched track.
     """
     track_query = track_name.strip()
     if not track_query:
@@ -1052,13 +1177,18 @@ def play_track(track_name: str, artist: str = "") -> dict:
             "reason": "No track name specified to play.",
         }
 
-    # Record active playing track before navigation (idle titles like 'Spotify Free' -> '')
     active_before = get_spotify_active_track()
 
-    # 1. Search and resolve direct track URI
-    candidate = search_spotify_track(track_query, artist=artist)
-    target_uri = candidate.get("uri") if candidate else None
-    matched_title = candidate.get("title") if candidate else track_query
+    # 1. Reuse supplied track URI when available, otherwise search
+    resolved_uri = (target_uri or "").strip()
+    resolved_title = (matched_title or "").strip() or track_query
+    if not resolved_uri or search_spotify_track is not _DEFAULT_SEARCH_SPOTIFY_TRACK:
+        candidate = search_spotify_track(track_query, artist=artist)
+        if candidate:
+            resolved_uri = candidate.get("uri") or resolved_uri
+            resolved_title = candidate.get("title") or resolved_title
+            if not artist and candidate.get("artist"):
+                artist = str(candidate["artist"])
 
     # 2. Launch / Focus Spotify
     if not launch_spotify():
@@ -1071,18 +1201,18 @@ def play_track(track_name: str, artist: str = "") -> dict:
             "requested_track": track_query,
             "reason": "Could not launch Spotify desktop application.",
         }
-    time.sleep(0.4)
+    time.sleep(0.35)
 
-    # 3. Navigate directly to track URI (cross-platform), or in-app search URI fallback
+    # 3. Navigate directly to track URI, or in-app search URI fallback
     navigated = False
+    is_search_page = not bool(resolved_uri)
     try:
-        if target_uri:
-            logger.info(f"[Spotify] Navigating to target URI: {target_uri}")
-            navigated = _open_spotify_uri(target_uri)
+        if resolved_uri:
+            logger.info(f"[Spotify] Navigating to target URI: {resolved_uri}")
+            navigated = _open_spotify_uri(resolved_uri)
         else:
             encoded = urllib.parse.quote(f"{track_query} {artist}".strip())
-            uri = f"spotify:search:{encoded}"
-            navigated = _open_spotify_uri(uri)
+            navigated = _open_spotify_uri(f"spotify:search:{encoded}")
     except Exception as e:
         return {
             "success": False,
@@ -1094,27 +1224,33 @@ def play_track(track_name: str, artist: str = "") -> dict:
             "reason": f"Failed to navigate Spotify to '{track_query}': {e}",
         }
 
-    # 4. Wait briefly to see if URI activation already started playback
-    is_verified, active_after = _poll_for_verified_playback(track_query, matched_title, artist, timeout_s=1.8)
+    # 4. Wait briefly to see if URI navigation already started the requested track
+    is_verified, active_after = _poll_for_verified_playback(track_query, resolved_title, artist, timeout_s=1.4)
 
-    # 5. If not yet verified playing (common on Spotify Free), explicitly trigger playback via UIA Play button / keyboard
+    # 5. Click ONLY the content-area Play button (never Space / bottom player bar)
     if not is_verified:
-        _focus_spotify_window()
-        time.sleep(0.3)
-        clicked_play = _try_click_uia_play_button()
-        if not clicked_play:
-            _send_media_key("enter")
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            _focus_spotify_window()
+            time.sleep(0.3)
+            if _try_click_uia_play_button(
+                track_name=resolved_title or track_query,
+                artist=artist,
+                is_search_page=is_search_page,
+            ):
+                is_verified, active_after = _poll_for_verified_playback(
+                    track_query, resolved_title, artist, timeout_s=1.6
+                )
+                if is_verified:
+                    break
+            elif not is_search_page:
+                is_verified, active_after = _poll_for_verified_playback(
+                    track_query, resolved_title, artist, timeout_s=0.4
+                )
+                if is_verified:
+                    break
 
-        is_verified, active_after = _poll_for_verified_playback(track_query, matched_title, artist, timeout_s=1.8)
-
-    # 6. Secondary trigger attempt if Spotify stayed idle after URI navigation (Spotify Free idle title)
-    if not is_verified and not active_after:
-        _focus_spotify_window()
-        time.sleep(0.2)
-        _send_media_key("space")
-        is_verified, active_after = _poll_for_verified_playback(track_query, matched_title, artist, timeout_s=1.5)
-
-    # 7. Strict verification outcome — never claim success when unverified!
+    # 6. Strict verification outcome — never claim success when unverified or when paused song resumed!
     if is_verified:
         return {
             "success": True,
@@ -1122,24 +1258,23 @@ def play_track(track_name: str, artist: str = "") -> dict:
             "navigated": navigated,
             "status": "done",
             "action": "play_track",
-            "track": matched_title or track_query,
+            "track": resolved_title or track_query,
             "artist": artist,
             "current_track": active_after,
-            "uri": target_uri or "",
+            "uri": resolved_uri or "",
             "message": f"Now playing '{active_after}' on Spotify.",
         }
 
-    # Navigation happened, but playback did NOT verify as the requested track
     raw_window_title = get_spotify_window_title()
     if active_after:
         if active_after == active_before:
             reason = (
-                f"Navigated to '{matched_title or track_query}', but Spotify is still playing "
+                f"Navigated to '{resolved_title or track_query}', but Spotify is still playing "
                 f"'{active_after}' instead of the requested track."
             )
         else:
             reason = (
-                f"Navigated to '{matched_title or track_query}', but Spotify is playing "
+                f"Navigated to '{resolved_title or track_query}', but Spotify is playing "
                 f"'{active_after}', which could not be verified as the requested track."
             )
     else:
@@ -1147,7 +1282,7 @@ def play_track(track_name: str, artist: str = "") -> dict:
             " (Spotify Free accounts may restrict direct track selection)" if "free" in raw_window_title.lower() else ""
         )
         reason = (
-            f"Navigated to '{matched_title or track_query}' in Spotify, but playback did not start "
+            f"Navigated to '{resolved_title or track_query}' in Spotify, but playback did not start "
             f"(Spotify remains idle/paused{idle_hint})."
         )
 
@@ -1157,11 +1292,11 @@ def play_track(track_name: str, artist: str = "") -> dict:
         "navigated": navigated,
         "status": "failed",
         "action": "play_track",
-        "track": matched_title or track_query,
+        "track": resolved_title or track_query,
         "artist": artist,
         "current_track": active_after,
         "requested_track": track_query,
-        "uri": target_uri or "",
+        "uri": resolved_uri or "",
         "reason": reason,
     }
 

@@ -250,6 +250,7 @@ class _NotchHost(QObject):
         self.on_wake_toggle = None
         self.on_wake_manual = None
         self.on_wake_install = None
+        self.on_wake_settings_changed = None
         self.wake_is_ready = None
         self.wake_get_state = None
         self.on_auto_sleep_toggle = None
@@ -1301,6 +1302,14 @@ class JarvisUI:
     @on_wake_manual.setter
     def on_wake_manual(self, cb):
         self._win.on_wake_manual = cb
+
+    @property
+    def on_wake_settings_changed(self):
+        return self._win.on_wake_settings_changed
+
+    @on_wake_settings_changed.setter
+    def on_wake_settings_changed(self, cb):
+        self._win.on_wake_settings_changed = cb
 
     @property
     def wake_get_state(self):

@@ -555,6 +555,7 @@ def save_voice(voice_name: str) -> None:
 
 DEFAULT_WAKE_WORDS = ["Jarvis"]
 DEFAULT_WAKE_WORD_THRESHOLD = 0.200
+DEFAULT_WAKE_SIMILARITY_THRESHOLD = 0.55
 DEFAULT_IDLE_SLEEP_TIMEOUT = 180.0  # 3 minutes
 DEFAULT_AUTO_SLEEP_ENABLED = False
 DEFAULT_WAKE_WORD_ENABLED = True
@@ -644,6 +645,29 @@ def save_wake_word_threshold(threshold: float) -> None:
     except (TypeError, ValueError):
         val = DEFAULT_WAKE_WORD_THRESHOLD
     _save_flag("wake_word_threshold", round(val, 4))
+
+
+def get_wake_similarity_threshold() -> float:
+    """Fuzzy similarity threshold in [0.50, 1.0] for matching spoken 'Jarvis' variants."""
+    raw = load_api_keys().get("wake_similarity_threshold", DEFAULT_WAKE_SIMILARITY_THRESHOLD)
+    try:
+        t = float(raw)
+        if t > 1.0 and t <= 100.0:
+            t = t / 100.0
+        return max(0.50, min(1.0, t))
+    except (TypeError, ValueError):
+        return DEFAULT_WAKE_SIMILARITY_THRESHOLD
+
+
+def save_wake_similarity_threshold(threshold: float) -> None:
+    try:
+        t = float(threshold)
+        if t > 1.0 and t <= 100.0:
+            t = t / 100.0
+        val = max(0.50, min(1.0, t))
+    except (TypeError, ValueError):
+        val = DEFAULT_WAKE_SIMILARITY_THRESHOLD
+    _save_flag("wake_similarity_threshold", round(val, 4))
 
 
 def get_idle_sleep_timeout() -> float:
