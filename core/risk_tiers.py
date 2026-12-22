@@ -365,7 +365,8 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
             return RiskTier.MEDIUM
         return RiskTier.LOW
 
-    if tool in ("browser_control", "action_executor"):
+    if tool in ("browser_control", "browser_agent", "action_executor"):
+        browser_target = f"{target} {params.get('start_url') or ''} {params.get('goal') or ''}".lower()
         # Check financial / checkout keywords
         financial_keywords = (
             "checkout",
@@ -380,8 +381,11 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
             "bank",
             "banking",
         )
-        if any(k in target for k in financial_keywords):
+        if any(k in browser_target for k in financial_keywords):
             return RiskTier.HIGH
+
+        if tool == "browser_agent":
+            return RiskTier.LOW
 
         if action in ("switch_tab", "new_tab", "close_tab", "back", "wait", "scroll", "scroll_page", "scroll_element", "navigate", "go_to", "open"):
             return RiskTier.LOW

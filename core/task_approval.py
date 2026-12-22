@@ -86,6 +86,7 @@ class TaskApprovalScope:
             "computer_control",
             "windows_uia",
             "browser_control",
+            "browser_agent",
             "display_window",
             "action_executor",
             "click_element",
@@ -98,7 +99,7 @@ class TaskApprovalScope:
         }
         if self.allowed_tools and t not in self.allowed_tools:
             # Allow basic UI primitives if the task is an orchestrator/desktop/browser task
-            compound_parents = {"takeover_desktop", "browser_control", "computer_control", "agent_orchestrator"}
+            compound_parents = {"takeover_desktop", "browser_control", "browser_agent", "computer_control", "agent_orchestrator"}
             if not (t in ui_primitives and any(ut in self.allowed_tools for ut in compound_parents)):
                 return False
 

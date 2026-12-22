@@ -313,9 +313,58 @@
       "size": 5385,
       "tools": []
     },
+    "actions/browser_agent.py": {
+      "mtime": 1797948254.9403014,
+      "size": 37002,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "Autonomous multi-step browser agent (Ego default, Chrome supported): navigates, clicks, types, reads, and verifies goals.",
+          "description": "AUTONOMOUS MULTI-STEP BROWSER AGENT: Navigates and completes multi-step web tasks in a closed Observe -> Think -> Act -> Verify loop using Ego Lite (default, warm workspace) or Google Chrome. Use this whenever a user gives a compound web goal requiring multiple pages or interactions (e.g. 'Go to Amazon, search for X, filter by rating, and tell me the top result', 'Open GitHub, find my latest open PR, and summarize the checks'). Runs non-blocking in the background by default and pauses for user confirmation before irreversible actions (orders, payments, sending messages, deletions) or login/CAPTCHA walls.",
+          "file": "browser_agent.py",
+          "handler_name": "browser_agent",
+          "name": "browser_agent",
+          "parameters": {
+            "properties": {
+              "background": {
+                "description": "Whether to dispatch asynchronously to background workers when available (default True).",
+                "type": "BOOLEAN"
+              },
+              "foreground": {
+                "description": "Whether to bring the browser window to the foreground (defaults to False for Ego).",
+                "type": "BOOLEAN"
+              },
+              "goal": {
+                "description": "Natural language description of the multi-step browser task to complete.",
+                "type": "STRING"
+              },
+              "max_steps": {
+                "description": "Maximum closed-loop steps (default 15, max 30).",
+                "type": "INTEGER"
+              },
+              "provider": {
+                "description": "Browser engine: 'auto' (default, Ego), 'ego', or 'chrome'.",
+                "type": "STRING"
+              },
+              "start_url": {
+                "description": "Optional starting URL to navigate to immediately.",
+                "type": "STRING"
+              }
+            },
+            "required": [
+              "goal"
+            ],
+            "type": "OBJECT"
+          },
+          "permission": "normal",
+          "scheduling": null,
+          "tier": "core"
+        }
+      ]
+    },
     "actions/browser_control.py": {
-      "mtime": 1797658200.507816,
-      "size": 31495,
+      "mtime": 1797948053.3359916,
+      "size": 32517,
       "tools": [
         {
           "behavior": null,
@@ -327,7 +376,7 @@
           "parameters": {
             "properties": {
               "action": {
-                "description": "observe | click | hint_click | hint_scroll | vimium_command | get_hints | type | navigate | scroll | press | new_tab | switch_tab | close_tab | list_tabs | back | wait | screenshot | status | create_space | switch_space | close_space | list_spaces | switch_provider | list_providers",
+                "description": "observe | click | hint_click | hint_scroll | vimium_command | get_hints | type | select | extract_text | navigate | scroll | press | new_tab | switch_tab | close_tab | list_tabs | back | wait | screenshot | status | run_task | create_space | switch_space | close_space | list_spaces | switch_provider | list_providers",
                 "type": "STRING"
               },
               "amount": {

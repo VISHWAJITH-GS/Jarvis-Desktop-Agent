@@ -298,3 +298,52 @@ class CDPProvider(BrowserProvider):
             self.session_mgr.close_session()
         except Exception as e:
             logger.debug(f"Disconnect error on CDP provider: {e}")
+
+    def extract_text(self, max_chars: int = 4000) -> str:
+        page = self.session_mgr.active_page
+        if not page or page.is_closed():
+            return "[Error] No active page to extract text from."
+        limit = max(500, min(int(max_chars), 16000))
+        try:
+            title = self.session_mgr.run_coroutine(page.title())
+            url = page.url
+            text = self.session_mgr.run_coroutine(
+                page.evaluate(
+                    """(lim) => {
+                        const root = document.querySelector('main, article, [role="main"]') || document.body;
+                        const raw = (root && root.innerText) ? root.innerText : (document.body ? document.body.innerText : '');
+                        return String(raw || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, lim);
+                    }""",
+                    limit,
+                )
+            )
+            return f"Page: '{title}' ({url})\nExtracted Text:\n{text or '(Page has no visible text)'}"
+        except Exception as e:
+            return f"[Error] Text extraction failed: {e}"
+
+    def select_option(
+        self,
+        value: Optional[str] = None,
+        label: Optional[str] = None,
+        index: Optional[int] = None,
+        selector: Optional[str] = None,
+    ) -> str:
+        page = self.session_mgr.active_page
+        if not page or page.is_closed():
+            return "[Error] No active page for select_option."
+        target = selector
+        if not target and index is not None:
+            elem = self.distiller.get_element_by_index(int(index))
+            if elem and elem.name:
+                target = f"select[name='{elem.name}']"
+            elif elem and elem.aria_label:
+                target = f"select[aria-label='{elem.aria_label}']"
+        if not target:
+            return "[Error] Provide 'selector' or a named 'index' for select_option on CDP."
+        try:
+            arg = {"label": label} if label is not None else (value if value is not None else "")
+            self.session_mgr.run_coroutine(page.select_option(target, arg))
+            obs = self.observe()
+            return f"Selected option {arg} on {target}.\n{obs}"
+        except Exception as e:
+            return f"[Error] select_option failed: {e}"

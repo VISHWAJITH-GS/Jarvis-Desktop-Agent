@@ -107,6 +107,7 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "video_player": NORMAL,
     "windows_uia": NORMAL,
     "browser_control": NORMAL,
+    "browser_agent": NORMAL,
     "click_element": NORMAL,
     "input_text": NORMAL,
     "scroll_page": NORMAL,
@@ -774,8 +775,8 @@ class PermissionRegistry:
                 return self.get("file:open_reveal")
             return self.get("file:read")
 
-        if act in ("browser_control", "action_executor"):
-            url = str(params.get("url") or "").lower()
+        if act in ("browser_control", "browser_agent", "action_executor"):
+            url = str(params.get("url") or params.get("start_url") or params.get("goal") or "").lower()
             if any(k in url for k in ("checkout", "payment", "pay", "cart", "billing", "order", "purchase", "bank")):
                 return self.get("browser:payment")
             if sub_act in ("download", "download_file"):

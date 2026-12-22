@@ -46,7 +46,7 @@ def _open_native(url: str, browser_name: Optional[str] = None) -> str:
     return f"Opened in {browser_name or 'browser'}: {url}"
 
 
-def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) -> str:
+def browser_control(parameters: Optional[Dict[str, Any]] = None, player: Any = None, **kwargs: Any) -> str:
     """
     Authoritative unified browser control handler routing to the active browser engine (Ego Lite or CDP).
     """
@@ -54,6 +54,10 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
     params.update(kwargs)
 
     action = str(params.get("action", "")).strip().lower()
+    if action in ("run_task", "browser_agent", "auto_task", "autonomous"):
+        from actions.browser_agent import browser_agent
+        return browser_agent(params, player=player)
+
     prov_mgr = get_browser_provider_manager()
 
     # ── Engine Selection & Provider Management Actions ────────────────────────
@@ -490,6 +494,25 @@ def browser_control(parameters: Optional[Dict[str, Any]] = None, **kwargs: Any) 
             msg = provider.wait_page(sec)
             return _fmt_done("wait", msg)
 
+        elif action == "extract_text":
+            max_chars = int(params.get("max_chars", 4500))
+            msg = provider.extract_text(max_chars=max_chars)
+            if "[Error]" in msg or "[Ego Error]" in msg:
+                return _fmt_failed(msg)
+            return _fmt_done("extract_text", msg)
+
+        elif action == "select":
+            idx = params.get("index")
+            msg = provider.select_option(
+                value=params.get("value"),
+                label=params.get("label"),
+                index=int(idx) if idx is not None else None,
+                selector=params.get("selector"),
+            )
+            if "[Error]" in msg or "[Ego Error]" in msg:
+                return _fmt_failed(msg)
+            return _fmt_done("select", msg, index=idx)
+
         elif action == "get_url":
             u = provider.active_page_url or "(No active page)"
             return _fmt_done("get_url", f"Active URL: {u}", url=u)
@@ -557,7 +580,7 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "observe | click | hint_click | hint_scroll | vimium_command | get_hints | type | navigate | scroll | press | new_tab | switch_tab | close_tab | list_tabs | back | wait | screenshot | status | create_space | switch_space | close_space | list_spaces | switch_provider | list_providers",
+                "description": "observe | click | hint_click | hint_scroll | vimium_command | get_hints | type | select | extract_text | navigate | scroll | press | new_tab | switch_tab | close_tab | list_tabs | back | wait | screenshot | status | run_task | create_space | switch_space | close_space | list_spaces | switch_provider | list_providers",
             },
             "index": {
                 "type": "INTEGER",

@@ -514,8 +514,12 @@ class BackgroundWorkflowDispatcher:
 
         if not task.cancel_requested and task.status != STATE_FAILED:
             task.status = STATE_DONE
-            self._emit_spoken_alert(f"Sir, {worker_name} has completed '{task.goal}'.")
-            self._write_player_log(f"DONE: {worker_name} finished '{task.goal}'.")
+            last_out = task.accumulated_context.get("last_output")
+            detail = ""
+            if isinstance(last_out, dict) and last_out.get("message"):
+                detail = f" {str(last_out['message'])[:260]}"
+            self._emit_spoken_alert(f"Sir, {worker_name} has completed '{task.goal}'.{detail}")
+            self._write_player_log(f"DONE: {worker_name} finished '{task.goal}'.{detail}")
 
     # ── Step Execution Engine ────────────────────────────────────────────────
 
@@ -530,6 +534,10 @@ class BackgroundWorkflowDispatcher:
         params = dict(step.params)
         # Inject accumulated context
         params["_context"] = task.accumulated_context
+
+        # 0. Closed-Loop Autonomous Browser Agent Step (uses worker's dedicated Gemini pool)
+        if action == "browser_agent":
+            return await self._run_browser_agent_step(worker_name, task, step, params)
 
         # 1. Background Browser Tasks (with Ego / web_search fallback)
         if action in ("read_gmail", "draft_gmail", "search_whatsapp", "web_research", "navigate_and_read"):
@@ -696,6 +704,64 @@ class BackgroundWorkflowDispatcher:
                 except Exception:
                     pass
             return {"mode": "reasoning", "result": raw}
+
+    async def _run_browser_agent_step(
+        self, worker_name: str, task: WorkflowTask, step: WorkflowStep, params: Dict[str, Any]
+    ) -> Any:
+        """Execute a closed-loop browser_agent goal on the worker's dedicated Gemini key pool."""
+        from actions.browser_agent import BrowserAgentRunConfig, ClosedLoopBrowserAgent
+        from core import outcome
+
+        main_loop = asyncio.get_running_loop()
+
+        def _worker_llm_fn(prompt: str, tier: str) -> Optional[str]:
+            fut = asyncio.run_coroutine_threadsafe(self._worker_generate_text(worker_name, prompt), main_loop)
+            return fut.result(timeout=45.0)
+
+        async def _pause_and_wait_approval(prompt_msg: str) -> bool:
+            step.status = STATE_WAITING_APPROVAL
+            task.status = STATE_WAITING_APPROVAL
+            task.approval_event = asyncio.Event()
+            task.approved = None
+            self._update_ui_task(task)
+            self._emit_spoken_alert(f"{worker_name} requires confirmation. {prompt_msg}")
+            self._write_player_log(f"GATE: {worker_name} paused for confirmation: {prompt_msg}")
+            try:
+                await asyncio.wait_for(task.approval_event.wait(), timeout=APPROVAL_TIMEOUT_S)
+                approved = bool(task.approved)
+            except asyncio.TimeoutError:
+                approved = False
+            step.status = STATE_RUNNING
+            task.status = STATE_RUNNING
+            self._update_ui_task(task)
+            return approved
+
+        def _worker_approval_fn(prompt_msg: str, _decision: Dict[str, Any]) -> bool:
+            fut = asyncio.run_coroutine_threadsafe(_pause_and_wait_approval(prompt_msg), main_loop)
+            return bool(fut.result(timeout=APPROVAL_TIMEOUT_S + 5.0))
+
+        goal = str(params.get("goal") or params.get("raw_instruction") or task.goal or step.title).strip()
+        cfg = BrowserAgentRunConfig(
+            goal=goal,
+            start_url=str(params.get("start_url") or params.get("url") or "").strip(),
+            provider=str(params.get("provider") or "auto").strip().lower(),
+            foreground=params.get("foreground"),
+            max_steps=max(1, min(int(params.get("max_steps") or 15), 30)),
+        )
+        agent = ClosedLoopBrowserAgent(
+            player=self.player,
+            llm_fn=_worker_llm_fn,
+            approval_fn=_worker_approval_fn,
+            cancel_check=lambda: task.cancel_requested,
+        )
+        res = await main_loop.run_in_executor(None, lambda: agent.run(cfg))
+        if res.status == outcome.STATUS_BLOCKED:
+            # Manual user step (login/CAPTCHA/2FA) or WhatsApp guard — do not auto-retry
+            step.retries_left = 0
+            raise RuntimeError(res.message or res.error or "Browser task blocked awaiting manual user action.")
+        if res.status == outcome.STATUS_FAILED:
+            raise RuntimeError(res.message or res.error or "Browser task failed.")
+        return res.to_dict() if hasattr(res, "to_dict") else {"status": res.status, "message": res.message, "data": res.data}
 
     async def _run_ego_or_search_step(
         self, worker_name: str, task: WorkflowTask, step: WorkflowStep, action: str, params: Dict[str, Any]

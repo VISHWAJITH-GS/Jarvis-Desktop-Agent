@@ -98,10 +98,18 @@ class EgoLiteProvider(BrowserProvider):
     Executes automation within isolated task Spaces with semantic DOM perception.
     """
 
-    def __init__(self, executable_path: Optional[str] = None):
+    def __init__(
+        self,
+        executable_path: Optional[str] = None,
+        session_id: Optional[str] = None,
+        use_session: bool = True,
+    ):
         self._exe = executable_path or locate_ego_executable()
         self._gui_exe: Optional[str] = locate_ego_gui_executable()
         self._is_foreground: bool = False
+        self._session_id: str = (session_id or "jarvis-ego-bridge").strip()
+        self._use_session: bool = bool(use_session)
+        self._session_warm: bool = False
         self._active_space_id: Optional[int | str] = None
         self._active_space_name: str = "JARVIS Workspace"
         self._active_page_label: str = ""
@@ -149,12 +157,69 @@ class EgoLiteProvider(BrowserProvider):
     def active_space_id(self) -> Optional[int | str]:
         return self._active_space_id
 
-    # ── Script Execution Core ─────────────────────────────────────────────────
+    # ── Script Execution Core (Warm --session Bridge) ─────────────────────────
+
+    @staticmethod
+    def _wrap_session_script(js_body: str) -> str:
+        """
+        Wrap a JS snippet in an isolated async IIFE for `ego-browser nodejs --session`.
+        Prevents top-level const/let redeclaration errors across rounds while
+        preserving `globalThis.__jarvisEgoBridge` caching and capturing `console.log`
+        output into the returned expression value via a lexical `console` shadow.
+        """
+        return (
+            "await (async () => {\n"
+            "  const __logs = [];\n"
+            "  const console = {\n"
+            "    ...globalThis.console,\n"
+            "    log: (...a) => __logs.push(a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')),\n"
+            "  };\n"
+            f"{js_body}\n"
+            "  return __logs.join('\\n');\n"
+            "})()"
+        )
+
+    def _spawn_nodejs(self, cmd: List[str], payload: str, timeout: float) -> Tuple[int, str, str]:
+        """Run one ego-browser nodejs invocation with silent window flags on Windows."""
+        popen_kwargs: Dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+        }
+        if platform.system() == "Windows":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        try:
+            stdout, stderr = proc.communicate(payload, timeout=timeout)
+            return proc.returncode, stdout or "", stderr or ""
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            raise
+
+    def reset_session(self) -> None:
+        """Terminate the warm Node.js bridge session cleanly (best effort)."""
+        self._session_warm = False
+        if not self._exe or not self._use_session:
+            return
+        try:
+            self._spawn_nodejs(
+                [self._exe, "nodejs", "--session", self._session_id, "--timeout-ms=3000"],
+                "process.exit(0)",
+                timeout=4.0,
+            )
+        except Exception:
+            pass
 
     def _run_script(self, js_body: str, timeout: float = 25.0) -> Tuple[int, str, str]:
         """
-        Execute JavaScript inside the ego-browser Node.js runtime.
-        Returns (exit_code, stdout, stderr).
+        Execute JavaScript inside the persistent ego-browser Node.js session bridge.
+        Falls back to one-shot `ego-browser nodejs` if `--session` is unsupported
+        or needs recovery. Returns (exit_code, stdout, stderr).
         """
         if not self._exe:
             self._exe = locate_ego_executable()
@@ -165,43 +230,59 @@ class EgoLiteProvider(BrowserProvider):
 
         with self._lock:
             try:
-                proc = subprocess.Popen(
-                    [self._exe, "nodejs"],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    encoding="utf-8",
-                )
-                stdout, stderr = proc.communicate(js_body, timeout=timeout)
-                if proc.returncode != 0:
-                    safe_err = config_manager.redact_secret(stderr.strip() or f"Process exited with code {proc.returncode}")
+                if self._use_session:
+                    timeout_ms = int(max(1000, min(float(timeout) * 1000, 600000)))
+                    cmd = [
+                        self._exe,
+                        "nodejs",
+                        "--session",
+                        self._session_id,
+                        f"--timeout-ms={timeout_ms}",
+                    ]
+                    payload = self._wrap_session_script(js_body)
+                    rc, stdout, stderr = self._spawn_nodejs(cmd, payload, timeout=timeout)
+
+                    # Detect legacy binary without --session support or deadline reset
+                    combined_low = (stdout + "\n" + stderr).lower()
+                    if rc != 0 and any(
+                        tok in combined_low for tok in ("unknown option", "unrecognized option", "unexpected argument")
+                    ):
+                        self._use_session = False
+                        self._session_warm = False
+                        rc, stdout, stderr = self._spawn_nodejs([self._exe, "nodejs"], js_body, timeout=timeout)
+                    elif rc != 0 and "ego_deadline" in combined_low:
+                        self._session_warm = False
+                else:
+                    rc, stdout, stderr = self._spawn_nodejs([self._exe, "nodejs"], js_body, timeout=timeout)
+
+                if rc != 0:
+                    safe_err = config_manager.redact_secret(stderr.strip() or f"Process exited with code {rc}")
                     self._last_error = safe_err
                     self._warm_connected = False
+                    self._session_warm = False
                     self._health_cache = None
                 else:
                     self._warm_connected = True
+                    self._session_warm = self._use_session
                     self._reconnect_failures = 0
-                return proc.returncode, stdout, stderr
+                return rc, stdout, stderr
             except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
                 err = f"Ego(lite) command timed out after {timeout:.1f}s."
                 self._last_error = err
                 self._warm_connected = False
+                self._session_warm = False
                 self._health_cache = None
                 return -1, "", err
             except Exception as e:
                 err = config_manager.redact_secret(f"Failed to execute ego-browser: {e}")
                 self._last_error = err
                 self._warm_connected = False
+                self._session_warm = False
                 self._health_cache = None
                 return -1, "", err
 
     def _build_space_preamble(self, page_label: Optional[str] = None) -> str:
-        """Construct standard JavaScript preamble to bind JARVIS's task space and active page."""
+        """Construct JavaScript preamble using the warm bridge space cache when available."""
         space_repr = json.dumps(self._active_space_id) if self._active_space_id is not None else "null"
         name_repr = json.dumps(self._active_space_name)
         label_repr = json.dumps(page_label if page_label is not None else self._active_page_label)
@@ -209,8 +290,9 @@ class EgoLiteProvider(BrowserProvider):
 const TARGET_SPACE_ID = {space_repr};
 const TARGET_SPACE_NAME = {name_repr};
 const TARGET_PAGE_LABEL = {label_repr};
-const allSpaces = await listTaskSpaces();
+const __bridge = (globalThis.__jarvisEgoBridge = globalThis.__jarvisEgoBridge || {{ tasks: new Map() }});
 let task = null;
+let allTabs = null;
 
 async function _bindSpace(entry) {{
     if (!entry) return null;
@@ -223,25 +305,42 @@ async function _bindSpace(entry) {{
     return await useTaskSpace(entry.id);
 }}
 
-if (TARGET_SPACE_ID !== null) {{
-    const existing = allSpaces.find(s => s.id === TARGET_SPACE_ID);
-    if (existing) {{
-        task = await _bindSpace(existing);
+const __cacheKey = TARGET_SPACE_ID !== null ? `id:${{TARGET_SPACE_ID}}` : `name:${{TARGET_SPACE_NAME}}`;
+const __cachedTask = __bridge.tasks.get(__cacheKey);
+if (__cachedTask) {{
+    try {{
+        allTabs = await __cachedTask.tabs();
+        task = __cachedTask;
+    }} catch (_) {{
+        __bridge.tasks.delete(__cacheKey);
+        task = null;
+        allTabs = null;
     }}
 }}
 
 if (!task) {{
-    const byName = allSpaces.find(s => s.ownership === "agent" && s.name === TARGET_SPACE_NAME)
-        || allSpaces.find(s => s.name === TARGET_SPACE_NAME);
-    if (byName) {{
-        task = await _bindSpace(byName);
-    }} else {{
-        task = await createTaskSpace(TARGET_SPACE_NAME);
+    const allSpaces = await listTaskSpaces();
+    if (TARGET_SPACE_ID !== null) {{
+        const existing = allSpaces.find(s => s.id === TARGET_SPACE_ID);
+        if (existing) {{
+            task = await _bindSpace(existing);
+        }}
     }}
+    if (!task) {{
+        const byName = allSpaces.find(s => s.ownership === "agent" && s.name === TARGET_SPACE_NAME)
+            || allSpaces.find(s => s.name === TARGET_SPACE_NAME);
+        if (byName) {{
+            task = await _bindSpace(byName);
+        }} else {{
+            task = await createTaskSpace(TARGET_SPACE_NAME);
+        }}
+    }}
+    __bridge.tasks.set(`id:${{task.spaceId}}`, task);
+    __bridge.tasks.set(`name:${{TARGET_SPACE_NAME}}`, task);
+    allTabs = await task.tabs();
 }}
 
 const activeSpaceId = task.spaceId;
-const allTabs = await task.tabs();
 let targetTab = null;
 if (TARGET_PAGE_LABEL) {{
     targetTab = allTabs.find(t => t.label === TARGET_PAGE_LABEL);
@@ -1290,10 +1389,141 @@ console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: activePageLabel
             return False
 
     def disconnect(self) -> None:
-        """Release active task space."""
+        """Release active task space and terminate warm session."""
         if self._active_space_id is not None:
             self.close_space(self._active_space_id)
             self._active_space_id = None
+        self.reset_session()
+
+    # ── Extended Agent Helpers ────────────────────────────────────────────────
+
+    def extract_text(self, max_chars: int = 4000) -> str:
+        """Extract clean readable text from the active page in Ego."""
+        limit = max(500, min(int(max_chars), 16000))
+        script = f"""
+{self._build_space_preamble()}
+const title = await page.title();
+const url = await page.url();
+const bodyText = await page.evaluate((lim) => {{
+    const root = document.querySelector('main, article, [role="main"]') || document.body;
+    const raw = (root && root.innerText) ? root.innerText : (document.body ? document.body.innerText : '');
+    const cleaned = String(raw || '').replace(/\\n{{3,}}/g, '\\n\\n').trim();
+    return cleaned.slice(0, lim);
+}}, {limit});
+console.log("===EXTRACT_TEXT===");
+console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: activePageLabel, title, url, text: bodyText }}));
+"""
+        code, out, err = self._run_script(script, timeout=12.0)
+        combined = out + "\n" + err
+        if "===EXTRACT_TEXT===" in combined:
+            try:
+                line = combined.split("===EXTRACT_TEXT===")[1].strip().splitlines()[0]
+                data = json.loads(line)
+                if data.get("title") is not None:
+                    self._last_title = data.get("title", "")
+                if data.get("url") is not None:
+                    self._last_url = data.get("url", "")
+                txt = data.get("text") or "(Page has no visible text)"
+                return f"Page: '{self._last_title}' ({self._last_url})\nExtracted Text:\n{txt}"
+            except Exception:
+                pass
+        if code != 0:
+            return f"[Ego Error] Text extraction failed: {err.strip() or combined.strip()}"
+        return self.observe()
+
+    def select_option(
+        self,
+        value: Optional[str] = None,
+        label: Optional[str] = None,
+        index: Optional[int] = None,
+        selector: Optional[str] = None,
+    ) -> str:
+        """Select a dropdown option by value or label using Ego's page.selectOption."""
+        target = ""
+        fallback_loc = ""
+        if index is not None:
+            target = f"@{index}"
+            elem = self._element_map.get(index)
+            if elem:
+                fallback_loc = elem.loc or ""
+        elif selector:
+            target = selector.strip()
+        else:
+            return "[Error] Provide 'index' or 'selector' for select_option."
+
+        opt_payload: Any = {"label": label} if label is not None else (value if value is not None else "")
+        target_repr = json.dumps(target)
+        fallback_repr = json.dumps(fallback_loc)
+        opt_repr = json.dumps(opt_payload)
+        script = f"""
+{self._build_space_preamble()}
+try {{
+    await page.selectOption({target_repr}, {opt_repr});
+}} catch (primaryErr) {{
+    const fb = {fallback_repr};
+    if (fb) {{
+        await page.selectOption(fb, {opt_repr});
+    }} else {{
+        throw primaryErr;
+    }}
+}}
+await page.waitForTimeout(250);
+const title = await page.title();
+const url = await page.url();
+const snap = await page.snapshot({{ scope: "only_within_viewport", includeActionMarks: true, includeStableLocator: true }});
+console.log("===SELECT_RESULT===");
+console.log(JSON.stringify({{ spaceId: activeSpaceId, pageLabel: activePageLabel, title, url, snap }}));
+"""
+        code, out, err = self._run_script(script, timeout=14.0)
+        combined = out + "\n" + err
+        if "===SELECT_RESULT===" in combined:
+            try:
+                line = combined.split("===SELECT_RESULT===")[1].strip().splitlines()[0]
+                data = json.loads(line)
+                obs = self._format_observation(data)
+                return f"Selected option {opt_payload} on {target}.\n{obs}"
+            except Exception:
+                pass
+        if code == 0:
+            return f"Selected option {opt_payload} on {target}.\n{self.observe()}"
+        return f"[Ego Error] selectOption failed: {err.strip() or combined.strip()}"
+
+    def hand_off(self) -> str:
+        """Hand control of the active Ego task space to the user for manual login/CAPTCHA/2FA."""
+        script = f"""
+{self._build_space_preamble()}
+await task.handOff();
+console.log("HANDED_OFF");
+"""
+        code, out, err = self._run_script(script, timeout=8.0)
+        self.bring_to_foreground()
+        if code == 0 or "HANDED_OFF" in (out + err):
+            return (
+                f"Handed off Ego Space #{self._active_space_id} to you. "
+                "Please complete the manual step (login/CAPTCHA/2FA) in Ego and tell me when done."
+            )
+        return f"[Ego Error] handOff failed: {err.strip() or out.strip()}"
+
+    def finish_space(self, keep_active: bool = False) -> str:
+        """Finish the current Ego space, optionally keeping the active page open for the user."""
+        keep_expr = "[activePageLabel]" if keep_active else "[]"
+        script = f"""
+{self._build_space_preamble()}
+await task.finish({{ keep: {keep_expr} }});
+const __bridge = globalThis.__jarvisEgoBridge;
+if (__bridge && __bridge.tasks) {{
+    __bridge.tasks.delete(`id:${{activeSpaceId}}`);
+    __bridge.tasks.delete(`name:${{TARGET_SPACE_NAME}}`);
+}}
+console.log("SPACE_FINISHED");
+"""
+        code, out, err = self._run_script(script, timeout=8.0)
+        if not keep_active:
+            self._active_space_id = None
+            self._active_page_label = ""
+        if code == 0 or "SPACE_FINISHED" in (out + err):
+            return "Finished JARVIS Ego workspace."
+        return f"[Ego Error] finish_space failed: {err.strip() or out.strip()}"
 
     # ── Task Spaces Management ────────────────────────────────────────────────
 

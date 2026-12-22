@@ -157,3 +157,27 @@ class BrowserProvider(ABC):
     def list_spaces(self) -> List[SpaceInfo]:
         """List active task spaces."""
         return []
+
+    # ── Extended Agent Helpers (Text extraction, select, handoff) ─────────────
+
+    def extract_text(self, max_chars: int = 4000) -> str:
+        """Extract clean readable text from the active page (fallback: observe)."""
+        return self.observe(enable_som=False)
+
+    def select_option(
+        self,
+        value: Optional[str] = None,
+        label: Optional[str] = None,
+        index: Optional[int] = None,
+        selector: Optional[str] = None,
+    ) -> str:
+        """Select an option in a dropdown element."""
+        return f"[Error] select_option is not supported by {self.name} provider."
+
+    def hand_off(self) -> str:
+        """Hand control of the active browser task to the user (e.g. login/CAPTCHA/2FA)."""
+        return f"Please complete the manual step directly in the {self.name} browser window."
+
+    def finish_space(self, keep_active: bool = False) -> str:
+        """Finish and clean up the current agent task space."""
+        return self.close_space()
