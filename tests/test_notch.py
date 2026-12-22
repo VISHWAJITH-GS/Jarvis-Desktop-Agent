@@ -1086,13 +1086,39 @@ def test_notch_settings_jarvis_word_similarity_and_strength(qapp, tmp_path, monk
         assert activation_gate._get_wake_threshold() == pytest.approx(0.78)
         assert len(cb_hits) >= 2
 
-        # Startup Actions toggles persist to startup_actions plugin settings
+        # Startup Actions toggles show explicit ON / OFF state and persist
         assert len(ov._startup_btns) >= 5
         btn_news, key_news, _ = next(t for t in ov._startup_btns if t[1] == "news")
         initial_news = bool(config_manager.get_startup_actions_config().get("news", True))
+        assert btn_news.is_on() is initial_news
+        assert ("(ON)" if initial_news else "(OFF)") in btn_news.text()
         btn_news.click()
         qapp.processEvents()
         assert bool(config_manager.get_startup_actions_config().get("news")) is (not initial_news)
+        assert btn_news.is_on() is (not initial_news)
+        assert ("(OFF)" if initial_news else "(ON)") in btn_news.text()
+
+        # System toggles & Screen Time show live ON / OFF state and update immediately
+        assert ov._btn_st_tog.text() in ("ON", "OFF")
+        sys_btns = {act_id: b for b, act_id in ov._system_toggle_btns}
+        assert set(sys_btns.keys()) == {"wake", "ptt", "brief", "autostart"}
+        for b in sys_btns.values():
+            assert b.text().endswith("(ON)") or b.text().endswith("(OFF)")
+
+        config_manager.save_push_to_talk_enabled(True)
+        config_manager.save_wake_word_enabled(False)
+        ov.retheme()
+        qapp.processEvents()
+        assert sys_btns["ptt"].is_on() is True
+        assert "(ON)" in sys_btns["ptt"].text()
+        assert sys_btns["wake"].is_on() is False
+        assert "(OFF)" in sys_btns["wake"].text()
+
+        # Ensure toggle custom paint renders cleanly with no exceptions
+        ov.resize(620, 620)
+        ov.show()
+        ov.grab()
+        qapp.processEvents()
     finally:
         ov.close()
         ov.deleteLater()

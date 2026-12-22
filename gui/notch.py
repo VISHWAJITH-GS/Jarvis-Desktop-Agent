@@ -1096,6 +1096,7 @@ class NotchWidget(QWidget):
                 self._settings_overlay.sync_voice_state(
                     self._engine_name, self._muted, self._can_undo, history=self._conv_history
                 )
+                self._settings_overlay.retheme()
             return
 
         modal_map = {

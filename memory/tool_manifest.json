@@ -3813,13 +3813,13 @@
       ]
     },
     "plugins/whatsapp_mcp.py": {
-      "mtime": 1796654269.531442,
-      "size": 9940,
+      "mtime": 1797866375.577234,
+      "size": 12348,
       "tools": [
         {
           "behavior": null,
           "brief": "WhatsApp MCP: status, find contact, read/list chats, send (no undo/calls).",
-          "description": "Read, search, and send WhatsApp messages via whatsapp-mcp. Messaging only (no calls). Sent messages cannot be undone.",
+          "description": "Read, search, and send WhatsApp messages via whatsapp-mcp. When sending to a contact name, always require an exact match first; if no exact match exists, list the high-similarity contacts and ask the user to choose. Messaging only (no calls). Sent messages cannot be undone.",
           "file": "whatsapp_mcp.py",
           "name": "whatsapp_mcp",
           "parameters": {

@@ -29,8 +29,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
-from PyQt6.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QIcon
+from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -164,6 +164,136 @@ def _pill_btn_css(sc: float, active: bool = False, danger: bool = False, radius:
         f"padding: {round(3 * sc)}px {round(10 * sc)}px; }}"
         f"QPushButton:hover {{ background: {pal.card_hover_css}; border-color: {pal.accent_hex}; }}"
     )
+
+
+def _autostart_is_enabled() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_READ,
+        ) as reg:
+            val, _ = winreg.QueryValueEx(reg, "JARVIS_AI")
+            return bool(str(val or "").strip())
+    except Exception:
+        return False
+
+
+class _TogglePillButton(QPushButton):
+    """Settings toggle button with explicit ON / OFF text badge and animated-style switch track."""
+
+    def __init__(self, label: str = "", checked: bool = False, scale: float = 1.0, compact: bool = False, parent=None):
+        super().__init__(parent)
+        self._label = str(label or "")
+        self._checked_state = bool(checked)
+        self._sc = max(0.5, float(scale))
+        self._compact = bool(compact)
+        self._hovered = False
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(round((24 if self._compact else 28) * self._sc))
+        if self._compact:
+            self.setMinimumWidth(round(78 * self._sc))
+        self._sync_accessible_text()
+
+    def _sync_accessible_text(self) -> None:
+        state_txt = "ON" if self._checked_state else "OFF"
+        self.setText(f"{self._label} ({state_txt})" if self._label else state_txt)
+
+    def set_on(self, on: bool) -> None:
+        val = bool(on)
+        if val != self._checked_state:
+            self._checked_state = val
+            self._sync_accessible_text()
+            self.update()
+        else:
+            self._sync_accessible_text()
+
+    def is_on(self) -> bool:
+        return self._checked_state
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        pal = notch_palette()
+        sc = self._sc
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        rad = min(8.0 * sc, rect.height() * 0.45)
+
+        accent = QColor(pal.accent_hex)
+        if self._checked_state:
+            bg = QColor(accent.red(), accent.green(), accent.blue(), 42 if self._hovered else 28)
+            border = QColor(accent.red(), accent.green(), accent.blue(), 220 if self._hovered else 155)
+        else:
+            bg = QColor(255, 255, 255, 22 if self._hovered else 10)
+            border = QColor(accent.red(), accent.green(), accent.blue(), 120) if self._hovered else QColor(255, 255, 255, 34)
+
+        p.setBrush(bg)
+        p.setPen(QPen(border, 1.0))
+        p.drawRoundedRect(rect, rad, rad)
+
+        # Right-side switch + ON/OFF state label
+        pad_x = 10.0 * sc
+        sw_w = 28.0 * sc
+        sw_h = 15.0 * sc
+        sw_x = rect.right() - pad_x - sw_w
+        sw_y = rect.center().y() - sw_h * 0.5
+        sw_rect = QRectF(sw_x, sw_y, sw_w, sw_h)
+
+        if self._checked_state:
+            p.setBrush(accent)
+            p.setPen(Qt.PenStyle.NoPen)
+        else:
+            p.setBrush(QColor(255, 255, 255, 28))
+            p.setPen(QPen(QColor(255, 255, 255, 55), 1.0))
+        p.drawRoundedRect(sw_rect, sw_h * 0.5, sw_h * 0.5)
+
+        knob_d = sw_h - 4.0 * sc
+        knob_x = (sw_rect.right() - knob_d - 2.0 * sc) if self._checked_state else (sw_rect.left() + 2.0 * sc)
+        knob_y = sw_rect.center().y() - knob_d * 0.5
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#ffffff") if self._checked_state else QColor(pal.text_dim_hex))
+        p.drawEllipse(QRectF(knob_x, knob_y, knob_d, knob_d))
+
+        state_txt = "ON" if self._checked_state else "OFF"
+        st_font = QFont("Montserrat", max(6, round(7.2 * sc)), QFont.Weight.Bold)
+        p.setFont(st_font)
+        st_fm = QFontMetrics(st_font)
+        st_w = max(24.0 * sc, st_fm.horizontalAdvance("OFF") + 2.0)
+        st_rect = QRectF(sw_x - 6.0 * sc - st_w, rect.top(), st_w, rect.height())
+        p.setPen(accent if self._checked_state else QColor(pal.text_dim_hex))
+        p.drawText(st_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, state_txt)
+
+        if self._label:
+            lbl_font = QFont("Montserrat", max(7, round(8.0 * sc)), QFont.Weight.DemiBold)
+            p.setFont(lbl_font)
+            lbl_fm = QFontMetrics(lbl_font)
+            lbl_left = rect.left() + pad_x
+            lbl_max_w = max(20.0, st_rect.left() - lbl_left - 6.0 * sc)
+            elided = lbl_fm.elidedText(self._label, Qt.TextElideMode.ElideRight, int(lbl_max_w))
+            p.setPen(QColor(pal.text_hex) if self._checked_state else QColor(pal.text_med_hex))
+            p.drawText(
+                QRectF(lbl_left, rect.top(), lbl_max_w, rect.height()),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                elided,
+            )
+        p.end()
 
 
 def _icon_circle_btn(size: int, sc: float) -> QPushButton:
@@ -4739,18 +4869,9 @@ class NotchSettingsOverlay(QWidget):
         m_box.addWidget(self._btn_orb)
         rui_l.addLayout(m_box, 0, 1)
 
-        self._lbl_hud = QLabel("HUD Centerpiece")
-        self._lbl_hud.setFont(QFont("Montserrat", max(8, round(8.5 * sc)), QFont.Weight.DemiBold))
-        rui_l.addWidget(self._lbl_hud, 0, 2)
-        self._btn_hud_style = QPushButton("Face")
-        self._btn_hud_style.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_hud_style.setFixedHeight(round(22 * sc))
-        self._btn_hud_style.clicked.connect(self._toggle_hud_centerpiece)
-        rui_l.addWidget(self._btn_hud_style, 0, 3)
-
         self._lbl_brw = QLabel("Allowed Browser")
         self._lbl_brw.setFont(QFont("Montserrat", max(8, round(8.5 * sc)), QFont.Weight.DemiBold))
-        rui_l.addWidget(self._lbl_brw, 1, 0)
+        rui_l.addWidget(self._lbl_brw, 0, 2)
         b_box = QHBoxLayout()
         b_box.setSpacing(round(4 * sc))
         self._btn_brw_ego = QPushButton("Ego")
@@ -4763,16 +4884,14 @@ class NotchSettingsOverlay(QWidget):
         self._btn_brw_chrome.clicked.connect(lambda: self._pick_browser("chrome"))
         b_box.addWidget(self._btn_brw_ego)
         b_box.addWidget(self._btn_brw_chrome)
-        rui_l.addLayout(b_box, 1, 1)
+        rui_l.addLayout(b_box, 0, 3)
 
         self._lbl_st = QLabel("Screen Time (5s)")
         self._lbl_st.setFont(QFont("Montserrat", max(8, round(8.5 * sc)), QFont.Weight.DemiBold))
-        rui_l.addWidget(self._lbl_st, 1, 2)
-        self._btn_st_tog = QPushButton("Enabled")
-        self._btn_st_tog.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._btn_st_tog.setFixedHeight(round(22 * sc))
+        rui_l.addWidget(self._lbl_st, 1, 0)
+        self._btn_st_tog = _TogglePillButton("", checked=True, scale=sc, compact=True)
         self._btn_st_tog.clicked.connect(self._toggle_screen_time)
-        rui_l.addWidget(self._btn_st_tog, 1, 3)
+        rui_l.addWidget(self._btn_st_tog, 1, 1)
         hl.addWidget(r_ui)
 
         # 2b. Jarvis Word Detection (Similarity & Strength)
@@ -4835,8 +4954,8 @@ class NotchSettingsOverlay(QWidget):
         r_su = self._row_card()
         rsu_g = QGridLayout(r_su)
         rsu_g.setContentsMargins(round(8 * sc), round(6 * sc), round(8 * sc), round(6 * sc))
-        rsu_g.setSpacing(round(5 * sc))
-        self._startup_btns: list[tuple[QPushButton, str, str]] = []
+        rsu_g.setSpacing(round(6 * sc))
+        self._startup_btns: list[tuple[_TogglePillButton, str, str]] = []
         startup_specs = [
             ("greeting", "Startup Greeting"),
             ("news", "Startup News"),
@@ -4845,18 +4964,34 @@ class NotchSettingsOverlay(QWidget):
             ("check_gmail", "Check Gmail"),
         ]
         for idx, (skey, slabel) in enumerate(startup_specs):
-            b = QPushButton(slabel)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedHeight(round(24 * sc))
-            b.setFont(QFont("Montserrat", max(7, round(7.8 * sc)), QFont.Weight.DemiBold))
+            b = _TogglePillButton(slabel, checked=True, scale=sc)
             b.clicked.connect(lambda _=False, k=skey: self._toggle_startup_action(k))
-            rsu_g.addWidget(b, idx // 3, idx % 3)
+            rsu_g.addWidget(b, idx // 2, idx % 2)
             self._startup_btns.append((b, skey, slabel))
         hl.addWidget(r_su)
 
-        # 3. Behavior, Security & Drawers
-        hl.addWidget(_sec("HUD CONTROLS, SECURITY & TOOLS"))
+        # 2d. System Toggles (Explicit ON/OFF switches)
+        hl.addWidget(_sec("SYSTEM TOGGLES"))
+        r_sys_togs = self._row_card()
+        rst_g = QGridLayout(r_sys_togs)
+        rst_g.setContentsMargins(round(8 * sc), round(6 * sc), round(8 * sc), round(6 * sc))
+        rst_g.setSpacing(round(6 * sc))
+        self._system_toggle_btns: list[tuple[_TogglePillButton, str]] = []
+        sys_toggle_specs = [
+            ("Wake Word", "wake"),
+            ("Push-to-Talk", "ptt"),
+            ("Morning Brief", "brief"),
+            ("Auto-Start", "autostart"),
+        ]
+        for idx, (txt, act_id) in enumerate(sys_toggle_specs):
+            b = _TogglePillButton(txt, checked=False, scale=sc)
+            b.clicked.connect(lambda _=False, a=act_id: self._on_toggle_setting_clicked(a))
+            rst_g.addWidget(b, idx // 2, idx % 2)
+            self._system_toggle_btns.append((b, act_id))
+        hl.addWidget(r_sys_togs)
+
+        # 3. Tools, Security & Settings Popups
+        hl.addWidget(_sec("SECURITY, MODULES & TOOLS"))
         r_acts = self._row_card()
         ra_g = QGridLayout(r_acts)
         ra_g.setContentsMargins(round(8 * sc), round(6 * sc), round(8 * sc), round(6 * sc))
@@ -4864,10 +4999,6 @@ class NotchSettingsOverlay(QWidget):
         self._hud_action_btns: list[tuple[QPushButton, str]] = []
         action_specs = [
             ("Customize UI / Hue", "customize"),
-            ("Wake Word", "wake"),
-            ("Push-to-Talk", "ptt"),
-            ("Morning Brief", "brief"),
-            ("Auto-Start", "autostart"),
             ("Permissions", "permissions"),
             ("Confirm Tiers", "tiers"),
             ("Plugins", "plugins"),
@@ -4875,7 +5006,6 @@ class NotchSettingsOverlay(QWidget):
             ("Memory Panel", "memory"),
             ("Remote Access", "remote"),
             ("Undo Last", "undo"),
-            ("Full HUD Window", "full_hud"),
         ]
         for idx, (txt, act_id) in enumerate(action_specs):
             b = QPushButton(txt)
@@ -4885,8 +5015,6 @@ class NotchSettingsOverlay(QWidget):
             b.setFont(QFont("Montserrat", max(7, round(7.8 * sc)), QFont.Weight.DemiBold))
             if act_id == "undo":
                 b.clicked.connect(self.undo_clicked.emit)
-            elif act_id == "full_hud":
-                b.clicked.connect(self.hud_clicked.emit)
             else:
                 b.clicked.connect(lambda _=False, a=act_id: self.hud_action_requested.emit(a))
             ra_g.addWidget(b, idx // 4, idx % 4)
@@ -5282,6 +5410,10 @@ class NotchSettingsOverlay(QWidget):
             pass
         self.retheme()
 
+    def _on_toggle_setting_clicked(self, act_id: str) -> None:
+        self.hud_action_requested.emit(act_id)
+        self.retheme()
+
     def _on_wake_sim_changed(self, pct: int) -> None:
         pct = max(50, min(95, int(pct)))
         self._val_wake_sim.setText(f"{pct}%")
@@ -5363,44 +5495,53 @@ class NotchSettingsOverlay(QWidget):
         sc = self._sc
 
         cur_style = "notch"
-        hud_st = "face"
         brw = "ego"
         st_on = True
         eng_local = False
+        wake_on = True
+        ptt_on = False
+        brief_on = True
+        auto_on = _autostart_is_enabled()
         su_cfg: dict = {}
         try:
             from memory.config_manager import (
                 ENGINE_LOCAL,
                 get_active_engine,
                 get_allowed_browser,
-                get_hud_style,
+                get_brief_enabled,
                 get_mini_style,
                 get_notch_settings,
+                get_push_to_talk_enabled,
                 get_startup_actions_config,
+                get_wake_word_enabled,
             )
 
             cur_style = get_mini_style()
-            hud_st = get_hud_style()
             brw = get_allowed_browser()
             st_on = bool(get_notch_settings().get("screen_time_enabled", True))
             eng_local = get_active_engine() == ENGINE_LOCAL
+            wake_on = bool(get_wake_word_enabled())
+            ptt_on = bool(get_push_to_talk_enabled())
+            brief_on = bool(get_brief_enabled())
             su_cfg = get_startup_actions_config()
         except Exception:
             pass
 
         is_muted = "MUTED" in self._btn_mic.text()
         su_sig = tuple((k, bool(su_cfg.get(k, True))) for _, k, _ in getattr(self, "_startup_btns", []))
+        sys_togs = {"wake": wake_on, "ptt": ptt_on, "brief": brief_on, "autostart": auto_on}
+        sys_sig = tuple((k, sys_togs[k]) for _, k in getattr(self, "_system_toggle_btns", []))
         retheme_sig = (
             pal.accent_hex,
             pal.card_css,
             pal.text_hex,
             cur_style,
-            hud_st,
             brw,
             st_on,
             eng_local,
             is_muted,
             su_sig,
+            sys_sig,
         )
         if retheme_sig == self._last_retheme_sig:
             return
@@ -5422,7 +5563,6 @@ class NotchSettingsOverlay(QWidget):
         for l in (
             self._lbl_brain,
             self._lbl_mini,
-            self._lbl_hud,
             self._lbl_brw,
             self._lbl_st,
             self._lbl_wake_sim,
@@ -5455,17 +5595,15 @@ class NotchSettingsOverlay(QWidget):
 
         self._btn_notch.setStyleSheet(_pill_btn_css(sc, active=(cur_style != "orb"), radius=7))
         self._btn_orb.setStyleSheet(_pill_btn_css(sc, active=(cur_style == "orb"), radius=7))
-        self._btn_hud_style.setText("Animated Face" if hud_st == "face" else "Reactor Core")
-        self._btn_hud_style.setStyleSheet(_pill_btn_css(sc, active=True, radius=7))
         self._btn_brw_ego.setStyleSheet(_pill_btn_css(sc, active=(brw == "ego"), radius=7))
         self._btn_brw_chrome.setStyleSheet(_pill_btn_css(sc, active=(brw == "chrome"), radius=7))
-        self._btn_st_tog.setText("Enabled" if st_on else "Disabled")
-        self._btn_st_tog.setStyleSheet(_pill_btn_css(sc, active=st_on, radius=7))
+        self._btn_st_tog.set_on(st_on)
 
-        for b, skey, slabel in getattr(self, "_startup_btns", []):
-            is_on = bool(su_cfg.get(skey, True))
-            b.setText(f"● {slabel}" if is_on else f"○ {slabel}")
-            b.setStyleSheet(_pill_btn_css(sc, active=is_on, radius=7))
+        for b, skey, _ in getattr(self, "_startup_btns", []):
+            b.set_on(bool(su_cfg.get(skey, True)))
+
+        for b, act_id in getattr(self, "_system_toggle_btns", []):
+            b.set_on(sys_togs.get(act_id, False))
 
         for b, _ in self._hud_action_btns:
             b.setStyleSheet(_pill_btn_css(sc, radius=7))
