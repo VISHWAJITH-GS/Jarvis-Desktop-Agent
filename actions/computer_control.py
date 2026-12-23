@@ -1,9 +1,9 @@
 # computer_control.py
 from __future__ import annotations
+
 import io
 import json
 import platform
-import re
 import string
 import subprocess
 import sys
@@ -13,9 +13,9 @@ if platform.system() == "Windows":
     _WIN_HIDE: dict = {"creationflags": subprocess.CREATE_NO_WINDOW}
 else:
     _WIN_HIDE: dict = {}
+import random
 import time
 from datetime import datetime
-import random
 from pathlib import Path
 
 from core import appidentity, outcome
@@ -29,6 +29,7 @@ _PYPERCLIP = installed("pyperclip")
 
 # Windows UI Automation integration
 from actions import windows_uia
+from actions._pointer import POINTER_ACTIONS, pointer
 
 
 def _cc_log(msg: str) -> None:
@@ -70,18 +71,6 @@ def _platform_os() -> str:
 
 def _get_os() -> str:
     return _load_config().get("os_system", _platform_os()).lower()
-
-
-def _get_api_key() -> str:
-    try:
-        from memory.config_manager import get_gemini_key
-
-        k = get_gemini_key()
-        if k:
-            return k
-    except Exception:
-        pass
-    return _load_config().get("gemini_api_key", "")
 
 
 _SAFE_SCREENSHOT_ROOTS = (Path.home(),)
@@ -326,35 +315,7 @@ def _smart_type(text: str, clear_first: bool = True, use_clipboard: bool = False
 
 
 def _click(x=None, y=None, button: str = "left", clicks: int = 1) -> str:
-    _require_pyautogui()
-    if x is not None and y is not None:
-        try:
-            req_x, req_y = int(x), int(y)
-            adj_x, adj_y, is_valid, reason = windows_uia.validate_coordinates(req_x, req_y)
-            if not is_valid:
-                _cc_log(f"⚠️ Refusing click at invalid requested coordinates ({req_x}, {req_y}): {reason}")
-                return outcome.failed("click", f"Coordinates ({req_x}, {req_y}) are invalid: {reason}")
-
-            final_x, final_y = adj_x, adj_y
-            # Snap to UIA element center only if an accessible control exists under this exact point
-            if windows_uia.is_available():
-                elem_info = windows_uia.find_element_at_point(adj_x, adj_y)
-                if elem_info:
-                    r = elem_info["info"]["bounding_rectangle"]
-                    if r.get("width", 0) > 0 and r.get("height", 0) > 0:
-                        cx = (r["left"] + r["right"]) // 2
-                        cy = (r["top"] + r["bottom"]) // 2
-                        final_x, final_y = cx, cy
-
-            pyautogui.click(final_x, final_y, button=button, clicks=clicks)
-            _cc_log(f"Click executed: requested=({req_x}, {req_y}), executed=({final_x}, {final_y})")
-            return f"{'Double-c' if clicks == 2 else 'C'}licked ({final_x}, {final_y}) [{button}]"
-        except Exception as e:
-            return outcome.failed("click", f"Click error at ({x}, {y}): {e}")
-
-    # Explicitly refuse silent center clicking when coordinates are missing
-    _cc_log("⚠️ Refusing click: no coordinates specified.")
-    return outcome.failed("click", "No target coordinates or element specified for click.")
+    return pointer("click", dict(x=x, y=y, button=button, clicks=clicks)).message
 
 
 def _hotkey(*keys) -> str:
@@ -370,24 +331,15 @@ def _press(key: str) -> str:
 
 
 def _scroll(direction: str = "down", amount: int = 3) -> str:
-    _require_pyautogui()
-    vertical = direction in ("up", "down")
-    clicks = amount if direction in ("up", "right") else -amount
-    pyautogui.scroll(clicks) if vertical else pyautogui.hscroll(clicks)
-    return f"Scrolled {direction} ×{amount}"
+    return pointer("scroll", dict(direction=direction, amount=amount)).message
 
 
 def _move(x: int, y: int, duration: float = 0.3) -> str:
-    _require_pyautogui()
-    pyautogui.moveTo(x, y, duration=duration)
-    return f"Mouse → ({x}, {y})"
+    return pointer("move", dict(x=x, y=y, duration=duration)).message
 
 
 def _drag(x1: int, y1: int, x2: int, y2: int, duration: float = 0.5) -> str:
-    _require_pyautogui()
-    pyautogui.moveTo(x1, y1, duration=0.2)
-    pyautogui.dragTo(x2, y2, duration=duration, button="left")
-    return f"Dragged ({x1},{y1}) → ({x2},{y2})"
+    return pointer("drag", dict(x1=x1, y1=y1, x2=x2, y2=y2, duration=duration)).message
 
 
 def _clipboard_get() -> str:
@@ -420,12 +372,26 @@ def _clipboard_paste(text: str) -> str:
     return "pyperclip not available"
 
 
-def _screenshot(save_path: str | None = None) -> str:
-    _require_pyautogui()
-    path = _safe_screenshot_path(save_path)
-    img = pyautogui.screenshot()
-    img.save(str(path))
-    return f"Screenshot saved: {path}"
+def _screenshot(save_path: str | None = None, monitor_index=None) -> str:
+    from PIL import Image
+
+    from actions.display_manager import DisplayError, get_display_manager
+
+    try:
+        dm = get_display_manager()
+        if monitor_index is None:
+            monitor_index = next(m.index for m in dm.get_monitors() if m.is_primary)
+        frame = dm.capture_screenshot(monitor_index)
+        path = _safe_screenshot_path(save_path)
+        with Image.open(io.BytesIO(frame.image_bytes)) as img:
+            img.save(str(path))
+        with Image.open(path) as saved:
+            if saved.size != (frame.width, frame.height):
+                raise DisplayError("invalid_frame")
+            saved.verify()
+        return f"Screenshot saved: {path} Frame {json.dumps(frame.metadata())}"
+    except Exception as exc:
+        return outcome.failed("screenshot", exc.code if isinstance(exc, DisplayError) else "capture_failed")
 
 
 def _clear_field() -> str:
@@ -561,7 +527,8 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
     if is_windows and any(tok in lower_app for tok in ("file explorer", "explorer", "folder", "directory")):
         closed_win = False
         try:
-            import win32gui, win32con
+            import win32con
+            import win32gui
 
             def _find_explorer_windows():
                 hwnds = []
@@ -660,7 +627,8 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
         # Close the open File Explorer window (CabinetWClass), never kill explorer.exe
         closed_win = False
         try:
-            import win32gui, win32con
+            import win32con
+            import win32gui
 
             def _find_explorer_windows():
                 hwnds = []
@@ -742,50 +710,8 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
 
 
 def _screen_find(description: str) -> tuple[int, int] | None:
-    api_key = _get_api_key()
-    if not api_key:
-        _cc_log("⚠️ No API key for screen_find")
-        return None
-
-    try:
-        from google.genai import types as gtypes
-
-        _require_pyautogui()
-        w, h = pyautogui.size()
-        img = pyautogui.screenshot()
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        image_bytes = buf.getvalue()
-
-        prompt = (
-            f"This is a screenshot of a {w}×{h} pixel screen. "
-            f"Locate the UI element described as: '{description}'. "
-            f"Reply with ONLY the center coordinates as: x,y "
-            f"If the element is not visible, reply: NOT_FOUND"
-        )
-
-        from core import gemini
-
-        response = gemini.call(
-            [gtypes.Part.from_bytes(data=image_bytes, mime_type="image/png"), prompt],
-            tier=gemini.FAST,
-            timeout_ms=20_000,
-        )
-        if response is None:
-            return None
-
-        text = (response.text or "").strip()
-        if "NOT_FOUND" in text.upper():
-            return None
-
-        match = re.search(r"(\d+)\s*,\s*(\d+)", text)
-        if match:
-            return int(match.group(1)), int(match.group(2))
-
-    except Exception as e:
-        _cc_log(f"⚠️ screen_find failed: {e}")
-
-    return None
+    result = pointer("screen_find", {"description": description})
+    return (result.data["x"], result.data["y"]) if result.success else None
 
 
 def computer_control(
@@ -793,7 +719,9 @@ def computer_control(
     response=None,
     player=None,
     session_memory=None,
-) -> str:
+    cancel_event=None,
+    structured_result=False,
+) -> str | outcome.ActionResult:
     """
     Dispatch table for all computer control actions.
 
@@ -842,13 +770,9 @@ def computer_control(
     if not action:
         return "No action specified for computer_control."
 
-    if player:
-        # Terminal, not the HUD: the activity log is for the conversation and
-        # for problems, not a receipt for every keystroke. See
-        # core/outcome.is_problem().
-        _cc_log(f"{action}")
-
-    _cc_log(f"▶ {action}  {params}")
+    if action in POINTER_ACTIONS:
+        result = pointer(action, params, cancel_event)
+        return result if structured_result else result.message
 
     try:
         if action in ("insert_code", "type_code"):
@@ -867,36 +791,6 @@ def computer_control(
                 clear_first=params.get("clear_first", True),
             )
 
-        if action in ("click", "left_click", "double_click"):
-            target_name = params.get("description") or params.get("name") or params.get("text") or params.get("item")
-            clicks = 2 if action == "double_click" else 1
-            if target_name and windows_uia.is_available():
-                # If opening an item/folder in File Explorer
-                if action == "double_click" or "folder" in str(target_name).lower():
-                    exp_res = windows_uia.open_file_explorer_item(str(target_name))
-                    if "status=done" in exp_res:
-                        return exp_res
-                click_res = windows_uia.click_element(str(target_name))
-                if click_res.get("status") in ("done", "success"):
-                    return outcome.done(action, target=target_name, method=click_res.get("method"), verified=True)
-                elif click_res.get("status") == "ambiguous":
-                    return outcome.ask(action, click_res.get("question", f"Multiple elements matched '{target_name}'."))
-            return _click(params.get("x"), params.get("y"), "left", clicks)
-
-        if action == "right_click":
-            return _click(params.get("x"), params.get("y"), "right", 1)
-
-        if action == "move":
-            return _move(int(params.get("x", 0)), int(params.get("y", 0)))
-
-        if action == "drag":
-            return _drag(
-                int(params.get("x1", 0)),
-                int(params.get("y1", 0)),
-                int(params.get("x2", 0)),
-                int(params.get("y2", 0)),
-            )
-
         if action in ("hotkey", "key_combination", "shortcut"):
             raw = params.get("keys") or params.get("key", "")
             keys = [k.strip() for k in raw.split("+")] if isinstance(raw, str) else raw
@@ -905,12 +799,6 @@ def computer_control(
         if action in ("press", "press_key", "key_press"):
             return _press(params.get("key") or params.get("keys", "enter"))
 
-        if action == "scroll":
-            return _scroll(
-                direction=params.get("direction", "down"),
-                amount=int(params.get("amount", 3)),
-            )
-
         if action == "copy":
             return _clipboard_get()
 
@@ -918,93 +806,29 @@ def computer_control(
             return _clipboard_paste(params.get("text", ""))
 
         if action == "screenshot":
-            return _screenshot(params.get("path"))
-
-        if action == "screen_find":
-            desc = params.get("description", "")
-            # Priority 1: Windows UI Automation
-            if windows_uia.is_available() and desc:
-                res = windows_uia.find_element(desc, exact=False)
-                if res.get("status") == "success":
-                    try:
-                        r = res["element"].rectangle()
-                        cx = (r.left + r.right) // 2
-                        cy = (r.top + r.bottom) // 2
-                        adj_x, adj_y, is_valid, _ = windows_uia.validate_coordinates(cx, cy)
-                        if is_valid:
-                            return f"{adj_x},{adj_y}"
-                    except Exception:
-                        pass
-            # Priority 2: Visual Grounding fallback
-            coords = _screen_find(desc)
-            if coords:
-                adj_x, adj_y, is_valid, reason = windows_uia.validate_coordinates(coords[0], coords[1])
-                if is_valid:
-                    return f"{adj_x},{adj_y}"
-                _cc_log(f"⚠️ screen_find coordinates out of bounds: {reason}")
-            return "NOT_FOUND"
-
-        if action == "screen_click":
-            desc = params.get("description", "")
-            # Priority 1: Windows UI Automation for accessible elements
-            if windows_uia.is_available() and desc:
-                res = windows_uia.find_element(desc, exact=False)
-                if res.get("status") == "success":
-                    click_res = windows_uia.click_element(res["element"])
-                    if click_res.get("status") in ("done", "success"):
-                        return outcome.done(
-                            "screen_click",
-                            target=desc,
-                            method=click_res.get("method"),
-                            verified=True,
-                        )
-                elif res.get("status") == "ambiguous":
-                    return outcome.ask(
-                        "screen_click",
-                        res.get("question", f"Multiple elements matched '{desc}'."),
-                    )
-
-            # Priority 2: Visual Grounding + PyAutoGUI fallback
-            coords = _screen_find(desc)
-            if coords:
-                adj_x, adj_y, is_valid, reason = windows_uia.validate_coordinates(coords[0], coords[1])
-                if not is_valid:
-                    return outcome.failed(
-                        "screen_click",
-                        f"Predicted coordinates for '{desc}' were out of bounds: {reason}",
-                    )
-                time.sleep(0.2)
-                _click(x=adj_x, y=adj_y)
-                return outcome.done(
-                    "screen_click",
-                    target=desc,
-                    coordinates=(adj_x, adj_y),
-                    method="VisualGrounding+PyAutoGUI",
-                    verified=True,
-                )
-            return outcome.failed("screen_click", f"Element not found on screen: '{desc}'")
+            return _screenshot(params.get("path"), params.get("monitor_index"))
 
         # ── Windows UI Automation direct actions ─────────────────────────────
         if action in ("uia_active_window", "active_window"):
             return windows_uia.windows_uia({"action": "get_active_window"})
 
         if action in ("uia_inspect", "inspect_window"):
-            return windows_uia.windows_uia({"action": "inspect_window", **params})
+            return windows_uia.windows_uia({**params, "action": "inspect_window"})
 
         if action in ("uia_find", "find_element"):
-            return windows_uia.windows_uia({"action": "find_element", **params})
+            return windows_uia.windows_uia({**params, "action": "find_element"})
 
         if action in ("uia_click", "click_element"):
-            return windows_uia.windows_uia({"action": "click_element", **params})
+            return windows_uia.windows_uia({**params, "action": "click_element"})
 
         if action in ("uia_open", "open_folder", "open_item"):
-            return windows_uia.windows_uia({"action": "open_file_explorer_item", **params})
+            return windows_uia.windows_uia({**params, "action": "open_file_explorer_item"})
 
         if action in ("uia_type", "type_text"):
-            return windows_uia.windows_uia({"action": "type_text", **params})
+            return windows_uia.windows_uia({**params, "action": "type_text"})
 
         if action in ("uia_scroll", "scroll_window"):
-            return windows_uia.windows_uia({"action": "scroll", **params})
+            return windows_uia.windows_uia({**params, "action": "scroll"})
 
         if action == "wait":
             secs = float(params.get("seconds", 1.0))
@@ -1124,7 +948,10 @@ TOOL = {
     "name": "computer_control",
     "description": (
         "Direct computer and window control: type, click, hotkeys, scroll, move mouse, "
-        "screenshots, Windows UI Automation (accurate accessible clicking & typing, "
+        "drag and button_down/up. For a named or visual hover use move with description alone. "
+        "This locates the target afresh without a separate screen_process call or click. "
+        "Use frame_id for screenshot pixels. Stop on cancellation, takeover or unverified input. "
+        "Also supports screenshots and Windows UI Automation (accessible clicking and typing, "
         "inspecting windows, opening folders in File Explorer without coordinate guessing), "
         "close_app, minimize_app, maximize_app, switch_app, list_running_apps, and get_active_window. "
         "Use action='close_app' with 'app_name' to close a program (e.g. 'Notepad', 'Spotify'). "
@@ -1143,7 +970,7 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "click | double_click | right_click | type | insert_code | type_code | key_combination | hotkey | scroll | close_app | minimize_app | maximize_app | switch_app | list_running_apps | get_active_window | screen_click | uia_open | uia_find | uia_click | wait",
+                "description": "move | click | double_click | right_click | button_down | button_up | drag | cancel_pointer | screenshot | screen_find | type | insert_code | type_code | key_combination | hotkey | scroll | close_app | minimize_app | maximize_app | switch_app | list_running_apps | get_active_window | screen_click | uia_open | uia_find | uia_click | wait",
             },
             "code": {
                 "type": "STRING",
@@ -1170,6 +997,23 @@ TOOL = {
                 ),
             },
             "text": {"type": "STRING", "description": "Text to type or paste"},
+            "coordinate_space": {"type": "STRING", "description": "desktop (physical pixels) or image (requires frame_id)."},
+            "uia_only": {"type": "BOOLEAN", "description": "Require UI Automation for a named target, disabling visual fallback."},
+            "frame_id": {"type": "STRING", "description": "Exact screenshot or preview ID for image pixels. Never reuse after a new capture."},
+            "display_id": {"type": "INTEGER", "description": "Optional frame display check, 0 for virtual desktop."},
+            "duration": {"type": "NUMBER", "description": "Motion seconds 0.05 to 5, default 0.3 or 0.5 for drag."},
+            "exact": {"type": "BOOLEAN", "description": "Keep exact x,y even with a label. Use for canvases and fine selection."},
+            "button": {"type": "STRING", "description": "left, right or middle"},
+            "clicks": {"type": "INTEGER", "description": "1 or 2"},
+            "x1": {"type": "INTEGER", "description": "Drag start X"},
+            "y1": {"type": "INTEGER", "description": "Drag start Y"},
+            "x2": {"type": "INTEGER", "description": "Drag end X"},
+            "y2": {"type": "INTEGER", "description": "Drag end Y"},
+            "control_type": {"type": "STRING", "description": "UIA control type"},
+            "automation_id": {"type": "STRING", "description": "Exact UIA ID with name"},
+            "monitor_index": {"type": "INTEGER", "description": "Display to capture, 0 for all monitors."},
+            "modifiers": {"type": "ARRAY", "items": {"type":"STRING"}, "description": "Optional ctrl, shift, alt for click, drag or scroll."},
+            "name": {"type": "STRING", "description": "Exact UIA name or visual target"},
             "x": {"type": "INTEGER", "description": "X coordinate"},
             "y": {"type": "INTEGER", "description": "Y coordinate"},
             "keys": {"type": "STRING", "description": "Key combination e.g. 'ctrl+c'"},
@@ -1178,7 +1022,7 @@ TOOL = {
             "amount": {"type": "INTEGER", "description": "Scroll amount (default: 3)"},
             "seconds": {"type": "NUMBER", "description": "Seconds to wait"},
             "title": {"type": "STRING", "description": "Window title for focus_window"},
-            "description": {"type": "STRING", "description": "Element description for screen_find/screen_click"},
+            "description": {"type": "STRING", "description": "Target for move, screen_find or screen_click. For a visual move supply only description, without coordinates or frame_id."},
             "type": {"type": "STRING", "description": "Data type for random_data"},
             "field": {"type": "STRING", "description": "Field for user_data: name|email|city"},
             "clear_first": {"type": "BOOLEAN", "description": "Clear field before typing (default: true)"},

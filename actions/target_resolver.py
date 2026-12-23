@@ -3,8 +3,7 @@ actions/target_resolver.py — Intelligent Hybrid Target Resolver.
 
 Combines Semantic Windows UI Automation with Gemini Visual Grounding:
   1. Priority 1: Semantic UI Automation (UIA) tree matching (Invoke/Select/Toggle/Focus patterns).
-  2. Priority 2: Visual Grounding via Gemini Vision when UIA is unavailable, custom rendered,
-     or ambiguous.
+  2. Visual grounding for unavailable or custom-rendered controls. Reject duplicates.
   3. Spatial & Relative Reference parsing ("button on the left", "field below username", etc.).
   4. Cursor-centric resolution ("Click here") via point-in-element and localized crop analysis.
   5. Multi-monitor physical coordinate validation and bounds checking.
@@ -13,13 +12,14 @@ Combines Semantic Windows UI Automation with Gemini Visual Grounding:
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from actions import windows_uia
-from actions.display_manager import get_display_manager
-from actions.ui_tree_manager import get_ui_tree_manager, UIElementNode
-from actions.visual_grounding import get_visual_grounding, GroundedTarget
+from actions.display_manager import DisplayError, get_display_manager, rectangle
+from actions.ui_tree_manager import UIElementNode, get_ui_tree_manager
+from actions.visual_grounding import GroundedTarget, get_visual_grounding
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,64 @@ class TargetResolver:
         self.ui_tree_manager = get_ui_tree_manager()
         self.visual_grounding = get_visual_grounding()
 
+    def pointer_target(
+        self,
+        query,
+        control_type=None,
+        automation_id=None,
+        *,
+        visual=True,
+        parent_name=None,
+        prefer_visual=False,
+        threshold=0.85,
+    ):
+        """Only unique, exact UIA matches are safe to center. Never choose the first duplicate."""
+        if not isinstance(query, str) or not query.strip():
+            raise DisplayError("missing_target")
+        query = query.strip()
+        if not prefer_visual and windows_uia.is_available():
+            label = query
+            role = control_type
+            result = windows_uia.find_element(
+                query, control_type=control_type, automation_id=automation_id, parent_container=parent_name, exact=True
+            )
+            if (result.get("status") == "failed" and not automation_id and not parent_name
+                    and (not control_type or control_type.casefold() == "button")):
+                button = re.fullmatch(r"(?:the\s+)?(.+?)\s+button[.]?", query, re.I)
+                if button or control_type or len(query.split()) == 1:
+                    label = (button.group(1) if button else query).strip(" \"'“”")
+                    role = "Button"
+                    if label:
+                        result = windows_uia.find_named_button(label)
+            if result.get("status") == "ambiguous" or result.get("disambiguated"):
+                raise DisplayError("ambiguous_target")
+            if result.get("status") == "success":
+                info = result["match"]
+                if (
+                    info["name"].strip().casefold() != label.casefold()
+                    or (role and info["control_type"].casefold() != role.casefold())
+                    or (automation_id and info["automation_id"] != automation_id)
+                ):
+                    raise DisplayError("target_mismatch")
+                if not info.get("visible") or not info.get("enabled"):
+                    raise DisplayError("target_unavailable")
+                left, t, r, b = rectangle(info["bounding_rectangle"])
+                return ((left + r) // 2, (t + b) // 2), info, None
+        if not visual or automation_id or parent_name:
+            raise DisplayError("target_not_found")
+        hint = self._extract_spatial_hint(query)
+        matches = self.visual_grounding.ground_element(query, context_hint=hint or "")
+        if len(matches) > 1:
+            raise DisplayError("ambiguous_target")
+        if not matches or not threshold <= matches[0].confidence <= 1:
+            raise DisplayError("target_not_found")
+        match = matches[0]
+        if not match.frame_id:
+            raise DisplayError("stale_frame")
+        if control_type and match.control_type.casefold() != control_type.casefold():
+            raise DisplayError("target_mismatch")
+        return match.center_point(), None, match
+
     def resolve_target(
         self,
         query: str,
@@ -68,81 +126,41 @@ class TargetResolver:
         """
         Resolve a natural language element query into an actionable desktop target.
         """
-        clean_query = query.strip()
-        logger.info("Resolving target for query: '%s' (control_type=%s)", clean_query, control_type)
-
-        # 1. Check for spatial/relative keywords (e.g. "on the left", "top-right", "bottom")
-        spatial_hint = self._extract_spatial_hint(clean_query)
-
-        # 2. Priority 1: Semantic UI Automation resolution (unless prefer_visual is forced)
-        if not prefer_visual and self.ui_tree_manager.is_available():
-            node, reason = self.ui_tree_manager.resolve_target_element(
-                name=clean_query,
-                control_type=control_type,
-                automation_id=automation_id,
-                parent_name=parent_name,
-            )
-            if node and node.is_enabled and node.is_visible and not node.is_offscreen:
-                cx, cy = node.center_point()
-                # Validate physical coordinates against multi-monitor bounds
-                valid_x, valid_y, ok, bounds_reason = windows_uia.validate_coordinates(
-                    cx, cy, bounding_box=node.bounding_rectangle
-                )
-                if ok:
-                    has_pattern = bool(node.supported_patterns)
-                    res_type = "uia_pattern" if has_pattern else "uia_coordinate"
-                    return ResolvedTarget(
-                        target_name=node.name or clean_query,
-                        resolution_type=res_type,
-                        desktop_x=valid_x,
-                        desktop_y=valid_y,
-                        bounding_box=node.bounding_rectangle,
-                        confidence=0.98,
-                        uia_node=node,
-                        notes=f"Resolved via UIA: {reason}",
-                    ), "Success (UIA)"
-
-        # 3. Priority 2: Gemini Visual Grounding
-        logger.info("Semantic UIA did not yield high-confidence target. Engaging visual grounding...")
         try:
-            grounded_list = self.visual_grounding.ground_element(
-                query=clean_query,
-                context_hint=f"Spatial hint: {spatial_hint}" if spatial_hint else "",
+            point, info, match = self.pointer_target(
+                query,
+                control_type,
+                automation_id,
+                parent_name=parent_name,
+                prefer_visual=prefer_visual,
+                threshold=confidence_threshold,
             )
-            if grounded_list:
-                # Filter by confidence
-                viable = [g for g in grounded_list if g.confidence >= confidence_threshold]
-                if viable:
-                    best = viable[0]
-                    # Select based on spatial hint if multiple exist
-                    if len(viable) > 1 and spatial_hint:
-                        best = self._pick_by_spatial_hint(viable, spatial_hint)
-
-                    cx, cy = best.center_point()
-                    # Validate against physical desktop
-                    valid_x, valid_y, ok, v_reason = windows_uia.validate_coordinates(cx, cy, best.approximate_bounds)
-                    if ok:
-                        # Check if a UIA element aligns with this visual point
-                        matching_uia = None
-                        point_elem = windows_uia.find_element_at_point(valid_x, valid_y)
-                        if point_elem and point_elem.get("element"):
-                            matching_uia = self.ui_tree_manager.node_from_wrapper(point_elem["element"])
-
-                        return ResolvedTarget(
-                            target_name=best.target,
-                            resolution_type="visual_grounding",
-                            desktop_x=valid_x,
-                            desktop_y=valid_y,
-                            bounding_box=best.approximate_bounds,
-                            confidence=best.confidence,
-                            uia_node=matching_uia,
-                            grounded_target=best,
-                            notes=f"Visually grounded: {best.visual_description} (confidence: {best.confidence:.2f})",
-                        ), "Success (Visual Grounding)"
-        except Exception as e:
-            logger.warning("Visual grounding attempt failed: %s", e)
-
-        return None, f"Could not resolve interactive target for '{query}'"
+            bounds = info["bounding_rectangle"] if info else match.approximate_bounds
+            if not windows_uia.validate_coordinates(*point, bounds)[2]:
+                raise DisplayError("out_of_bounds")
+            node = None
+            if info and info.get("_wrapper"):
+                node = self.ui_tree_manager.node_from_wrapper(info["_wrapper"])
+            if match:
+                dm = self.display_manager
+                frame = dm.frame(match.frame_id, dm.get_monitors(), dm.focus())
+                frame.desktop_to_image(*point)
+            method = "uia_pattern" if node and node.supported_patterns else "uia_coordinate"
+            return ResolvedTarget(
+                target_name=info["name"] if info else match.target,
+                resolution_type=method if info else "visual_grounding",
+                desktop_x=point[0],
+                desktop_y=point[1],
+                bounding_box=bounds,
+                confidence=0.98 if info else match.confidence,
+                uia_node=node,
+                grounded_target=match,
+            ), "Success"
+        except DisplayError as exc:
+            return None, exc.code
+        except Exception:
+            logger.warning("Target resolution failed")
+            return None, "target_unavailable"
 
     def resolve_cursor_position(self) -> ResolvedTarget:
         """
@@ -207,33 +225,6 @@ class TargetResolver:
             if phrase in q:
                 return tag
         return None
-
-    def _pick_by_spatial_hint(self, targets: List[GroundedTarget], hint: str) -> GroundedTarget:
-        """Select the target closest to the requested spatial sector."""
-        v_bounds = self.display_manager.get_virtual_bounds()
-        vw, vh = v_bounds["width"], v_bounds["height"]
-
-        def score(t: GroundedTarget) -> float:
-            cx, cy = t.center_point()
-            if hint == "left":
-                return cx
-            elif hint == "right":
-                return -cx
-            elif hint == "top":
-                return cy
-            elif hint == "bottom":
-                return -cy
-            elif hint == "top_right":
-                return (vw - cx) + cy
-            elif hint == "bottom_right":
-                return (vw - cx) + (vh - cy)
-            elif hint == "top_left":
-                return cx + cy
-            elif hint == "bottom_left":
-                return cx + (vh - cy)
-            return 0.0
-
-        return min(targets, key=score)
 
 
 _DEFAULT_TARGET_RESOLVER: Optional[TargetResolver] = None

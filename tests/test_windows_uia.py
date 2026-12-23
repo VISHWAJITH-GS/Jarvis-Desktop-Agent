@@ -155,6 +155,14 @@ class TestWindowsUIA(unittest.TestCase):
 
     def setUp(self):
         self.explorer_tree = build_mock_file_explorer_tree()
+        from actions.display_manager import MonitorInfo
+        self.enterContext(patch.object(windows_uia, "pyautogui", MagicMock()))
+        self.enterContext(patch.object(windows_uia, "_PYAUTOGUI", True))
+        self.enterContext(patch.object(windows_uia, "_IS_WINDOWS", True))
+        self.enterContext(patch.object(windows_uia, "_PYWINAUTO_AVAILABLE", True))
+        self.enterContext(patch("actions.display_manager.DisplayManager.get_monitors", return_value=[
+            MonitorInfo(1, 0, 0, 1280, 720, is_primary=True, scale_factor=1.25)
+        ]))
 
     # ── Test Case 1: Open File Explorer ──────────────────────────────────────
     def test_01_open_file_explorer(self):
@@ -370,39 +378,47 @@ class TestWindowsUIA(unittest.TestCase):
     def test_14_computer_control_screen_click_uia_routing(self):
         """Test computer_control action='screen_click' routes to UIA before vision."""
         from actions.computer_control import computer_control
+        from actions import _pointer
 
         with (
-            patch.object(windows_uia, "is_available", return_value=True),
-            patch.object(
-                windows_uia,
-                "find_element",
-                return_value={
-                    "status": "success",
-                    "match": {
-                        "name": "Semester 5",
-                        "control_type": "ListItem",
-                        "bounding_rectangle": {"left": 160, "top": 310, "right": 400, "bottom": 350},
-                    },
-                    "element": self.explorer_tree._children[1]._children[2],
-                },
-            ),
+            patch.object(windows_uia, "get_active_window", return_value={"status": "success", "wrapper": self.explorer_tree}),
+            patch.object(_pointer, "_worker"),
+            patch.object(_pointer, "WindowsInput") as backend,
+            patch.object(_pointer, "get_display_manager") as dm,
+            patch("actions.visual_grounding.VisualGroundingSubsystem.ground_element") as vision,
+            patch.object(windows_uia, "find_element_at_point", return_value={
+                "info": windows_uia._collect_element_info(self.explorer_tree._children[1]._children[2])
+            }),
         ):
+            backend.return_value.busy.return_value = False
+            backend.return_value.pressed.side_effect = lambda key: not backend.return_value.release.called
+            dm.return_value.sample.side_effect = [b"before", b"after"]
+            dm.return_value.get_cursor_position.return_value = (280, 330)
+            dm.return_value.get_monitors.return_value = windows_uia.get_screen_metrics()["monitors"]
             res = computer_control({"action": "screen_click", "description": "Semester 5"})
             self.assertIn("status=done", res)
-            self.assertIn("Semester 5", res)
+            self.assertIn("target=uia", res)
+            backend.return_value.down.assert_called_once_with("left")
+            vision.assert_not_called()
 
     def test_15_computer_control_screen_click_bounds_rejection(self):
-        """Test that invalid coordinates in screen_click are safely rejected."""
+        """Never send input when a resolved center falls outside the display."""
         from actions.computer_control import computer_control
+        from actions import _pointer
 
         with (
-            patch.object(windows_uia, "is_available", return_value=True),
-            patch.object(windows_uia, "find_element", return_value={"status": "failed"}),
-            patch("actions.computer_control._screen_find", return_value=(99999, 99999)),
+            patch.object(_pointer, "_worker"),
+            patch.object(_pointer, "WindowsInput") as backend,
+            patch.object(_pointer, "get_display_manager") as dm,
+            patch("actions.target_resolver.TargetResolver.pointer_target", return_value=((99999, 99999), {}, None)),
         ):
+            backend.return_value.busy.return_value = False
+            dm.return_value.get_cursor_position.return_value = (280, 330)
+            dm.return_value.get_monitors.return_value = windows_uia.get_screen_metrics()["monitors"]
             res = computer_control({"action": "screen_click", "description": "OffscreenButton"})
             self.assertIn("status=failed", res)
             self.assertIn("out of bounds", res)
+            backend.return_value.down.assert_not_called()
 
 
 if __name__ == "__main__":

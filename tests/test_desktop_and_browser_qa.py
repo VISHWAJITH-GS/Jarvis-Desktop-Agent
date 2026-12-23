@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 from core import outcome
 from actions.display_manager import MonitorInfo, CapturedScreenshot, get_display_manager
 from actions.ui_tree_manager import UIElementNode, get_ui_tree_manager
-from actions.target_resolver import get_target_resolver, ResolvedTarget
+from actions.target_resolver import get_target_resolver
 from actions.action_verifier import get_action_verifier
 from actions.computer_use_engine import get_computer_use_engine
 from actions.browser_session import get_browser_session_manager
@@ -54,6 +54,7 @@ class TestDesktopAndBrowserQA(unittest.TestCase):
 
         with patch("actions.windows_uia.get_screen_metrics") as mock_metrics:
             mock_metrics.return_value = {
+                "monitors": [left_monitor, MonitorInfo(1, 0, 0, 1920, 1080, is_primary=True)],
                 "virtual_x": -1920,
                 "virtual_y": 0,
                 "virtual_w": 3840,
@@ -166,39 +167,10 @@ class TestDesktopAndBrowserQA(unittest.TestCase):
     # ── 8 & 9: UIA-based Clicking & Visual Fallback Clicking ─────────────────
     def test_uia_and_visual_fallback_clicking(self):
         """Test semantic UIA clicking with automatic visual grounding fallback."""
-        # Test UIA click
-        dummy_node = UIElementNode(
-            name="OKButton",
-            control_type="Button",
-            automation_id="ok_id",
-            class_name="Button",
-            bounding_rectangle={"left": 100, "top": 100, "right": 160, "bottom": 130, "width": 60, "height": 30},
-            is_enabled=True,
-            is_visible=True,
-            is_offscreen=False,
-            is_focused=False,
-            supported_patterns=["InvokePattern"],
-            raw_wrapper=MagicMock(),
-        )
-
-        with patch.object(self.target_resolver, "resolve_target") as mock_resolve:
-            mock_resolve.return_value = (
-                ResolvedTarget(
-                    target_name="OKButton",
-                    resolution_type="uia_pattern",
-                    desktop_x=130,
-                    desktop_y=115,
-                    bounding_box=dummy_node.bounding_rectangle,
-                    confidence=0.99,
-                    uia_node=dummy_node,
-                ),
-                "UIA Match",
-            )
-            with patch.object(self.ui_tree_manager, "invoke_control_pattern", return_value=(True, "Invoked")):
-                res = self.computer_engine.click_element(name="OKButton")
-                self.assertEqual(res.status, outcome.STATUS_DONE)
-                self.assertTrue(res.success)
-                self.assertTrue(res.verified)
+        result = outcome.ActionResult.done("click_element", data={"executed": (130, 115)})
+        with patch("actions.computer_use_engine.pointer", return_value=result) as pointer:
+            self.assertIs(self.computer_engine.click_element(name="OKButton"), result)
+            pointer.assert_called_once_with("click_element", {"name": "OKButton", "control_type": None})
 
     # ── 10: Action Verification ──────────────────────────────────────────────
     def test_action_verification(self):

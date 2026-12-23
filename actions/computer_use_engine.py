@@ -7,7 +7,7 @@ Provides the complete suite of desktop perception and deterministic execution to
   - inspect_active_window: Retrieves active window title, bounds, PID, and hierarchy.
   - inspect_ui_tree: Traverses accessible UIA control tree with pagination & filtering.
   - find_ui_element: Resolves target control using semantic UIA and visual grounding.
-  - click_element: High-reliability click (UIA pattern -> verified bounding box coordinate).
+  - click_element: Visible motion to a validated UIA or visual match.
   - click_coordinates: Direct coordinate click with multi-monitor bounds validation.
   - click_cursor_position: 'Click here' — clicks exact position of the mouse cursor.
   - double_click_element: Double-clicks an element or coordinate.
@@ -26,18 +26,20 @@ All methods return standard ActionResult objects satisfying the Result Contract.
 
 from __future__ import annotations
 
+import json
 import logging
 import platform
 import time
 from typing import List, Optional
 
-from core import outcome
+from actions import windows_uia
+from actions._pointer import POINTER_ACTIONS, pointer
 from actions.action_verifier import get_action_verifier
 from actions.display_manager import get_display_manager
 from actions.screen_observer import get_screen_observer
 from actions.target_resolver import get_target_resolver
 from actions.ui_tree_manager import get_ui_tree_manager
-from actions import windows_uia
+from core import outcome
 
 logger = logging.getLogger(__name__)
 _IS_WINDOWS = platform.system() == "Windows"
@@ -66,6 +68,8 @@ class ComputerUseEngine:
                 verified=True,
                 message=f"Captured desktop ({shot.width}x{shot.height}) across {len(self.display_manager.get_monitors())} monitors.",
                 data={
+                    "frame": shot.metadata(),
+                    "preview_frame": preview.metadata(),
                     "width": shot.width,
                     "height": shot.height,
                     "preview_width": preview.width,
@@ -81,8 +85,8 @@ class ComputerUseEngine:
                 action="capture_desktop",
                 success=False,
                 verified=False,
-                message=f"Desktop capture failed: {e}",
-                error=str(e),
+                message="Desktop capture failed.",
+                error=getattr(e, "code", "capture_failed"),
                 duration_ms=(time.monotonic() - t0) * 1000,
             )
 
@@ -191,118 +195,53 @@ class ComputerUseEngine:
         control_type: Optional[str] = None,
         x: Optional[int] = None,
         y: Optional[int] = None,
+        **options,
     ) -> outcome.ActionResult:
-        """Click an element using semantic UIA pattern when available, falling back to verified coordinates."""
-        t0 = time.monotonic()
-        if x is not None and y is not None:
-            return self.click_coordinates(x=x, y=y)
+        params = dict(name=name, control_type=control_type, **options)
+        if x is not None or y is not None:
+            params.update(x=x, y=y)
+        return pointer("click_element", params)
 
-        resolved, reason = self.target_resolver.resolve_target(name, control_type=control_type)
-        if not resolved:
-            return outcome.ActionResult(
-                status=outcome.STATUS_FAILED,
-                action="click_element",
-                success=False,
-                verified=False,
-                message=f"Target element '{name}' could not be resolved: {reason}",
-                error=reason,
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
+    def move(self, x: int, y: int, duration: float = 0.3, **options) -> outcome.ActionResult:
+        return pointer("move", dict(x=x, y=y, duration=duration, **options))
 
-        # Try semantic pattern if available
-        if resolved.uia_node and resolved.uia_node.supported_patterns:
-            ok, pat_msg = self.ui_tree_manager.invoke_control_pattern(resolved.uia_node)
-            if ok:
-                ver = self.verifier.verify_element_interaction(resolved.uia_node, action_type="click")
-                return outcome.ActionResult(
-                    status=outcome.STATUS_DONE,
-                    action="click_element",
-                    success=True,
-                    verified=ver.verified,
-                    message=f"Clicked '{resolved.target_name}' via pattern: {pat_msg}",
-                    data=resolved.to_dict(),
-                    duration_ms=(time.monotonic() - t0) * 1000,
-                )
+    def button_down(self, x: int, y: int, button: str = "left", **options) -> outcome.ActionResult:
+        return pointer("button_down", dict(x=x, y=y, button=button, **options))
 
-        # Coordinate click fallback
-        return self.click_coordinates(x=resolved.desktop_x, y=resolved.desktop_y)
+    def button_up(self, button: str = "left") -> outcome.ActionResult:
+        return pointer("button_up", dict(button=button))
 
-    def click_coordinates(self, x: int, y: int, clicks: int = 1, button: str = "left") -> outcome.ActionResult:
-        t0 = time.monotonic()
-        vx, vy, ok, reason = windows_uia.validate_coordinates(x, y)
-        if not ok:
-            return outcome.ActionResult(
-                status=outcome.STATUS_FAILED,
-                action="click_coordinates",
-                success=False,
-                verified=False,
-                message=f"Invalid coordinates ({x}, {y}): {reason}",
-                error=reason,
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
-
-        try:
-            import pyautogui
-
-            pyautogui.FAILSAFE = True
-            pyautogui.click(x=vx, y=vy, clicks=clicks, button=button)
-            time.sleep(0.2)
-            return outcome.ActionResult(
-                status=outcome.STATUS_DONE,
-                action="click_coordinates",
-                success=True,
-                verified=True,
-                message=f"Clicked at desktop coordinates ({vx}, {vy}) [button={button}, clicks={clicks}]",
-                data={"x": vx, "y": vy, "button": button, "clicks": clicks},
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
-        except Exception as e:
-            return outcome.ActionResult(
-                status=outcome.STATUS_FAILED,
-                action="click_coordinates",
-                success=False,
-                verified=False,
-                message=f"Mouse click failed: {e}",
-                error=str(e),
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
+    def click_coordinates(self, x: int, y: int, clicks: int = 1, button: str = "left", **options) -> outcome.ActionResult:
+        return pointer("click_coordinates", dict(x=x, y=y, clicks=clicks, button=button, **options))
 
     def click_cursor_position(self) -> outcome.ActionResult:
-        """Execute special 'Click here' command: resolves target under cursor and clicks."""
-        t0 = time.monotonic()
-        resolved = self.target_resolver.resolve_cursor_position()
-        res = self.click_coordinates(x=resolved.desktop_x, y=resolved.desktop_y)
-        res.action = "click_cursor_position"
-        res.message = f"Clicked at cursor location ({resolved.desktop_x}, {resolved.desktop_y}). {resolved.notes}"
-        return res
+        return pointer("click_cursor_position", {})
 
     def double_click_element(
         self, name: Optional[str] = None, x: Optional[int] = None, y: Optional[int] = None
     ) -> outcome.ActionResult:
-        if x is not None and y is not None:
-            return self.click_coordinates(x=x, y=y, clicks=2)
-        if name:
-            resolved, _ = self.target_resolver.resolve_target(name)
-            if resolved:
-                return self.click_coordinates(x=resolved.desktop_x, y=resolved.desktop_y, clicks=2)
-        cur_x, cur_y = self.display_manager.get_cursor_position()
-        return self.click_coordinates(x=cur_x, y=cur_y, clicks=2)
+        params = {"name": name}
+        if x is not None or y is not None:
+            params.update(x=x, y=y)
+        return pointer("double_click_element", params)
 
     def type_text(
         self, text: str, element_name: Optional[str] = None, press_enter: bool = False
     ) -> outcome.ActionResult:
         t0 = time.monotonic()
         target_node = None
-        if element_name:
-            resolved, _ = self.target_resolver.resolve_target(element_name, control_type="Edit")
-            if resolved:
-                self.click_coordinates(x=resolved.desktop_x, y=resolved.desktop_y)
-                time.sleep(0.2)
-                target_node = resolved.uia_node
-
         try:
+            if element_name:
+                clicked = self.click_element(name=element_name, control_type="Edit", uia_only=True)
+                if not clicked.is_success():
+                    return clicked
+                hit = windows_uia.find_element_at_point(*clicked.data["executed"])
+                target_node = self.ui_tree_manager.node_from_wrapper(hit["element"]) if hit else None
+                if not target_node or not target_node.is_focused or target_node.name != element_name:
+                    return outcome.ActionResult.failed("type_text", "target_changed", message="Editor lost focus.")
             import pyautogui
             import pyperclip
+
             from actions._text_utils import normalize_code_text
 
             clean_text = normalize_code_text(text) if ("\n" in text or "\r" in text or "```" in text) else text
@@ -373,60 +312,11 @@ class ComputerUseEngine:
                 duration_ms=(time.monotonic() - t0) * 1000,
             )
 
-    def scroll(self, direction: str = "down", amount: int = 300) -> outcome.ActionResult:
-        t0 = time.monotonic()
-        try:
-            import pyautogui
+    def scroll(self, direction: str = "down", amount: int = 3, **options) -> outcome.ActionResult:
+        return pointer("scroll", dict(direction=direction, amount=amount, **options))
 
-            clicks = -amount if direction.lower() == "down" else amount
-            pyautogui.scroll(clicks)
-            return outcome.ActionResult(
-                status=outcome.STATUS_DONE,
-                action="scroll",
-                success=True,
-                verified=True,
-                message=f"Scrolled {direction} by {amount} units.",
-                data={"direction": direction, "amount": amount},
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
-        except Exception as e:
-            return outcome.ActionResult(
-                status=outcome.STATUS_FAILED,
-                action="scroll",
-                success=False,
-                verified=False,
-                message=f"Scroll failed: {e}",
-                error=str(e),
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
-
-    def drag_and_drop(self, start_x: int, start_y: int, end_x: int, end_y: int) -> outcome.ActionResult:
-        t0 = time.monotonic()
-        try:
-            import pyautogui
-
-            pyautogui.moveTo(start_x, start_y)
-            time.sleep(0.1)
-            pyautogui.dragTo(end_x, end_y, duration=0.6, button="left")
-            return outcome.ActionResult(
-                status=outcome.STATUS_DONE,
-                action="drag_and_drop",
-                success=True,
-                verified=True,
-                message=f"Dragged from ({start_x}, {start_y}) to ({end_x}, {end_y}).",
-                data={"from": [start_x, start_y], "to": [end_x, end_y]},
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
-        except Exception as e:
-            return outcome.ActionResult(
-                status=outcome.STATUS_FAILED,
-                action="drag_and_drop",
-                success=False,
-                verified=False,
-                message=f"Drag and drop failed: {e}",
-                error=str(e),
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
+    def drag_and_drop(self, start_x: int, start_y: int, end_x: int, end_y: int, **options) -> outcome.ActionResult:
+        return pointer("drag_and_drop", dict(start_x=start_x, start_y=start_y, end_x=end_x, end_y=end_y, **options))
 
     def switch_window(self, title_or_app: str) -> outcome.ActionResult:
         t0 = time.monotonic()
@@ -482,7 +372,6 @@ class ComputerUseEngine:
         )
 
     def open_application(self, app_name: str, arguments: Optional[str] = None) -> outcome.ActionResult:
-        t0 = time.monotonic()
         from actions import open_app
 
         raw_res = open_app.open_app({"app_name": app_name, "args": arguments} if arguments else {"app_name": app_name})
@@ -534,17 +423,27 @@ def get_computer_use_engine() -> ComputerUseEngine:
 
 
 # Tool Handler Dispatch for action_loader auto-discovery
-def computer_use(parameters: dict, player=None, speak=None, **kwargs) -> str:
+def computer_use(
+    parameters: dict, player=None, speak=None, cancel_event=None, structured_result=False, **kwargs
+) -> str | outcome.ActionResult:
     """Unified handler for all computer use actions."""
-    engine = get_computer_use_engine()
     p = dict(parameters or {})
     p.update(kwargs)
 
     action = p.get("action", "").lower().strip()
     res: outcome.ActionResult
 
+    if action in POINTER_ACTIONS:
+        result = pointer(action, p, cancel_event)
+        return result if structured_result else result.message
+    engine = get_computer_use_engine()
     if action == "capture_desktop":
-        res = engine.capture_desktop(monitor_index=int(p.get("monitor_index", 0)))
+        res = engine.capture_desktop(monitor_index=p.get("monitor_index", 0))
+        if res.success:
+            res.message += " " + json.dumps(res.data)
+        else:
+            res.message = outcome.failed(action, "capture_failed")
+        return res if structured_result else res.message
     elif action == "inspect_screen":
         res = engine.inspect_screen(query=p.get("query"))
     elif action == "inspect_active_window":
@@ -561,28 +460,6 @@ def computer_use(parameters: dict, player=None, speak=None, **kwargs) -> str:
             control_type=p.get("control_type"),
             automation_id=p.get("automation_id"),
         )
-    elif action in ("click_element", "click"):
-        res = engine.click_element(
-            name=p.get("name") or p.get("target", ""),
-            control_type=p.get("control_type"),
-            x=p.get("x"),
-            y=p.get("y"),
-        )
-    elif action == "click_coordinates":
-        res = engine.click_coordinates(
-            x=int(p.get("x", 0)),
-            y=int(p.get("y", 0)),
-            clicks=int(p.get("clicks", 1)),
-            button=p.get("button", "left"),
-        )
-    elif action in ("click_cursor_position", "click_here"):
-        res = engine.click_cursor_position()
-    elif action == "double_click_element":
-        res = engine.double_click_element(
-            name=p.get("name"),
-            x=p.get("x"),
-            y=p.get("y"),
-        )
     elif action == "type_text":
         res = engine.type_text(
             text=p.get("text", ""),
@@ -593,18 +470,6 @@ def computer_use(parameters: dict, player=None, speak=None, **kwargs) -> str:
         res = engine.press_key(
             key=p.get("key", "enter"),
             modifiers=p.get("modifiers"),
-        )
-    elif action == "scroll":
-        res = engine.scroll(
-            direction=p.get("direction", "down"),
-            amount=int(p.get("amount", 300)),
-        )
-    elif action == "drag_and_drop":
-        res = engine.drag_and_drop(
-            start_x=int(p.get("start_x", 0)),
-            start_y=int(p.get("start_y", 0)),
-            end_x=int(p.get("end_x", 0)),
-            end_y=int(p.get("end_y", 0)),
         )
     elif action == "switch_window":
         res = engine.switch_window(title_or_app=p.get("title") or p.get("app_name", ""))
@@ -640,7 +505,7 @@ TOOL = {
         "Capabilities: capture_desktop, inspect_screen, inspect_active_window, inspect_ui_tree, "
         "find_ui_element, click_element (by accessible name or description), click_coordinates, "
         "click_cursor_position ('Click here' command), double_click_element, type_text, press_key, "
-        "scroll, drag_and_drop, switch_window, minimize_window, maximize_window, close_window, "
+        "move (hover only, use description alone for fresh visual lookup), button_down, button_up, scroll, drag_and_drop, switch_window, minimize_window, maximize_window, close_window, "
         "and open_application. Automatically uses Windows UI Automation first and falls back to visual grounding."
     ),
     "brief": "Full Windows desktop perception, mouse, keyboard, and application control.",
@@ -653,7 +518,7 @@ TOOL = {
                     "The action to execute: 'capture_desktop', 'inspect_screen', 'inspect_active_window', "
                     "'inspect_ui_tree', 'find_ui_element', 'click_element', 'click_coordinates', "
                     "'click_cursor_position', 'double_click_element', 'type_text', 'press_key', "
-                    "'scroll', 'drag_and_drop', 'switch_window', 'minimize_window', 'maximize_window', "
+                    "'move', 'button_down', 'button_up', 'cancel_pointer', 'scroll', 'drag', 'drag_and_drop', 'click', 'screen_click', 'double_click', 'right_click', 'switch_window', 'minimize_window', 'maximize_window', "
                     "'close_window', 'open_application'."
                 ),
             },
@@ -661,17 +526,38 @@ TOOL = {
                 "type": "STRING",
                 "description": "Name or visual label of the UI control to find or click.",
             },
+            "description": {"type": "STRING", "description": "For move, describe the target without x, y or frame_id to locate it afresh."},
             "text": {
                 "type": "STRING",
                 "description": "Text to type into focused or targeted control.",
             },
+            "coordinate_space": {"type": "STRING", "description": "desktop (physical pixels) or image (requires frame_id)."},
+            "uia_only": {"type": "BOOLEAN", "description": "Require UI Automation for a named target, disabling visual fallback."},
+            "frame_id": {"type": "STRING", "description": "Exact screenshot or preview ID for image pixels. Never reuse after a new capture."},
+            "display_id": {"type": "INTEGER", "description": "Optional frame display check, 0 for virtual desktop."},
+            "duration": {"type": "NUMBER", "description": "Motion seconds 0.05 to 5, default 0.3 or 0.5 for drag."},
+            "exact": {"type": "BOOLEAN", "description": "Keep exact x,y even with a label. Use for canvases and fine selection."},
+            "button": {"type": "STRING", "description": "left, right or middle"},
+            "clicks": {"type": "INTEGER", "description": "1 or 2"},
+            "x1": {"type": "INTEGER", "description": "Drag start X"},
+            "y1": {"type": "INTEGER", "description": "Drag start Y"},
+            "x2": {"type": "INTEGER", "description": "Drag end X"},
+            "y2": {"type": "INTEGER", "description": "Drag end Y"},
+            "control_type": {"type": "STRING", "description": "UIA control type"},
+            "automation_id": {"type": "STRING", "description": "Exact UIA ID with name"},
+            "monitor_index": {"type": "INTEGER", "description": "Display to capture, 0 for all monitors."},
+            "start_x": {"type":"INTEGER", "description":"Alias for x1"},
+            "start_y": {"type":"INTEGER", "description":"Alias for y1"},
+            "end_x": {"type":"INTEGER", "description":"Alias for x2"},
+            "end_y": {"type":"INTEGER", "description":"Alias for y2"},
+            "amount": {"type":"INTEGER", "description":"Wheel notches, default 3"},
             "x": {
                 "type": "INTEGER",
-                "description": "Desktop physical X coordinate.",
+                "description": "Desktop physical X or image pixel with frame_id.",
             },
             "y": {
                 "type": "INTEGER",
-                "description": "Desktop physical Y coordinate.",
+                "description": "Desktop physical Y or image pixel with frame_id.",
             },
             "key": {
                 "type": "STRING",
@@ -698,19 +584,8 @@ TOOL = {
 
 
 def _visual_grounding_click(target: str):
-    try:
-        from actions import target_resolver
-
-        tr = target_resolver.get_target_resolver()
-        res_target, _ = tr.resolve_target(target, prefer_visual=True)
-        if res_target:
-            eng = get_computer_use_engine()
-            click_res = eng.click_coordinates(res_target.desktop_x, res_target.desktop_y)
-            if click_res.success:
-                return (res_target.desktop_x, res_target.desktop_y)
-    except Exception:
-        pass
-    return None
+    result = pointer("screen_click", {"name": target})
+    return result.data.get("executed") if result.is_success() else None
 
 
 try:

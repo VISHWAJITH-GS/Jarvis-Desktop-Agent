@@ -27,13 +27,14 @@ def _register_runtime_hooks() -> None:
     if _HOOKS_REGISTERED:
         return
     _HOOKS_REGISTERED = True
-    from actions.screen_processor import _capture_screen, set_screen_glow_callback
+    from actions.screen_processor import _capture_screen, _capture_screen_frame, set_screen_glow_callback
     from actions.system_monitor import SystemMonitor, get_system_status
     from actions.proactive import ProactiveEngine
     from actions.background_monitor import add_monitor, remove_monitor, list_monitors, check_all as monitor_check_all
     from actions.web_search import _news as _fetch_news_sync
 
     platform_hooks.register_hook("capture_screen", _capture_screen)
+    platform_hooks.register_hook("capture_screen_frame", _capture_screen_frame)
     platform_hooks.register_hook("set_screen_glow_callback", set_screen_glow_callback)
     platform_hooks.register_hook("get_system_status", get_system_status)
     platform_hooks.register_hook("SystemMonitor", SystemMonitor)
@@ -76,6 +77,7 @@ def main():
     jarvis_holder: dict[str, object] = {"instance": None}
 
     def _shutdown_jarvis() -> None:
+        platform_hooks.call_hook("cancel_pointer")
         ui._is_closed = True
         j = jarvis_holder.get("instance")
         if j is not None:

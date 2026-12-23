@@ -120,126 +120,42 @@ def get_desktop() -> Any:
 #  Screen Metrics & Coordinate Scaling Validation
 # ─────────────────────────────────────────────────────────────────────────────
 def get_screen_metrics() -> dict:
-    """
-    Retrieve display metrics: virtual desktop bounds, primary bounds,
-    and display scaling percentage.
-    """
-    if not _IS_WINDOWS:
-        return {
-            "virtual_x": 0,
-            "virtual_y": 0,
-            "virtual_w": 1920,
-            "virtual_h": 1080,
-            "scale_factor": 1.0,
-            "pyautogui_w": 1920,
-            "pyautogui_h": 1080,
-        }
+    """Return real physical metrics, or an explicit unavailable result."""
+    from actions.display_manager import get_display_manager
 
     try:
-        import ctypes
-
-        user32 = ctypes.windll.user32
-        gdi32 = ctypes.windll.gdi32
-
-        # Virtual screen encompasses all monitors
-        vx = user32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
-        vy = user32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
-        vw = user32.GetSystemMetrics(78)  # SM_CXVIRTUALSCREEN
-        vh = user32.GetSystemMetrics(79)  # SM_CYVIRTUALSCREEN
-
-        # Primary physical desktop resolution
-        hdc = user32.GetDC(0)
-        try:
-            phys_w = gdi32.GetDeviceCaps(hdc, 118)  # DESKTOPHORZRES
-            phys_h = gdi32.GetDeviceCaps(hdc, 117)  # DESKTOPVERTRES
-        finally:
-            user32.ReleaseDC(0, hdc)
-
-        # Scale factor
-        try:
-            percent = ctypes.windll.shcore.GetScaleFactorForDevice(0) or 100
-        except Exception:
-            percent = 100
-        scale_factor = percent / 100.0
-
-        # PyAutoGUI coordinate space
-        pg_w, pg_h = (vw, vh)
-        if _PYAUTOGUI:
-            try:
-                pg_w, pg_h = pyautogui.size()
-            except Exception:
-                pass
-
-        return {
-            "virtual_x": vx,
-            "virtual_y": vy,
-            "virtual_w": vw or 1920,
-            "virtual_h": vh or 1080,
-            "phys_w": phys_w or vw or 1920,
-            "phys_h": phys_h or vh or 1080,
-            "scale_factor": scale_factor,
-            "pyautogui_w": pg_w,
-            "pyautogui_h": pg_h,
-        }
-    except Exception as e:
-        logger.debug(f"[WindowsUIA] ⚠️ Error getting screen metrics: {e}")
-        return {
-            "virtual_x": 0,
-            "virtual_y": 0,
-            "virtual_w": 1920,
-            "virtual_h": 1080,
-            "scale_factor": 1.0,
-            "pyautogui_w": 1920,
-            "pyautogui_h": 1080,
-        }
+        dm = get_display_manager()
+        monitors = dm.get_monitors()
+        bounds = dm.get_virtual_bounds(monitors)
+        primary = next(m for m in monitors if m.is_primary)
+        return dict(
+            virtual_x=bounds["left"], virtual_y=bounds["top"],
+            virtual_w=bounds["width"], virtual_h=bounds["height"],
+            phys_w=primary.width, phys_h=primary.height,
+            pyautogui_w=primary.width, pyautogui_h=primary.height,
+            scale_factor=primary.scale_factor, monitors=monitors,
+        )
+    except Exception:
+        return {"error": "metrics_unavailable"}
 
 
 def validate_coordinates(
-    x: int,
-    y: int,
-    bounding_box: Optional[dict] = None,
+    x: int, y: int, bounding_box: Optional[dict] = None,
 ) -> Tuple[int, int, bool, str]:
-    """
-    Validate that coordinates (x, y) are within physical/virtual screen bounds
-    and, if provided, inside the element's bounding rectangle.
+    from actions.display_manager import DisplayError, display_at, rectangle
 
-    Returns:
-      (adjusted_x, adjusted_y, is_valid, reason)
-    """
-    metrics = get_screen_metrics()
-    vx = metrics["virtual_x"]
-    vy = metrics["virtual_y"]
-    vw = metrics["virtual_w"]
-    vh = metrics["virtual_h"]
-
-    # Basic multi-monitor desktop bounds check
-    if not (vx <= x < vx + vw and vy <= y < vy + vh):
-        return (
-            x,
-            y,
-            False,
-            (f"Coordinates ({x}, {y}) lie outside virtual screen bounds [{vx}, {vy}, {vx + vw}, {vy + vh}]."),
-        )
-
-    # Check bounding box if provided
-    if bounding_box:
-        box_l = bounding_box.get("left", vx)
-        box_t = bounding_box.get("top", vy)
-        box_r = bounding_box.get("right", vx + vw)
-        box_b = bounding_box.get("bottom", vy + vh)
-
-        if not (box_l <= x <= box_r and box_t <= y <= box_b):
-            return (
-                x,
-                y,
-                False,
-                (
-                    f"Coordinates ({x}, {y}) lie outside element bounding box "
-                    f"[left={box_l}, top={box_t}, right={box_r}, bottom={box_b}]."
-                ),
-            )
-
-    return x, y, True, "valid"
+    try:
+        display_at(get_screen_metrics().get("monitors"), x, y)
+        if bounding_box is not None:
+            left, top, right, bottom = rectangle(bounding_box)
+            if not (left <= x < right and top <= y < bottom):
+                return x, y, False, "Coordinates outside element bounding box"
+        return x, y, True, "valid"
+    except DisplayError as exc:
+        reason = "Coordinates outside virtual screen or in monitor gap" if exc.code == "out_of_bounds" else exc.code
+        return x, y, False, reason
+    except Exception:
+        return x, y, False, "metrics_unavailable"
 
 
 def find_element_at_point(x: int, y: int) -> Optional[dict]:
@@ -382,7 +298,12 @@ def _collect_element_info(elem: Any, depth: int = 0) -> Optional[dict]:
         except Exception:
             pass
 
+        try:
+            runtime_id = tuple(info.runtime_id)
+        except Exception:
+            runtime_id = None
         return {
+            "runtime_id": runtime_id,
             "name": name,
             "control_type": control_type,
             "automation_id": automation_id,
@@ -609,8 +530,8 @@ def find_elements(
 
         _search(target_wrapper, 1)
 
-        # Prioritize exact name matches
-        candidates = exact_matches or case_insensitive_matches or partial_matches
+        # A strict lookup must never promote a substring to an identity match.
+        candidates = exact_matches or case_insensitive_matches or ([] if exact else partial_matches)
 
         if not candidates:
             return {
@@ -661,6 +582,31 @@ def find_elements(
         return {"status": "failed", "reason": f"Find element failed: {e}"}
 
 
+def find_named_button(label: str) -> dict:
+    """Search nested controls in the foreground window without a Python tree walk."""
+    try:
+        window = get_active_window().get("wrapper")
+        if window is None:
+            return {"status": "failed"}
+        matches = []
+        for child in window.descendants(control_type="Button"):
+            name = (child.window_text() or child.element_info.name or "").strip()
+            if name.casefold() != label.casefold():
+                continue
+            info = _collect_element_info(child)
+            if not info:
+                return {"status": "failed"}
+            if info.get("visible"):
+                matches.append(info)
+        if len(matches) > 1:
+            return {"status": "ambiguous"}
+        if matches:
+            return {"status": "success", "match": matches[0]}
+    except Exception:
+        logger.debug("Foreground button enumeration unavailable")
+    return {"status": "failed"}
+
+
 def find_element(
     name: str,
     control_type: Optional[str] = None,
@@ -683,6 +629,21 @@ def find_element(
 # ─────────────────────────────────────────────────────────────────────────────
 #  D. CLICK ELEMENT
 # ─────────────────────────────────────────────────────────────────────────────
+def _physical_click(elem, x, y, clicks):
+    from actions._pointer import _identity, pointer
+
+    info = _collect_element_info(elem)
+    if not info or not info["name"]:
+        return {"status": "failed", "reason": "Missing UIA identity"}
+    result = pointer("click", {
+        "x": x, "y": y, "clicks": clicks, "name": info["name"],
+        "automation_id": info["automation_id"], "control_type": info["control_type"],
+        "_uia_identity": _identity(info, (x, y)),
+    })
+    return dict(status=result.status, reason=result.message, method="PhysicalMouseClick",
+                coordinates=result.data.get("executed"), element=info, verified=result.verified)
+
+
 def click_element(
     element_or_name: Union[Any, str] = None,
     control_type: Optional[str] = None,
@@ -840,14 +801,7 @@ def click_element(
                 return {"status": "failed", "reason": f"Bounding box validation failed: {reason}"}
 
             if _PYAUTOGUI:
-                pyautogui.click(adj_x, adj_y)
-                return {
-                    "status": "done",
-                    "method": "PhysicalMouseClick",
-                    "coordinates": (adj_x, adj_y),
-                    "element": elem_info or _collect_element_info(elem),
-                    "verified": True,
-                }
+                return _physical_click(elem, adj_x, adj_y, clicks=1)
         except Exception as e:
             return {"status": "failed", "reason": f"Physical click fallback failed: {e}"}
 
@@ -1000,14 +954,11 @@ def scroll(
             except (NoPatternInterfaceError, Exception):
                 pass
 
-        # Fallback to PyAutoGUI
         if _PYAUTOGUI:
-            clicks = amount if direction in ("up", "right") else -amount
-            if direction in ("up", "down"):
-                pyautogui.scroll(clicks * 100)
-            else:
-                pyautogui.hscroll(clicks * 100)
-            return {"status": "done", "method": "PyAutoGUI.scroll", "direction": direction}
+            from actions._pointer import pointer
+
+            result = pointer("scroll", dict(direction=direction, amount=amount))
+            return dict(status=result.status, method="wheel", direction=direction, reason=result.message)
 
         return {"status": "failed", "reason": "No scroll provider available."}
     except Exception as e:
@@ -1437,8 +1388,7 @@ def open_file_explorer_item(
                     cx, cy, {"left": r.left, "top": r.top, "right": r.right, "bottom": r.bottom}
                 )
                 if valid and _PYAUTOGUI:
-                    pyautogui.doubleClick(adj_x, adj_y)
-                    opened = True
+                    opened = _physical_click(elem, adj_x, adj_y, clicks=2)["status"] == "done"
                     method_used = "VerifiedDoubleClick"
         except Exception as e:
             logger.debug(f"[WindowsUIA] double click fallback failed: {e}")
@@ -1839,7 +1789,7 @@ def windows_uia(
 
         if action in ("scroll", "scroll_window"):
             direction = params.get("direction", "down")
-            amount = int(params.get("amount", 3))
+            amount = params.get("amount", 3)
             res = scroll(direction=direction, amount=amount)
             if res.get("status") == "done":
                 return outcome.done("scroll", direction=direction, amount=amount)

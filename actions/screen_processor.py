@@ -8,62 +8,10 @@ main Gemini Live session. All webcam/camera access has been removed.
 
 from __future__ import annotations
 
-import io
 import json
-import sys
-from pathlib import Path
 
-try:
-    import mss
-    import mss.tools
+from actions.display_manager import get_display_manager
 
-    _MSS = True
-except ImportError:
-    _MSS = False
-
-try:
-    import PIL.Image
-
-    _PIL = True
-except ImportError:
-    _PIL = False
-
-
-def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
-
-
-_BASE = _base_dir()
-_CONFIG_PATH = _BASE / "config" / "api_keys.json"
-
-
-def _load_config() -> dict:
-    try:
-        return json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-
-
-_IMG_MAX_W = 1280
-_IMG_MAX_H = 720
-_JPEG_Q = 82
-
-
-def _compress(img_bytes: bytes, source_format: str = "PNG") -> tuple[bytes, str]:
-    if not _PIL:
-        return img_bytes, f"image/{source_format.lower()}"
-
-    try:
-        img = PIL.Image.open(io.BytesIO(img_bytes)).convert("RGB")
-        img.thumbnail((_IMG_MAX_W, _IMG_MAX_H), PIL.Image.BILINEAR)
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=_JPEG_Q, optimize=False)
-        return buf.getvalue(), "image/jpeg"
-    except Exception as e:
-        print(f"[Vision] ⚠️  Image compress failed: {e}")
-        return img_bytes, f"image/{source_format.lower()}"
 
 
 _glow_notifier = None
@@ -84,31 +32,27 @@ def trigger_screen_glow(duration_ms: int = 2500) -> None:
             print(f"[Vision] ⚠️ Screen glow notify error: {e}")
 
 
-def _capture_screen() -> tuple[bytes, str]:
-    """Capture the primary display as a compressed JPEG image."""
-    if not _MSS:
-        raise RuntimeError("mss is not installed. Run: pip install mss")
-
-    # Notify UI that screen is being observed / captured
+def _capture_screen_frame():
+    """Keep the exact preview ID with the bytes going to the live session."""
     trigger_screen_glow(2500)
+    dm = get_display_manager()
+    primary = next(m.index for m in dm.get_monitors() if m.is_primary)
+    preview = dm.generate_preview(dm.capture_screenshot(primary))
+    return preview.image_bytes, "image/jpeg", preview.metadata()
 
-    with mss.mss() as sct:
-        monitors = sct.monitors  # [0] = all combined, [1..n] = real screens
-        target = monitors[1] if len(monitors) > 1 else monitors[0]
-        shot = sct.grab(target)
-        png = mss.tools.to_png(shot.rgb, shot.size)
 
-    return _compress(png, "PNG")
+def _capture_screen() -> tuple[bytes, str]:
+    return _capture_screen_frame()[:2]
 
 
 def screen_process(parameters: dict, player=None) -> str:
     """Action handler for screen_process: captures display and triggers glow."""
     text = (parameters or {}).get("text", "What do you see on my screen?")
     try:
-        img_bytes, mime_type = _capture_screen()
+        img_bytes, mime_type, frame = _capture_screen_frame()
         return (
             f"[VISION_ACTIVE] Captured screen ({len(img_bytes)} bytes, {mime_type}) for query: '{text}'. "
-            "Visual observation attached."
+            f"Visual observation attached. Frame {json.dumps(frame)}"
         )
     except Exception as e:
         return f"Failed to capture screen: {e}"

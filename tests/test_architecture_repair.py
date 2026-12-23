@@ -12,7 +12,7 @@ import unittest
 
 from core.action_loader import discover_actions
 from actions import computer_control, windows_uia, browser_control, spotify_control, video_player
-from core import outcome, llm_client
+from core import outcome
 
 
 class ArchitectureRepairTestCase(unittest.TestCase):
@@ -60,6 +60,8 @@ class ArchitectureRepairTestCase(unittest.TestCase):
 
     def test_no_local_llm_running(self):
         """Verify that local LLM inference is disabled and raises descriptive error if invoked."""
+        from core import llm_client
+
         self.assertFalse(llm_client.ensure_ollama_running())
         with self.assertRaises(RuntimeError) as ctx:
             llm_client.chat("test")

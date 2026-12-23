@@ -43,6 +43,10 @@ class ToolDispatcher:
             live.voice_state.begin_command()
         try:
             return await self.execute_tool_inner(live, fc)
+        except asyncio.CancelledError:
+            if fc.name in ("computer_control", "computer_use", "takeover_desktop", "windows_uia"):
+                platform_hooks.call_hook("cancel_pointer")
+            raise
         finally:
             if hasattr(live, "voice_state"):
                 live.voice_state.end_command()
@@ -53,7 +57,9 @@ class ToolDispatcher:
         args = dict(fc.args or {})
 
         _ts_now = time.strftime("%I:%M:%S %p")
-        print(f"[{_ts_now}] [JARVIS] 🔧 {name}  {args}")
+        desktop = name in ("computer_control", "computer_use", "windows_uia", "screen_process", "takeover_desktop")
+        log_args = "[desktop]" if desktop else str(args)[:50]
+        print(f"[{_ts_now}] [JARVIS] 🔧 {name}  {log_args}")
         _t_tool = time.monotonic()
         if live.ui:
             live.ui.set_state("THINKING")
@@ -166,11 +172,17 @@ class ToolDispatcher:
                     if live.ui and hasattr(live.ui, "show_screen_glow"):
                         live.ui.show_screen_glow(2500)
 
-                    cap_fn = platform_hooks.get_hook("capture_screen")
-                    if cap_fn:
-                        img_b, mime_t = await loop.run_in_executor(None, cap_fn)
-                    else:
-                        img_b, mime_t = b"", "image/jpeg"
+                    cap_fn = platform_hooks.get_hook("capture_screen_frame") or platform_hooks.get_hook("capture_screen")
+                    try:
+                        if not cap_fn:
+                            raise RuntimeError("Screen capture unavailable")
+                        img_b, mime_t, *metadata = await loop.run_in_executor(None, cap_fn)
+                        if metadata:
+                            import json
+                            user_text += "\nImage pixels require this frame_id. Frame " + json.dumps(metadata[0])
+                    except Exception:
+                        live._vision_busy = False
+                        raise
                     print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
                     live._pending_vision = (img_b, mime_t, user_text, "screen")
                     result = (
@@ -419,13 +431,13 @@ class ToolDispatcher:
                 from core.telemetry_service import get_event_bus
                 _dur_ms = (time.monotonic() - _t_tool) * 1000
                 get_event_bus().emit_event("FAULT", f"tool {name} · failed", level="error")
-                get_event_bus().emit_action(label=f"{name}: {str(args)[:50]}", category="TO", duration_ms=_dur_ms, success=False)
+                get_event_bus().emit_action(label=f"{name}: {log_args}", category="TO", duration_ms=_dur_ms, success=False)
                 get_event_bus().emit_error(f"Tool '{name}' failed: {e}")
             except Exception:
                 pass
 
         _dur_ms = (time.monotonic() - _t_tool) * 1000
-        _failed = str(result).startswith(f"Tool '{name}' failed")
+        _failed = str(result).startswith((f"Tool '{name}' failed", "status=failed", "status=unverified", "status=blocked"))
         if not _failed:
             try:
                 from core.telemetry_service import get_event_bus
@@ -437,7 +449,7 @@ class ToolDispatcher:
                     _cat = "ME"
                 elif any(k in name for k in ("system", "brightness", "volume")):
                     _cat = "SY"
-                get_event_bus().emit_action(label=f"{name}: {str(args)[:50]}", category=_cat, duration_ms=_dur_ms, success=True)
+                get_event_bus().emit_action(label=f"{name}: {log_args}", category=_cat, duration_ms=_dur_ms, success=True)
             except Exception:
                 pass
         try:
@@ -465,7 +477,7 @@ class ToolDispatcher:
         _restore_listening()
 
         _ts_done = time.strftime("%I:%M:%S %p")
-        print(f"[{_ts_done}] [JARVIS] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) → {str(result)[:80]}")
+        print(f"[{_ts_done}] [JARVIS] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) → {'[desktop]' if desktop else str(result)[:80]}")
         if "[CONFIRMATION_PENDING]" in str(result) and getattr(live, "ui", None):
             try:
                 _clean_conf = str(result).replace("[CONFIRMATION_PENDING]", "").strip()

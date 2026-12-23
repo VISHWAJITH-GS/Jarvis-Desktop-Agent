@@ -775,6 +775,9 @@ class LiveVoiceMixin:
 
     def interrupt(self) -> None:
         """Stop JARVIS mid-speech: drain queued audio and open mic immediately."""
+        from core import platform_hooks
+
+        platform_hooks.call_hook("cancel_pointer")
         with self._interrupt_lock:
             if self._in_interrupt:
                 return
@@ -875,6 +878,9 @@ class LiveVoiceMixin:
         globally active even when JARVIS is asleep. Repeated presses while
         already in LISTENING keep it in LISTENING and never mute or sleep.
         """
+        from core import platform_hooks
+
+        platform_hooks.call_hook("cancel_pointer")
         prev_state = self.voice_state.state
         was_speaking = bool(self._is_speaking or self.voice_state.is_speaking or self.voice_state.is_processing)
         if was_speaking:

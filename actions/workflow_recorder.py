@@ -154,12 +154,14 @@ def macro_play(name: str, speed: float = 1.0, player: Any = None) -> str:
         if stype in ("click", "mouse_click"):
             x = s.get("x")
             y = s.get("y")
-            clicks = int(s.get("clicks", 1))
-            button = str(s.get("button", "left"))
-            if x is not None and y is not None:
-                pyautogui.click(int(x), int(y), clicks=clicks, button=button)
-            else:
-                pyautogui.click(clicks=clicks, button=button)
+            from actions._pointer import pointer
+
+            params = dict(button=s.get("button", "left"), clicks=s.get("clicks", 1))
+            if x is not None or y is not None:
+                params.update(x=x, y=y)
+            result = pointer("click" if "x" in params else "click_here", params)
+            if not result.is_success():
+                return result.message
             executed += 1
 
         elif stype in ("type", "text"):

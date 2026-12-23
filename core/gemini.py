@@ -412,32 +412,11 @@ def _live_model() -> str:
 
 
 def _to_live_parts(contents) -> list:
-    """REST `contents` -> Live `parts`. Accepts a bare string, a list of
-    strings, and the SDK's Part objects (which is how every image is passed
-    here), because those are the three shapes the call sites actually use."""
-    import base64
-
-    items = contents if isinstance(contents, (list, tuple)) else [contents]
-    parts: list[dict[str, Any]] = []
-    for item in items:
-        if isinstance(item, str):
-            parts.append({"text": item})
-            continue
-        blob = getattr(item, "inline_data", None)
-        if blob is not None:
-            data = getattr(blob, "data", None)
-            mime = getattr(blob, "mime_type", None) or "application/octet-stream"
-            if isinstance(data, bytes):
-                data = base64.b64encode(data).decode("ascii")
-            parts.append({"inline_data": {"mime_type": mime, "data": data}})
-            continue
-        txt = getattr(item, "text", None)
-        if txt:
-            parts.append({"text": txt})
-            continue
-        if isinstance(item, dict):
-            parts.append(item)
-    return parts
+    """Keep binary screenshots as SDK parts until the Live transport encodes them."""
+    normalized = _normalize_genai_contents(contents)
+    if isinstance(normalized, str):
+        return [{"text": normalized}]
+    return [{"text": item} if isinstance(item, str) else item for item in normalized]
 
 
 def _carries_recording(contents) -> bool:
@@ -532,7 +511,8 @@ async def _live_turn(parts: list, system: str, key: str, timeout_s: float, clien
     cm = cl.aio.live.connect(model=_live_model(), config=gtypes.LiveConnectConfig(**kwargs))
     session = await asyncio.wait_for(cm.__aenter__(), 30)
     try:
-        await session.send_client_content(turns={"role": "user", "parts": parts}, turn_complete=True)
+        turn = gtypes.Content(role="user", parts=parts)
+        await session.send_client_content(turns=turn, turn_complete=True)
         chunks: list[str] = []
 
         async def drain():

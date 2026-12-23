@@ -72,7 +72,8 @@ class GeminiVisionClient:
     def inspect_screen(self, image_bytes: bytes, prompt: str) -> str:
         """Send screen capture and prompt to Gemini vision model."""
         try:
-            res = _gemini.text(prompt, tier=_gemini.SMART, images=[image_bytes])
+            mime = "image/png" if image_bytes.startswith(b"\x89PNG") else "image/jpeg"
+            res = _gemini.text([{"data": image_bytes, "mime_type": mime}, prompt], tier=_gemini.SMART)
             return res.strip() if res else "[Vision: No response received]"
         except Exception as e:
             return f"[Vision Error: {e}]"
@@ -103,6 +104,9 @@ class AgentOrchestrator:
         """Immediately abort any running autonomous task."""
         with self._lock:
             self._emergency_stop = True
+        from core import platform_hooks
+
+        platform_hooks.call_hook("cancel_pointer")
         self.log("🛑 EMERGENCY STOP TRIGGERED. Halting all ongoing automation.")
 
     def reset_emergency_stop(self) -> None:
@@ -154,8 +158,8 @@ class AgentOrchestrator:
             return {
                 "window_title": title,
                 "process_name": "",
-                "cursor": (0, 0),
-                "monitors": 1,
+                "cursor": None,
+                "monitors": None,
                 "browser_url": "",
                 "elements": [],
                 "summary": f"Active window: {title}",
@@ -248,13 +252,8 @@ Return ONLY a valid JSON array of step objects:
                         "parameters": {"app_name": app},
                     }
                 )
-        return steps or [
-            {
-                "thought": "Execute task directly",
-                "action": "computer_use",
-                "parameters": {"action": "click_element", "name": goal},
-            }
-        ]
+        # A planner outage must never turn a hover or drag request into a click.
+        return steps
 
     # ── ACT & VERIFY VIA UNIFIED ACTION REGISTRY ─────────────────────────────
     def execute_step(
@@ -287,7 +286,7 @@ Return ONLY a valid JSON array of step objects:
                     self.log(f"⚠️ {err_msg}")
                     return False, err_msg
 
-        self.log(f"Executing: {thought or action} [{action}]")
+        self.log(f"Executing [{action}]")
         _ctx = {"player": self.player, "speak": self.speak_fn, "response": None, "session_memory": None}
 
         t0 = time.monotonic()
@@ -302,10 +301,8 @@ Return ONLY a valid JSON array of step objects:
                 if confirm.ConfirmationManager.has_active_pending() and (
                     any(w in target_str for w in ("confirm", "shield-exclamation"))
                 ):
-                    return outcome.failed(
-                        action,
-                        "Synthetic click on confirmation dialog is blocked for security. "
-                        "The user must click physically or speak confirmation.",
+                    return False, outcome.failed(
+                        action, "Synthetic click on confirmation dialog is blocked.", retry=False
                     )
             except Exception:
                 pass
@@ -314,6 +311,10 @@ Return ONLY a valid JSON array of step objects:
             # Prefer registry execution
             if self.registry.has(action):
                 act_res = self.registry.execute(action, params, _ctx)
+            elif action in ("move", "click", "click_here", "click_cursor_position", "click_coordinates",
+                             "click_element", "double_click", "right_click", "button_down", "button_up",
+                             "drag", "drag_and_drop", "scroll", "screen_click", "cancel_pointer") and self.registry.has("computer_use"):
+                act_res = self.registry.execute("computer_use", {**params, "action": action}, _ctx)
             elif action == "uia_open":
                 name = params.get("name", "")
                 from core import platform_hooks
@@ -394,7 +395,7 @@ Return ONLY a valid JSON array of step objects:
     def run_autonomous_task(self, goal: str, max_steps: int = 10) -> str:
         """Executes an autonomous Observe-Understand-Plan-Resolve-Act-Wait-Reobserve-Verify loop."""
         self.reset_emergency_stop()
-        self.log(f"Starting autonomous task: '{goal}'")
+        self.log("Starting autonomous desktop task")
 
         # Step 1: Initial Observation
         observation = self.observe_screen()
@@ -415,11 +416,17 @@ Return ONLY a valid JSON array of step objects:
                 break
 
             current = plan[step_idx]
-            thought = current.get("thought", "")
             action = current.get("action", "")
 
             # Step 3, 4, 5: Act, Wait
             ok, result_msg = self.execute_step(current, previous_results=step_results)
+
+            if self.is_stopped():
+                return outcome.failed("takeover_desktop", "Emergency stop triggered", retry=False)
+            if not ok and "retry=false" in result_msg:
+                # Preserve the structured failure for the outer registry too.
+                self.log(f"Step {step_idx + 1} ({action}) stopped.")
+                return result_msg.removeprefix("[UNVERIFIED] ")
 
             # Step 6, 7: Re-observe & verify
             time.sleep(0.3)
@@ -440,7 +447,7 @@ Return ONLY a valid JSON array of step objects:
                 self.log(f"Step {step_idx + 1} failed: {result_msg}. Attempting bounded recovery...")
                 recovered = False
 
-                if action in ("click_element", "uia_click", "click"):
+                if action in ("click_element", "uia_click", "click") and "not found via UIA" in result_msg:
                     params = current.get("parameters", {})
                     target = params.get("target") or params.get("name") or ""
                     # Attempt visual grounding fallback click

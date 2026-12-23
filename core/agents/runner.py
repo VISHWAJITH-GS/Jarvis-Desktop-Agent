@@ -111,6 +111,7 @@ def dispatch_allowed_tool(
     allowed_tools: tuple[str, ...] | set[str] | list[str],
     action_registry: Any = None,
     plugin_registry: Any = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> ActionResult:
     """Dispatch a tool through ActionRegistry/PluginRegistry with strict allowlist enforcement."""
     tool_name = str(tool or "").strip()
@@ -124,7 +125,10 @@ def dispatch_allowed_tool(
 
             reg = get_default_registry()
         if reg is not None and hasattr(reg, "has_action") and reg.has_action(tool_name):
-            raw = reg.execute(tool_name, args or {})
+            if tool_name in ("computer_control", "computer_use"):
+                raw = reg.execute(tool_name, args or {}, {"cancel_event": cancel_event})
+            else:
+                raw = reg.execute(tool_name, args or {})
             if raw is None or (isinstance(raw, str) and not raw.strip()):
                 return ActionResult.unverified(tool_name, "")
             return normalize_result(raw, tool_name)
@@ -289,6 +293,7 @@ class SmallAgentRunner:
         args: dict[str, Any],
         allowed_tools: tuple[str, ...],
         timeout_s: float,
+        cancel_event: Optional[threading.Event] = None,
     ) -> ActionResult:
         """Enforce allowlist at the dispatcher level and bound execution with a per-tool timeout."""
         if tool not in allowed_tools:
@@ -301,6 +306,7 @@ class SmallAgentRunner:
             )
 
         done = threading.Event()
+        stop = cancel_event or threading.Event()
         box: list[ActionResult] = []
 
         def _invoke() -> None:
@@ -314,6 +320,7 @@ class SmallAgentRunner:
                         allowed_tools=allowed_tools,
                         action_registry=self.action_registry,
                         plugin_registry=self.plugin_registry,
+                        cancel_event=stop,
                     )
                 box.append(res)
             except Exception as exc:
@@ -325,6 +332,9 @@ class SmallAgentRunner:
         t = threading.Thread(target=_invoke, daemon=True, name=f"AgentTool-{tool}")
         t.start()
         if not done.wait(timeout=max(0.05, float(timeout_s))):
+            if tool in ("computer_control", "computer_use"):
+                stop.set()
+                return ActionResult.unverified(tool, "Desktop action timed out.", data={"retry": False})
             return ActionResult.unverified(tool, f"Tool '{tool}' timed out after {timeout_s:.1f}s.")
         return box[0] if box else ActionResult.unverified(tool, f"Tool '{tool}' returned no result.")
 
@@ -661,13 +671,14 @@ class SmallAgentRunner:
             self._update_progress(record, AgentExecutionState.WAITING_FOR_TOOL)
 
             t_tool = time.monotonic()
-            res = self._execute_with_allowlist(tool_name, args, spec.allowed_tools, tool_timeout_s)
+            res = self._execute_with_allowlist(tool_name, args, spec.allowed_tools, tool_timeout_s, cancel_event)
             retries_done = 0
 
             # Bounded retry ONLY for LOW-risk (read/idempotent) failures — never timed-out or MEDIUM/HIGH tools
             while (
                 not res.is_success()
                 and res.status != "unverified"
+                and res.data.get("retry") is not False
                 and tier == RiskTier.LOW
                 and retries_done < MAX_TRANSIENT_RETRIES
                 and (cancel_event is None or not cancel_event.is_set())
@@ -676,7 +687,7 @@ class SmallAgentRunner:
                 record.retry_count += 1
                 self._update_progress(record, AgentExecutionState.RECOVERING)
                 time.sleep(0.05)
-                res = self._execute_with_allowlist(tool_name, args, spec.allowed_tools, tool_timeout_s)
+                res = self._execute_with_allowlist(tool_name, args, spec.allowed_tools, tool_timeout_s, cancel_event)
 
             tool_dur_ms = (time.monotonic() - t_tool) * 1000.0
             record.active_tool = ""
@@ -715,7 +726,7 @@ class SmallAgentRunner:
                 ToolEvidence(
                     step=steps,
                     tool=tool_name,
-                    args=args,
+                    args={} if tool_name in ("computer_control", "computer_use", "windows_uia") else args,
                     status=t_status,
                     message=msg[:400],
                     duration_ms=tool_dur_ms,
@@ -725,6 +736,9 @@ class SmallAgentRunner:
             )
             verdicts.append({"tool": tool_name, "allowed": True, "status": res.status, "retries": retries_done})
             summary = msg
+            if res.data.get("retry") is False:
+                outcome_label = "cancelled" if cancel_event and cancel_event.is_set() else "error"
+                break
 
         if not summary and (time.monotonic() - t0) >= spec.max_runtime_s:
             summary = "Max runtime reached."

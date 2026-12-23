@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>JARVIS pointer test</title>
+<style>
+  body { max-width: 52rem; margin: 3rem auto; padding: 1rem; font: 18px/1.5 system-ui; color: #153854; background: #f6fafc }
+  header { display: flex; align-items: center; gap: 1rem }
+  button { width: 12px; height: 12px; padding: 0; border: 1px solid #073b34; background: #007462 }
+  #count { font-weight: bold; font-variant-numeric: tabular-nums }
+  canvas { background: white; border: 1px solid #7292a7; cursor: crosshair; max-width: 100% }
+  #scroll { width: 100%; height: 7rem; overflow: scroll; background: #e3eef6 }
+  #sheet { height: 1300px; width: 2000px; background: repeating-linear-gradient(45deg, transparent 0 14px, #b6d8e9 14px 18px) }
+  pre { font-size: .9rem; white-space: pre-wrap }
+</style>
+<h1>Pointer test</h1>
+<header>
+  <button aria-label="Probe dot"></button>
+  <span>Probe dot</span>
+  <output id="count">0 clicks</output>
+</header>
+<p>Drag between the two squares. The labels below use page CSS pixels.</p>
+<canvas width="800" height="210" aria-label="Drawing surface"></canvas>
+<p>Scroll horizontally or vertically in the striped area.</p>
+<div id="scroll"><div id="sheet"></div></div>
+<pre id="events"></pre>
+<script>
+  const pad = document.querySelector('canvas')
+  const ctx = pad.getContext('2d')
+  ctx.fillStyle = '#006c67'
+  ctx.fillRect(66, 66, 9, 9)
+  ctx.fillRect(666, 146, 9, 9)
+  ctx.strokeStyle = '#bc4626'
+  ctx.lineWidth = 2
+  let clicks = 0
+  document.querySelector('button').onclick = () => {
+    document.querySelector('#count').textContent = ++clicks + ' clicks'
+    document.querySelector('button').style.background = clicks % 2 ? '#b33215' : '#007462'
+  }
+  const log = document.querySelector('#events')
+  for (const name of ['pointerdown','pointerup','pointercancel','click','dblclick','wheel']) {
+    document.addEventListener(name, e => {
+      const delta = name === 'wheel' ? '  Δ ' + e.deltaX + ', ' + e.deltaY : ''
+      const line = name + '  (' + e.clientX + ', ' + e.clientY + ')  buttons=' + e.buttons + delta
+      log.textContent = [line, ...log.textContent.split('\n')].slice(0, 7).join('\n')
+    }, {passive:true})
+  }
+  pad.onpointerdown = e => {
+    pad.setPointerCapture(e.pointerId)
+    ctx.beginPath()
+    ctx.moveTo(e.offsetX, e.offsetY)
+  }
+  pad.onpointermove = e => {
+    if (e.buttons === 1 && pad.hasPointerCapture(e.pointerId)) {
+      ctx.lineTo(e.offsetX, e.offsetY)
+      ctx.stroke()
+    }
+  }
+</script>
+</html>

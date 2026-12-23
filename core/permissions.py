@@ -2300,6 +2300,13 @@ def _call_handler_safe(fn: Callable, parameters: dict, ctx: dict) -> Any:
         if has_var_kw or key in sig.parameters:
             kwargs[key] = ctx.get(key)
 
+    # Opt-in handlers keep their string API for direct callers while the
+    # registry retains verifiable input evidence and machine-readable errors.
+    if "structured_result" in sig.parameters:
+        kwargs["structured_result"] = True
+    if "cancel_event" in sig.parameters:
+        kwargs["cancel_event"] = ctx.get("cancel_event")
+
     # Standard JARVIS tool handlers accept (parameters: dict, ...)
     if "parameters" in sig.parameters:
         return fn(parameters=parameters, **kwargs)
@@ -2478,6 +2485,13 @@ def log_action_audit(
     if task_id is None:
         task_id = get_current_task_id()
 
+    if action in ("computer_control", "computer_use", "windows_uia", "screen_process", "takeover_desktop"):
+        # Labels, paths, typed text and visual queries may contain private screen content.
+        parameters = {
+            k: v for k, v in (parameters or {}).items()
+            if k in ("action", "x", "y", "x1", "y1", "x2", "y2", "duration", "display_id")
+            and (type(v) in (int, float) or (k == "action" and str(v).isidentifier()))
+        }
     redacted_params = _sanitize_secrets(parameters)
     now_str = datetime.now().isoformat()
 

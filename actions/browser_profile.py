@@ -160,15 +160,7 @@ def select_browser_profile(
         try:
             from actions import computer_control
 
-            comp_res = computer_control.computer_control({"action": "click", "x": int(x), "y": int(y)})
-            time.sleep(1.0)
-            return outcome.done(
-                "browser_profile",
-                message=f"Selected profile '{clean_target}' via demonstrated coordinates ({x}, {y}).",
-                profile=clean_target,
-                coordinates=(x, y),
-                method="coordinates",
-            )
+            return computer_control.computer_control({"action": "click", "x": x, "y": y})
         except Exception as ex:
             logger.debug("Coordinate click fallback failed: %s", ex)
 

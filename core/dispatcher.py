@@ -28,6 +28,7 @@ import asyncio
 import logging
 import os
 import platform
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -107,6 +108,7 @@ class WorkflowTask:
     approval_event: Optional[asyncio.Event] = None
     approved: Optional[bool] = None
     cancel_requested: bool = False
+    cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -496,6 +498,9 @@ class BackgroundWorkflowDispatcher:
                     task.accumulated_context["last_output"] = res
                     break
                 except Exception as ex:
+                    if task.cancel_requested:
+                        step.status = task.status = STATE_CANCELLED
+                        return
                     step.retries_left -= 1
                     logger.warning(
                         f"[{worker_name}] Step {step.step_id} ('{step.title}') attempt {attempt + 1} failed: {ex}"
@@ -559,7 +564,7 @@ class BackgroundWorkflowDispatcher:
 
         # 2. Explicit ActionRegistry / PluginRegistry tool
         if action and action not in ("analyze_text", "synthesize_report", "draft_reply", "reasoning_step", "generic_step"):
-            res = await self._execute_registry_tool(action, params)
+            res = await self._execute_registry_tool(action, params, task=task, step=step)
             if res is not None:
                 return res
 
@@ -585,7 +590,7 @@ class BackgroundWorkflowDispatcher:
                         step.status = STATE_RUNNING
                         task.status = STATE_RUNNING
                         self._update_ui_task(task)
-                    res = await self._execute_registry_tool(chosen_tool, chosen_params)
+                    res = await self._execute_registry_tool(chosen_tool, chosen_params, task=task, step=step)
                     if res is not None:
                         return res
                 if planned.get("result") is not None:
@@ -780,7 +785,9 @@ class BackgroundWorkflowDispatcher:
             return res
         return {"status": "failed", "error": "Neither web_search nor Ego browser_control was available."}
 
-    async def _execute_registry_tool(self, action: str, params: Dict[str, Any]) -> Any:
+    async def _execute_registry_tool(
+        self, action: str, params: Dict[str, Any], *, task: WorkflowTask | None = None, step: WorkflowStep | None = None,
+    ) -> Any:
         """Execute a registered ActionRegistry tool in executor thread."""
         try:
             from core.action_loader import get_default_registry
@@ -794,11 +801,13 @@ class BackgroundWorkflowDispatcher:
 
         exec_params = {k: v for k, v in params.items() if k != "_context"}
         loop = asyncio.get_running_loop()
-        raw_res = await loop.run_in_executor(
-            None,
-            lambda: registry.execute(action, exec_params, player=self.player, session_memory=None),
-        )
-        res = normalize_legacy_return(raw_res, action=action)
+        ctx = {"player": self.player, "session_memory": None, "cancel_event": task.cancel_event if task else None}
+        raw_res = await loop.run_in_executor(None, lambda: registry.execute(action, exec_params, ctx))
+        res, _ = normalize_legacy_return(raw_res, action=action)
+        if action in ("computer_control", "computer_use", "windows_uia") and not res.is_success():
+            if step:
+                step.retries_left = 0
+            raise RuntimeError(res.error or res.data.get("code") or "Desktop action not verified")
         if isinstance(res, ActionResult):
             if res.status in ("failed", "blocked"):
                 raise RuntimeError(res.error or res.message or f"Action '{action}' {res.status}")
@@ -863,6 +872,7 @@ class BackgroundWorkflowDispatcher:
             return {"status": "error", "message": f"Task '{task_id}' not found."}
 
         task.cancel_requested = True
+        task.cancel_event.set()
         if task.approval_event:
             task.approved = False
             self._set_event_threadsafe(task.approval_event)

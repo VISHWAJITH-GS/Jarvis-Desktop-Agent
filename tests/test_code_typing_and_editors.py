@@ -13,13 +13,23 @@ Tests:
 """
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from actions.code_helper import code_helper
 from actions.computer_control import _insert_code, _is_code_or_multiline, _type
 
 
 class TestCodeTypingAndEditors(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("actions.computer_control._focus_window"))
+        self.enterContext(patch("actions.windows_uia.get_active_window", return_value={}))
+        self.enterContext(patch("actions.computer_control._PYAUTOGUI", True))
+        self.enterContext(patch("actions.computer_control._PYPERCLIP", True))
+
+    def assert_paste_and_restore(self, clipboard, text):
+        self.assertEqual(clipboard.copy.call_args_list, [call(text), call(clipboard.paste.return_value)])
+
+
     def test_code_detection_heuristic(self):
         """Must accurately detect code and multi-line structures to route away from keystroke mangling."""
         c_code = '#include <stdio.h>\nint main() {\n    printf("Hello\\n");\n    return 0;\n}'
@@ -53,7 +63,7 @@ class TestCodeTypingAndEditors(unittest.TestCase):
         self.assertIn("lines of code (c)", res)
 
         # Must copy the exact C code intact
-        mock_clip.copy.assert_called_once_with(c_code)
+        self.assert_paste_and_restore(mock_clip, c_code)
         # Must send Ctrl+V
         mock_gui.hotkey.assert_called_with("ctrl", "v")
 
@@ -73,7 +83,7 @@ class TestCodeTypingAndEditors(unittest.TestCase):
 
         res = _insert_code(code=py_code, editor_title="Visual Studio Code", language="python")
         self.assertIn("Successfully inserted", res)
-        mock_clip.copy.assert_called_once_with(py_code.strip())
+        self.assert_paste_and_restore(mock_clip, py_code.strip())
         mock_gui.hotkey.assert_called_with("ctrl", "v")
 
     @patch("actions.computer_control.pyautogui")
@@ -100,7 +110,7 @@ class TestCodeTypingAndEditors(unittest.TestCase):
 
         res = _type(multiline_sql)
         self.assertIn("Pasted", res)
-        mock_clip.copy.assert_called_once_with(multiline_sql)
+        self.assert_paste_and_restore(mock_clip, multiline_sql)
         mock_gui.hotkey.assert_called_with("ctrl", "v")
 
     @patch("actions.computer_control.pyautogui")
@@ -118,7 +128,7 @@ class TestCodeTypingAndEditors(unittest.TestCase):
             }
         )
         self.assertIn("Successfully inserted", res)
-        mock_clip.copy.assert_called_once_with(html_code)
+        self.assert_paste_and_restore(mock_clip, html_code)
         mock_gui.hotkey.assert_called_with("ctrl", "v")
 
 

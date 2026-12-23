@@ -46,6 +46,8 @@ class ScreenObservation:
             "visible_elements": self.visible_elements,
             "browser_url": self.browser_url,
         }
+        if self.preview_screenshot:
+            d["preview_frame"] = self.preview_screenshot.metadata()
         if include_images:
             d["preview_width"] = self.preview_screenshot.width if self.preview_screenshot else 0
             d["preview_height"] = self.preview_screenshot.height if self.preview_screenshot else 0

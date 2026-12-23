@@ -12,13 +12,14 @@ from core import outcome
 from core.agent_orchestrator import AgentOrchestrator
 from core.permissions import ActionExecutionGuard
 from core.plugin_loader import PluginRecord, PluginRegistry
-from plugins import _whatsapp_core as wa
 
 
 class WhatsAppPipelineTestCase(unittest.TestCase):
     """Test WhatsApp verification honesty, contact resolution, and CDP guards."""
 
     def setUp(self):
+        from plugins import _whatsapp_core as wa
+
         self.driver = wa.WhatsAppDriver()
 
     def test_resolve_contact_empty_candidates_returns_false(self):
@@ -157,30 +158,11 @@ class OrchestratorRecoveryTestCase(unittest.TestCase):
             patch.object(orchestrator, "observe_screen", return_value={"summary": "desktop", "window_title": "Home"}),
             patch.object(orchestrator, "plan_task", return_value=test_plan),
         ):
-            # Mock target_resolver and computer_use_engine for bounded recovery
-            mock_res_target = MagicMock(desktop_x=500, desktop_y=400)
-            mock_click_res = outcome.ActionResult(
-                status=outcome.STATUS_DONE,
-                action="click_coordinates",
-                success=True,
-                verified=True,
-                message="Clicked at (500, 400)",
-            )
-
-            with (
-                patch("actions.target_resolver.get_target_resolver") as mock_get_tr,
-                patch("actions.computer_use_engine.get_computer_use_engine") as mock_get_eng,
-            ):
-                mock_tr = MagicMock()
-                mock_tr.resolve_target.return_value = (mock_res_target, None)
-                mock_get_tr.return_value = mock_tr
-
-                mock_eng = MagicMock()
-                mock_eng.click_coordinates.return_value = mock_click_res
-                mock_get_eng.return_value = mock_eng
-
+            # Mock the hook itself. Recovery must never send real input.
+            with patch("core.platform_hooks.call_hook", return_value=(500, 400)) as hook:
                 summary = orchestrator.run_autonomous_task("Click submit and verify", max_steps=5)
 
+                hook.assert_called_once_with("visual_grounding_click", "SubmitButton", default=None)
                 self.assertIn("Recovered via visual grounding", summary)
                 # Ensure the entire plan succeeded and did NOT halt at step 2
                 self.assertNotIn("Plan halted", summary)
