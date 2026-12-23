@@ -452,8 +452,8 @@
       ]
     },
     "actions/browser_profile.py": {
-      "mtime": 1795841365.811129,
-      "size": 9180,
+      "mtime": 1798038601.8329637,
+      "size": 8841,
       "tools": [
         {
           "behavior": null,
@@ -618,20 +618,20 @@
       ]
     },
     "actions/computer_control.py": {
-      "mtime": 1797660336.0320437,
-      "size": 45782,
+      "mtime": 1798040204.5773697,
+      "size": 40665,
       "tools": [
         {
           "behavior": null,
           "brief": "Controls the computer: UI automation, click, type, hotkeys, close_app, minimize_app, maximize_app, switch_app, list_running_apps.",
-          "description": "Direct computer and window control: type, click, hotkeys, scroll, move mouse, screenshots, Windows UI Automation (accurate accessible clicking & typing, inspecting windows, opening folders in File Explorer without coordinate guessing), close_app, minimize_app, maximize_app, switch_app, list_running_apps, and get_active_window. Use action='close_app' with 'app_name' to close a program (e.g. 'Notepad', 'Spotify'). Use action='minimize_app' with 'app_name' to minimize a window. Use action='maximize_app' with 'app_name' to maximize a window. Use action='switch_app' with 'app_name' to bring a window to the front. Use action='list_running_apps' when asked what applications are open. Use action='get_active_window' to identify the foreground active window. To OPEN an application use the open_app tool instead.",
+          "description": "Direct computer and window control: type, click, hotkeys, scroll, move mouse, drag and button_down/up. For a named or visual hover use move with description alone. This locates the target afresh without a separate screen_process call or click. Use frame_id for screenshot pixels. Stop on cancellation, takeover or unverified input. Also supports screenshots and Windows UI Automation (accessible clicking and typing, inspecting windows, opening folders in File Explorer without coordinate guessing), close_app, minimize_app, maximize_app, switch_app, list_running_apps, and get_active_window. Use action='close_app' with 'app_name' to close a program (e.g. 'Notepad', 'Spotify'). Use action='minimize_app' with 'app_name' to minimize a window. Use action='maximize_app' with 'app_name' to maximize a window. Use action='switch_app' with 'app_name' to bring a window to the front. Use action='list_running_apps' when asked what applications are open. Use action='get_active_window' to identify the foreground active window. To OPEN an application use the open_app tool instead.",
           "file": "computer_control.py",
           "handler_name": "computer_control",
           "name": "computer_control",
           "parameters": {
             "properties": {
               "action": {
-                "description": "click | double_click | right_click | type | insert_code | type_code | key_combination | hotkey | scroll | close_app | minimize_app | maximize_app | switch_app | list_running_apps | get_active_window | screen_click | uia_open | uia_find | uia_click | wait",
+                "description": "move | click | double_click | right_click | button_down | button_up | drag | cancel_pointer | screenshot | screen_find | type | insert_code | type_code | key_combination | hotkey | scroll | close_app | minimize_app | maximize_app | switch_app | list_running_apps | get_active_window | screen_click | uia_open | uia_find | uia_click | wait",
                 "type": "STRING"
               },
               "amount": {
@@ -642,9 +642,21 @@
                 "description": "Application name for close_app, minimize_app, maximize_app, switch_app (e.g. 'Notepad', 'Spotify', 'Chrome').",
                 "type": "STRING"
               },
+              "automation_id": {
+                "description": "Exact UIA ID with name",
+                "type": "STRING"
+              },
+              "button": {
+                "description": "left, right or middle",
+                "type": "STRING"
+              },
               "clear_first": {
                 "description": "Clear field before typing (default: true)",
                 "type": "BOOLEAN"
+              },
+              "clicks": {
+                "description": "1 or 2",
+                "type": "INTEGER"
               },
               "code": {
                 "description": "Code snippet or multiline text to insert faithfully via clipboard into editor.",
@@ -654,20 +666,44 @@
                 "description": "For close_app: set true only after the tool asked which application was meant AND the user answered. Pass their answer in 'app_name'.",
                 "type": "BOOLEAN"
               },
+              "control_type": {
+                "description": "UIA control type",
+                "type": "STRING"
+              },
+              "coordinate_space": {
+                "description": "desktop (physical pixels) or image (requires frame_id).",
+                "type": "STRING"
+              },
               "description": {
-                "description": "Element description for screen_find/screen_click",
+                "description": "Target for move, screen_find or screen_click. For a visual move supply only description, without coordinates or frame_id.",
                 "type": "STRING"
               },
               "direction": {
                 "description": "up | down | left | right",
                 "type": "STRING"
               },
+              "display_id": {
+                "description": "Optional frame display check, 0 for virtual desktop.",
+                "type": "INTEGER"
+              },
+              "duration": {
+                "description": "Motion seconds 0.05 to 5, default 0.3 or 0.5 for drag.",
+                "type": "NUMBER"
+              },
               "editor": {
                 "description": "Target editor window name (e.g. Notepad, IDLE, Visual Studio Code)",
                 "type": "STRING"
               },
+              "exact": {
+                "description": "Keep exact x,y even with a label. Use for canvases and fine selection.",
+                "type": "BOOLEAN"
+              },
               "field": {
                 "description": "Field for user_data: name|email|city",
+                "type": "STRING"
+              },
+              "frame_id": {
+                "description": "Exact screenshot or preview ID for image pixels. Never reuse after a new capture.",
                 "type": "STRING"
               },
               "key": {
@@ -680,6 +716,21 @@
               },
               "language": {
                 "description": "Programming language (python, c, cpp, java, javascript, html, css, sql)",
+                "type": "STRING"
+              },
+              "modifiers": {
+                "description": "Optional ctrl, shift, alt for click, drag or scroll.",
+                "items": {
+                  "type": "STRING"
+                },
+                "type": "ARRAY"
+              },
+              "monitor_index": {
+                "description": "Display to capture, 0 for all monitors.",
+                "type": "INTEGER"
+              },
+              "name": {
+                "description": "Exact UIA name or visual target",
                 "type": "STRING"
               },
               "path": {
@@ -702,12 +753,32 @@
                 "description": "Data type for random_data",
                 "type": "STRING"
               },
+              "uia_only": {
+                "description": "Require UI Automation for a named target, disabling visual fallback.",
+                "type": "BOOLEAN"
+              },
               "x": {
                 "description": "X coordinate",
                 "type": "INTEGER"
               },
+              "x1": {
+                "description": "Drag start X",
+                "type": "INTEGER"
+              },
+              "x2": {
+                "description": "Drag end X",
+                "type": "INTEGER"
+              },
               "y": {
                 "description": "Y coordinate",
+                "type": "INTEGER"
+              },
+              "y1": {
+                "description": "Drag start Y",
+                "type": "INTEGER"
+              },
+              "y2": {
+                "description": "Drag end Y",
                 "type": "INTEGER"
               }
             },
@@ -758,28 +829,80 @@
       ]
     },
     "actions/computer_use_engine.py": {
-      "mtime": 1797660336.2552767,
-      "size": 29685,
+      "mtime": 1798040205.143126,
+      "size": 26529,
       "tools": [
         {
           "behavior": null,
           "brief": "Full Windows desktop perception, mouse, keyboard, and application control.",
-          "description": "COMPLETE WINDOWS COMPUTER USE ENGINE: Provides full desktop perception and control. Capabilities: capture_desktop, inspect_screen, inspect_active_window, inspect_ui_tree, find_ui_element, click_element (by accessible name or description), click_coordinates, click_cursor_position ('Click here' command), double_click_element, type_text, press_key, scroll, drag_and_drop, switch_window, minimize_window, maximize_window, close_window, and open_application. Automatically uses Windows UI Automation first and falls back to visual grounding.",
+          "description": "COMPLETE WINDOWS COMPUTER USE ENGINE: Provides full desktop perception and control. Capabilities: capture_desktop, inspect_screen, inspect_active_window, inspect_ui_tree, find_ui_element, click_element (by accessible name or description), click_coordinates, click_cursor_position ('Click here' command), double_click_element, type_text, press_key, move (hover only, use description alone for fresh visual lookup), button_down, button_up, scroll, drag_and_drop, switch_window, minimize_window, maximize_window, close_window, and open_application. Automatically uses Windows UI Automation first and falls back to visual grounding.",
           "file": "computer_use_engine.py",
           "handler_name": "computer_use",
           "name": "computer_use",
           "parameters": {
             "properties": {
               "action": {
-                "description": "The action to execute: 'capture_desktop', 'inspect_screen', 'inspect_active_window', 'inspect_ui_tree', 'find_ui_element', 'click_element', 'click_coordinates', 'click_cursor_position', 'double_click_element', 'type_text', 'press_key', 'scroll', 'drag_and_drop', 'switch_window', 'minimize_window', 'maximize_window', 'close_window', 'open_application'.",
+                "description": "The action to execute: 'capture_desktop', 'inspect_screen', 'inspect_active_window', 'inspect_ui_tree', 'find_ui_element', 'click_element', 'click_coordinates', 'click_cursor_position', 'double_click_element', 'type_text', 'press_key', 'move', 'button_down', 'button_up', 'cancel_pointer', 'scroll', 'drag', 'drag_and_drop', 'click', 'screen_click', 'double_click', 'right_click', 'switch_window', 'minimize_window', 'maximize_window', 'close_window', 'open_application'.",
                 "type": "STRING"
+              },
+              "amount": {
+                "description": "Wheel notches, default 3",
+                "type": "INTEGER"
               },
               "app_name": {
                 "description": "Application name to launch or window to switch to.",
                 "type": "STRING"
               },
+              "automation_id": {
+                "description": "Exact UIA ID with name",
+                "type": "STRING"
+              },
+              "button": {
+                "description": "left, right or middle",
+                "type": "STRING"
+              },
+              "clicks": {
+                "description": "1 or 2",
+                "type": "INTEGER"
+              },
+              "control_type": {
+                "description": "UIA control type",
+                "type": "STRING"
+              },
+              "coordinate_space": {
+                "description": "desktop (physical pixels) or image (requires frame_id).",
+                "type": "STRING"
+              },
+              "description": {
+                "description": "For move, describe the target without x, y or frame_id to locate it afresh.",
+                "type": "STRING"
+              },
               "direction": {
                 "description": "Scroll direction: 'up', 'down', 'left', 'right'.",
+                "type": "STRING"
+              },
+              "display_id": {
+                "description": "Optional frame display check, 0 for virtual desktop.",
+                "type": "INTEGER"
+              },
+              "duration": {
+                "description": "Motion seconds 0.05 to 5, default 0.3 or 0.5 for drag.",
+                "type": "NUMBER"
+              },
+              "end_x": {
+                "description": "Alias for x2",
+                "type": "INTEGER"
+              },
+              "end_y": {
+                "description": "Alias for y2",
+                "type": "INTEGER"
+              },
+              "exact": {
+                "description": "Keep exact x,y even with a label. Use for canvases and fine selection.",
+                "type": "BOOLEAN"
+              },
+              "frame_id": {
+                "description": "Exact screenshot or preview ID for image pixels. Never reuse after a new capture.",
                 "type": "STRING"
               },
               "key": {
@@ -793,20 +916,52 @@
                 },
                 "type": "ARRAY"
               },
+              "monitor_index": {
+                "description": "Display to capture, 0 for all monitors.",
+                "type": "INTEGER"
+              },
               "name": {
                 "description": "Name or visual label of the UI control to find or click.",
                 "type": "STRING"
+              },
+              "start_x": {
+                "description": "Alias for x1",
+                "type": "INTEGER"
+              },
+              "start_y": {
+                "description": "Alias for y1",
+                "type": "INTEGER"
               },
               "text": {
                 "description": "Text to type into focused or targeted control.",
                 "type": "STRING"
               },
+              "uia_only": {
+                "description": "Require UI Automation for a named target, disabling visual fallback.",
+                "type": "BOOLEAN"
+              },
               "x": {
-                "description": "Desktop physical X coordinate.",
+                "description": "Desktop physical X or image pixel with frame_id.",
+                "type": "INTEGER"
+              },
+              "x1": {
+                "description": "Drag start X",
+                "type": "INTEGER"
+              },
+              "x2": {
+                "description": "Drag end X",
                 "type": "INTEGER"
               },
               "y": {
-                "description": "Desktop physical Y coordinate.",
+                "description": "Desktop physical Y or image pixel with frame_id.",
+                "type": "INTEGER"
+              },
+              "y1": {
+                "description": "Drag start Y",
+                "type": "INTEGER"
+              },
+              "y2": {
+                "description": "Drag end Y",
                 "type": "INTEGER"
               }
             },
@@ -939,8 +1094,8 @@
       ]
     },
     "actions/display_manager.py": {
-      "mtime": 1795929006.3897593,
-      "size": 13837,
+      "mtime": 1798040660.5421388,
+      "size": 21535,
       "tools": []
     },
     "actions/display_window.py": {
@@ -2309,13 +2464,13 @@
       ]
     },
     "actions/screen_observer.py": {
-      "mtime": 1795929006.4000041,
-      "size": 7384,
+      "mtime": 1798038302.3912296,
+      "size": 7488,
       "tools": []
     },
     "actions/screen_processor.py": {
-      "mtime": 1795325613.8751862,
-      "size": 4024,
+      "mtime": 1798040661.1914978,
+      "size": 2755,
       "tools": [
         {
           "behavior": null,
@@ -2762,8 +2917,8 @@
       ]
     },
     "actions/target_resolver.py": {
-      "mtime": 1795929006.4047475,
-      "size": 10353,
+      "mtime": 1798039251.9215274,
+      "size": 9227,
       "tools": []
     },
     "actions/tasks.py": {
@@ -3124,8 +3279,8 @@
       ]
     },
     "actions/visual_grounding.py": {
-      "mtime": 1795929006.409134,
-      "size": 6731,
+      "mtime": 1798041315.78401,
+      "size": 7953,
       "tools": []
     },
     "actions/visual_verifier.py": {
@@ -3224,8 +3379,8 @@
       ]
     },
     "actions/windows_uia.py": {
-      "mtime": 1797660336.5089316,
-      "size": 73745,
+      "mtime": 1798039606.3698,
+      "size": 72154,
       "tools": [
         {
           "behavior": null,
@@ -3480,8 +3635,8 @@
       ]
     },
     "actions/workflow_recorder.py": {
-      "mtime": 1795929006.4143279,
-      "size": 8912,
+      "mtime": 1798038603.394359,
+      "size": 8992,
       "tools": [
         {
           "behavior": null,
