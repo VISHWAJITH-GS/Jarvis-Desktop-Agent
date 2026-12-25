@@ -193,6 +193,7 @@ To watch for messages from a contact: call watch_contact_messages(contact_name=.
 To stop watching messages from a contact: call stop_watching_contact(contact_name=...).
 To monitor Antigravity agent execution: call watch_antigravity_task(workspace_hint=...).
 To stop monitoring Antigravity agent execution: call stop_watching_antigravity().
+For recurring routines, scheduled multi-step setups, or event-triggered automations (e.g. "every morning at 8 AM open Chrome, VS Code and GitHub", "when a PDF downloads...", "when battery drops below 20%"): call workflows(action="create", instruction=...) once so saved routines execute directly in Python without extra AI calls; call workflows(action="run", name=...) to run an existing workflow. When the user wants to visually design, view, or edit workflows like n8n in a local browser: call workflows(action="open_designer") (and workflows(action="close_designer") if asked to close it — the designer also closes itself automatically when the browser page is closed).
 To enable hand gesture control mode: call enable_gesture_mode().
 To disable hand gesture control mode: call disable_gesture_mode().
 To enable one-finger mouse cursor control: call enable_mouse_control().

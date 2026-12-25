@@ -309,6 +309,17 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         self._current_audio_epoch: int = 0
         self._audio_epoch_lock = threading.Lock()
 
+        # Initialize workflow engine lazily only if persistent active/waiting workflows already exist
+        try:
+            from core.workflows.storage import WorkflowStorage
+            from core.workflows import get_workflow_engine
+
+            _wf_store = WorkflowStorage()
+            if _wf_store.list_workflows(enabled_only=True) or _wf_store.get_next_wakeup_iso() is not None:
+                get_workflow_engine(player=self.ui).start()
+        except Exception:
+            pass
+
         # Connect UI routing controls
         self.ui.on_routing_mode_change = self._ui_routing_mode_change
         self.ui.get_routing_mode = lambda: self.audio_manager.routing_mode
@@ -1139,6 +1150,19 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
         try:
             if getattr(self, "_watcher_service", None) is not None:
                 self._watcher_service.stop()
+        except Exception:
+            pass
+        try:
+            from core.workflows import engine as _wf_mod
+
+            if getattr(_wf_mod, "_DEFAULT_WORKFLOW_ENGINE", None) is not None:
+                _wf_mod._DEFAULT_WORKFLOW_ENGINE.stop()
+        except Exception:
+            pass
+        try:
+            from core.workflows.designer_server import get_designer_manager
+
+            get_designer_manager().close_designer()
         except Exception:
             pass
 

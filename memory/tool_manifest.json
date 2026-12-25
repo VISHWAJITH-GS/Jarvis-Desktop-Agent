@@ -3868,6 +3868,90 @@
         }
       ]
     },
+    "actions/workflows.py": {
+      "mtime": 1798211341.9378345,
+      "size": 13415,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "Create, visually design in browser, schedule, trigger, run, inspect, and cancel automated workflows.",
+          "description": "Lightweight persistent workflow & automation engine (generate once, run repeatedly without extra AI calls). Supports scheduled routines (daily/cron/interval), event triggers (file_download, app_open, battery, network), DAG parallel steps, conditional steps, delayed resume, templates, cancellation, and an on-demand n8n-style local browser visual workflow designer that automatically closes when the page closes.",
+          "file": "workflows.py",
+          "handler_name": "workflows",
+          "name": "workflows",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "Workflow operation to perform.",
+                "enum": [
+                  "create",
+                  "generate",
+                  "run",
+                  "list",
+                  "status",
+                  "history",
+                  "enable",
+                  "disable",
+                  "pause",
+                  "resume",
+                  "cancel",
+                  "delete",
+                  "templates",
+                  "use_template",
+                  "open_designer",
+                  "close_designer",
+                  "designer_status"
+                ],
+                "type": "STRING"
+              },
+              "definition": {
+                "description": "Structured workflow JSON definition.",
+                "type": "OBJECT"
+              },
+              "include_templates": {
+                "description": "Include templates when listing.",
+                "type": "BOOLEAN"
+              },
+              "instruction": {
+                "description": "Natural-language automation instruction used once to generate a saved workflow.",
+                "type": "STRING"
+              },
+              "name": {
+                "description": "Workflow or template name.",
+                "type": "STRING"
+              },
+              "pre_approved": {
+                "description": "Explicit user pre-approval for unattended sensitive steps.",
+                "type": "BOOLEAN"
+              },
+              "run_id": {
+                "description": "Workflow execution run ID for status or cancel.",
+                "type": "STRING"
+              },
+              "template_id": {
+                "description": "Template ID for use_template.",
+                "type": "STRING"
+              },
+              "time": {
+                "description": "Optional daily HH:MM time (e.g. '08:00').",
+                "type": "STRING"
+              },
+              "workflow_id": {
+                "description": "Saved workflow ID.",
+                "type": "STRING"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "OBJECT"
+          },
+          "permission": "normal",
+          "scheduling": null,
+          "tier": null
+        }
+      ]
+    },
     "actions/youtube_video.py": {
       "mtime": 1796193218.3640697,
       "size": 14187,

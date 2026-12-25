@@ -353,6 +353,32 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
             return RiskTier.MEDIUM
         return RiskTier.LOW
 
+    # 5b. Persistent Workflows
+    if tool == "workflows":
+        if action in (
+            "list",
+            "show",
+            "status",
+            "history",
+            "runs",
+            "templates",
+            "list_templates",
+            "open_designer",
+            "designer",
+            "design",
+            "edit_visually",
+            "visual_editor",
+            "close_designer",
+            "stop_designer",
+            "designer_status",
+        ):
+            return RiskTier.LOW
+        if action in ("delete", "remove"):
+            return RiskTier.MEDIUM
+        if params.get("pre_approved"):
+            return RiskTier.MEDIUM
+        return RiskTier.LOW
+
     # 5b. Skill Learning & Management
     if tool == "skill_learner":
         if action in (

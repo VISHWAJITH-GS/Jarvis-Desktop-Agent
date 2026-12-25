@@ -142,12 +142,13 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "task_status": READ_ONLY,
     "steer_task": NORMAL,
     "stop_task": NORMAL,
-    # Routine tools
+    # Routine & workflow tools
     "create_routine": NORMAL,
     "list_routines": READ_ONLY,
     "edit_routine": NORMAL,
     "delete_routine": NORMAL,
     "configure_quiet_hours": NORMAL,
+    "workflows": NORMAL,
     # Sensitive tools (Require confirmation by default unless sub-action is immediate)
     "pilot_mode": NORMAL,
     "agent_manage": SENSITIVE,
@@ -827,7 +828,7 @@ class PermissionRegistry:
         if act == "reminder":
             return self.get("reminders:manage")
 
-        if act in ("create_routine", "edit_routine", "delete_routine", "configure_quiet_hours"):
+        if act in ("create_routine", "edit_routine", "delete_routine", "configure_quiet_hours", "workflows"):
             return self.get("routines:manage")
 
         if act in ("shutdown_jarvis", "kill_jarvis"):

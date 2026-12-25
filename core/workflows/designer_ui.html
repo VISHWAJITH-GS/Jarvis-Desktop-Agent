@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>JARVIS Workflow Designer</title>
+<style>
+  :root {
+    --bg: #0f1218;
+    --panel: #171b24;
+    --panel2: #1e2430;
+    --border: #2a3242;
+    --text: #e6ebf5;
+    --muted: #8b95a7;
+    --accent: #3b82f6;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --purple: #8b5cf6;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, -apple-system, sans-serif; overflow: hidden; user-select: none; }
+  .app { display: grid; grid-template-rows: 52px 1fr 34px; grid-template-columns: 260px 1fr 310px; height: 100vh; width: 100vw; }
+  .topbar { grid-column: 1 / -1; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+  .brand { font-weight: 700; font-size: 14px; letter-spacing: 0.4px; color: #fff; display: flex; align-items: center; gap: 8px; }
+  .brand .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+  select, input[type="text"], input[type="number"], textarea {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 12px; font-family: inherit; user-select: text;
+  }
+  select:focus, input:focus, textarea:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+  button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+  }
+  button:hover { border-color: #46536b; background: #242b3a; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #2563eb; }
+  button.success { background: #059669; border-color: #059669; color: #fff; }
+  button.danger { background: #991b1b; border-color: #b91c1c; color: #fff; }
+  .spacer { flex: 1; }
+  .pill { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--border); color: var(--muted); }
+  .pill.ok { color: #34d399; border-color: #065f46; }
+  .pill.err { color: #f87171; border-color: #7f1d1d; }
+
+  .sidebar-left { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .sidebar-right { background: var(--panel); border-left: 1px solid var(--border); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .sec-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); font-weight: 700; margin-bottom: 6px; }
+  .palette-list { display: flex; flex-direction: column; gap: 6px; }
+  .pal-item {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; cursor: pointer; display: flex; justify-content: space-between; align-items: center;
+  }
+  .pal-item:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .pal-badge { font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: 700; text-transform: uppercase; }
+  .b-trig { background: rgba(16,185,129,0.16); color: #34d399; }
+  .b-act { background: rgba(59,130,246,0.16); color: #60a5fa; }
+  .b-cond { background: rgba(245,158,11,0.16); color: #fbbf24; }
+  .b-delay { background: rgba(139,92,246,0.16); color: #a78bfa; }
+
+  .canvas-wrap {
+    position: relative; overflow: hidden; background-color: #0b0e14;
+    background-image: radial-gradient(#242c3c 1px, transparent 1px);
+    background-size: 22px 22px;
+    cursor: grab;
+  }
+  .canvas-wrap.panning { cursor: grabbing; }
+  .viewport { position: absolute; left: 0; top: 0; transform-origin: 0 0; width: 6000px; height: 4000px; }
+  svg.wires { position: absolute; left: 0; top: 0; width: 6000px; height: 4000px; pointer-events: none; overflow: visible; }
+  .wire-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+  .wire-path { fill: none; stroke: #4b5a75; stroke-width: 2.5; pointer-events: none; }
+  .wire-path.selected { stroke: var(--amber); stroke-width: 3.2; }
+  .wire-draft { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 5 5; pointer-events: none; }
+
+  .node {
+    position: absolute; width: 220px; background: var(--panel); border: 1.5px solid var(--border);
+    border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); cursor: move;
+  }
+  .node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(59,130,246,0.35), 0 8px 24px rgba(0,0,0,0.55); }
+  .node-hdr {
+    padding: 7px 10px; border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0;
+    display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700;
+  }
+  .node.kind-trigger .node-hdr { background: rgba(16,185,129,0.14); color: #34d399; }
+  .node.kind-action .node-hdr { background: rgba(59,130,246,0.14); color: #60a5fa; }
+  .node.kind-condition .node-hdr { background: rgba(245,158,11,0.14); color: #fbbf24; }
+  .node.kind-delay .node-hdr { background: rgba(139,92,246,0.14); color: #a78bfa; }
+  .node.kind-noop .node-hdr { background: rgba(139,149,167,0.14); color: #cbd5e1; }
+  .node-body { padding: 9px 10px; font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  .node-title { font-size: 12px; color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #475569; display: inline-block; }
+  .status-dot.done { background: var(--green); }
+  .status-dot.running { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .status-dot.failed { background: var(--red); }
+  .status-dot.waiting { background: var(--purple); }
+  .status-dot.skipped { background: var(--amber); }
+
+  .port {
+    position: absolute; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%;
+    background: var(--panel2); border: 2px solid #64748b; cursor: crosshair; z-index: 3;
+  }
+  .port:hover { border-color: var(--accent); background: var(--accent); transform: scale(1.15); }
+  .port.in { left: -8px; }
+  .port.out { right: -8px; }
+
+  .canvas-controls { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 6px; z-index: 10; }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+  .field label { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .statusbar { grid-column: 1 / -1; background: var(--panel); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 14px; font-size: 11px; color: var(--muted); }
+  .ai-box { display: flex; gap: 6px; }
+  .ai-box input { flex: 1; min-width: 180px; }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.4; }
+  .run-log { max-height: 150px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px; font-family: Consolas, monospace; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="brand"><span class="dot" id="connDot"></span>JARVIS Workflow Designer</div>
+    <select id="wfSelect" title="Saved workflows"></select>
+    <button onclick="newWorkflow()">+ New</button>
+    <button onclick="autoLayout()">Layout</button>
+    <button onclick="validateCurrent()">Validate</button>
+    <button class="primary" onclick="saveWorkflow()">Save</button>
+    <button class="success" onclick="runNow()">▶ Run</button>
+    <button class="danger" onclick="deleteCurrent()">Delete</button>
+    <div class="ai-box">
+      <input id="aiPrompt" type="text" placeholder="Describe routine once (e.g. every morning at 8 AM open Chrome)..." />
+      <button onclick="generateFromAI()">Generate</button>
+    </div>
+    <div class="spacer"></div>
+    <span class="pill" id="statusPill">Ready</span>
+    <button onclick="closeDesigner()" title="Close designer and stop its server process">✕ Close</button>
+  </div>
+
+  <div class="sidebar-left">
+    <div>
+      <div class="sec-title">Templates</div>
+      <div class="palette-list" id="tplList"></div>
+    </div>
+    <div>
+      <div class="sec-title">Flow &amp; Logic</div>
+      <div class="palette-list">
+        <div class="pal-item" onclick="addNode('condition')"><span>Condition Branch</span><span class="pal-badge b-cond">Logic</span></div>
+        <div class="pal-item" onclick="addNode('delay')"><span>Delay / Wait Resume</span><span class="pal-badge b-delay">Wait</span></div>
+      </div>
+    </div>
+    <div>
+      <div class="sec-title">JARVIS Tools</div>
+      <input id="toolFilter" type="text" placeholder="Filter tools..." style="width:100%;margin-bottom:6px;" oninput="renderToolPalette()" />
+      <div class="palette-list" id="toolList"></div>
+    </div>
+  </div>
+
+  <div class="canvas-wrap" id="canvasWrap">
+    <div class="viewport" id="viewport">
+      <svg class="wires" id="wiresSvg"></svg>
+      <div id="nodesLayer"></div>
+    </div>
+    <div class="canvas-controls">
+      <button onclick="zoomBy(1.15)">+</button>
+      <button onclick="zoomBy(0.87)">−</button>
+      <button onclick="resetView()">Reset View</button>
+      <button onclick="deleteSelected()">Delete Selected</button>
+    </div>
+  </div>
+
+  <div class="sidebar-right">
+    <div>
+      <div class="sec-title">Workflow Settings</div>
+      <div class="field"><label>Name</label><input id="wfName" type="text" oninput="wf.name=this.value" /></div>
+      <div class="field"><label>Description</label><input id="wfDesc" type="text" oninput="wf.description=this.value" /></div>
+      <div class="row" style="margin-bottom:8px;">
+        <label style="font-size:12px;"><input id="wfEnabled" type="checkbox" onchange="wf.enabled=this.checked" /> Enabled</label>
+        <label style="font-size:12px;"><input id="wfPreApproved" type="checkbox" onchange="wf.pre_approved=this.checked" /> Pre-approved</label>
+      </div>
+    </div>
+    <div id="inspectorArea"></div>
+    <div>
+      <div class="sec-title">Recent Runs (7-day retention)</div>
+      <div class="run-log" id="runLog">No runs yet.</div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>Drag nodes · Drag output ● to input ● to connect · Click wire or node + Delete to remove · Pan/Zoom canvas</span>
+    <span id="lifecycleInfo">On-demand local server (auto-closes when this page closes)</span>
+  </div>
+</div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const TOKEN = params.get("token") || "";
+const CLIENT_ID = "tab_" + Math.random().toString(36).slice(2, 10);
+
+let toolsCatalog = [];
+let templatesCatalog = [];
+let savedWorkflows = [];
+let wf = makeBlankWorkflow();
+let selectedNodeId = "__trigger__";
+let selectedEdge = null; // {from, to}
+let nodeRunStates = {};
+
+// Viewport pan/zoom
+let view = { x: 80, y: 80, scale: 1 };
+let wireDrag = null;
+let nodeDrag = null;
+let panDrag = null;
+let evtSource = null;
+
+function makeBlankWorkflow() {
+  return {
+    id: "",
+    name: "New Workflow",
+    description: "",
+    enabled: true,
+    pre_approved: false,
+    trigger: { type: "manual", config: {} },
+    ui: { trigger_x: 40, trigger_y: 120 },
+    nodes: [
+      { id: "step_1", kind: "action", tool: "open_app", args: { app_name: "Notepad" }, depends_on: [], condition: null, delay_seconds: 0, max_retries: 0, timeout_s: 0, category: "auto", ui: { x: 340, y: 120 } }
+    ]
+  };
+}
+
+function apiUrl(path) {
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}token=${encodeURIComponent(TOKEN)}`;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(apiUrl(path), {
+    ...opts,
+    headers: { "Content-Type": "application/json", "X-Designer-Token": TOKEN, ...(opts.headers || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function setStatus(text, kind = "") {
+  const el = document.getElementById("statusPill");
+  el.textContent = text;
+  el.className = "pill" + (kind ? " " + kind : "");
+}
+
+function connectLifecycleSSE() {
+  evtSource = new EventSource(apiUrl(`/api/events?client_id=${encodeURIComponent(CLIENT_ID)}`));
+  evtSource.onopen = () => { document.getElementById("connDot").style.background = "#10b981"; };
+  evtSource.onerror = () => { document.getElementById("connDot").style.background = "#f59e0b"; };
+}
+
+function sendCloseBeacon() {
+  try {
+    const blob = new Blob([JSON.stringify({ token: TOKEN, client_id: CLIENT_ID })], { type: "application/json" });
+    navigator.sendBeacon(apiUrl("/api/client/close"), blob);
+  } catch (_) {}
+}
+window.addEventListener("pagehide", sendCloseBeacon);
+window.addEventListener("beforeunload", sendCloseBeacon);
+
+async function closeDesigner() {
+  try { await api("/api/shutdown", { method: "POST", body: "{}" }); } catch (_) {}
+  setStatus("Server stopped", "ok");
+  window.close();
+}
+
+async function bootstrap() {
+  connectLifecycleSSE();
+  try {
+    const [tData, wData] = await Promise.all([api("/api/tools"), api("/api/workflows")]);
+    toolsCatalog = tData.tools || [];
+    templatesCatalog = wData.templates || [];
+    savedWorkflows = wData.workflows || [];
+    renderTemplates();
+    renderToolPalette();
+    renderWfDropdown();
+
+    const hashWf = (location.hash || "").replace(/^#wf=/, "").trim();
+    const initial = hashWf ? savedWorkflows.find(w => w.id === hashWf) : savedWorkflows[0];
+    if (initial) loadWorkflowObject(initial);
+    else loadWorkflowObject(makeBlankWorkflow());
+    await refreshRuns();
+  } catch (e) {
+    setStatus(e.message, "err");
+  }
+}
+
+function renderTemplates() {
+  const el = document.getElementById("tplList");
+  el.innerHTML = "";
+  templatesCatalog.forEach(tpl => {
+    const div = document.createElement("div");
+    div.className = "pal-item";
+    div.innerHTML = `<span>${esc(tpl.name)}</span><span class="pal-badge b-trig">Tpl</span>`;
+    div.onclick = () => {
+      const clone = structuredClone(tpl);
+      clone.id = "";
+      clone.is_template = false;
+      loadWorkflowObject(clone);
+      autoLayout();
+      setStatus("Loaded template", "ok");
+    };
+    el.appendChild(div);
+  });
+}
+
+function renderToolPalette() {
+  const q = (document.getElementById("toolFilter").value || "").toLowerCase().trim();
+  const el = document.getElementById("toolList");
+  el.innerHTML = "";
+  toolsCatalog
+    .filter(t => !q || t.name.toLowerCase().includes(q) || (t.brief || "").toLowerCase().includes(q))
+    .slice(0, 40)
+    .forEach(t => {
+      const div = document.createElement("div");
+      div.className = "pal-item";
+      div.title = t.brief || t.description || t.name;
+      div.innerHTML = `<span>${esc(t.name)}</span><span class="pal-badge b-act">Tool</span>`;
+      div.onclick = () => addNode("action", t.name);
+      el.appendChild(div);
+    });
+}
+
+function renderWfDropdown() {
+  const sel = document.getElementById("wfSelect");
+  sel.innerHTML = `<option value="">-- Unsaved / New --</option>`;
+  savedWorkflows.forEach(w => {
+    const opt = document.createElement("option");
+    opt.value = w.id;
+    opt.textContent = `${w.name} (${w.trigger?.type || "manual"})`;
+    if (w.id && w.id === wf.id) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  sel.onchange = () => {
+    const found = savedWorkflows.find(w => w.id === sel.value);
+    if (found) loadWorkflowObject(found);
+  };
+}
+
+function loadWorkflowObject(obj) {
+  wf = structuredClone(obj);
+  wf.ui = wf.ui || { trigger_x: 40, trigger_y: 120 };
+  if (typeof wf.ui.trigger_x !== "number") wf.ui.trigger_x = 40;
+  if (typeof wf.ui.trigger_y !== "number") wf.ui.trigger_y = 120;
+  (wf.nodes || []).forEach((n, idx) => {
+    n.ui = n.ui || {};
+    if (typeof n.ui.x !== "number") n.ui.x = 340 + (idx % 4) * 270;
+    if (typeof n.ui.y !== "number") n.ui.y = 100 + Math.floor(idx / 4) * 140;
+  });
+  nodeRunStates = {};
+  selectedNodeId = "__trigger__";
+  selectedEdge = null;
+  syncFormHeader();
+  renderCanvas();
+  renderInspector();
+  renderWfDropdown();
+}
+
+function newWorkflow() {
+  loadWorkflowObject(makeBlankWorkflow());
+  setStatus("New draft");
+}
+
+function syncFormHeader() {
+  document.getElementById("wfName").value = wf.name || "";
+  document.getElementById("wfDesc").value = wf.description || "";
+  document.getElementById("wfEnabled").checked = wf.enabled !== false;
+  document.getElementById("wfPreApproved").checked = Boolean(wf.pre_approved);
+}
+
+function addNode(kind, toolName = "") {
+  let idx = wf.nodes.length + 1;
+  while (wf.nodes.some(n => n.id === `step_${idx}`)) idx++;
+  const id = `step_${idx}`;
+  const last = wf.nodes[wf.nodes.length - 1];
+  const nx = last ? (last.ui?.x || 340) + 270 : 340;
+  const ny = last ? (last.ui?.y || 120) : 120;
+  const node = {
+    id,
+    kind,
+    tool: kind === "action" ? (toolName || "system_status") : "",
+    args: {},
+    depends_on: last ? [last.id] : [],
+    condition: null,
+    delay_seconds: kind === "delay" ? 10 : 0,
+    max_retries: 0,
+    timeout_s: 0,
+    category: "auto",
+    ui: { x: nx, y: ny },
+  };
+  wf.nodes.push(node);
+  selectedNodeId = id;
+  selectedEdge = null;
+  renderCanvas();
+  renderInspector();
+}
+
+function autoLayout() {
+  wf.ui.trigger_x = 40;
+  wf.ui.trigger_y = 140;
+  const depth = {};
+  const byId = Object.fromEntries(wf.nodes.map(n => [n.id, n]));
+  function getDepth(id, seen = new Set()) {
+    if (depth[id] != null) return depth[id];
+    if (seen.has(id)) return 1;
+    seen.add(id);
+    const n = byId[id];
+    if (!n || !n.depends_on || !n.depends_on.length) return (depth[id] = 1);
+    const d = 1 + Math.max(...n.depends_on.map(p => getDepth(p, new Set(seen))));
+    return (depth[id] = d);
+  }
+  wf.nodes.forEach(n => getDepth(n.id));
+  const lanes = {};
+  wf.nodes.forEach(n => {
+    const col = depth[n.id] || 1;
+    lanes[col] = lanes[col] || [];
+    lanes[col].push(n);
+  });
+  Object.entries(lanes).forEach(([col, arr]) => {
+    arr.forEach((n, rowIdx) => {
+      n.ui = { x: 40 + Number(col) * 290, y: 70 + rowIdx * 130 };
+    });
+  });
+  renderCanvas();
+}
+
+function renderCanvas() {
+  const vp = document.getElementById("viewport");
+  vp.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+
+  const layer = document.getElementById("nodesLayer");
+  layer.innerHTML = "";
+
+  // Trigger virtual node
+  layer.appendChild(buildNodeCard({
+    id: "__trigger__",
+    kind: "trigger",
+    title: wf.trigger?.type || "manual",
+    sub: JSON.stringify(wf.trigger?.config || {}),
+    x: wf.ui.trigger_x,
+    y: wf.ui.trigger_y,
+    hasIn: false,
+    hasOut: true,
+    status: "",
+  }));
+
+  wf.nodes.forEach(n => {
+    const st = (nodeRunStates[n.id] || {}).status || "";
+    const sub = n.kind === "delay"
+      ? `Wait ${n.delay_seconds}s`
+      : (n.condition ? `if ${typeof n.condition === "string" ? n.condition : "rule"}` : JSON.stringify(n.args || {}));
+    layer.appendChild(buildNodeCard({
+      id: n.id,
+      kind: n.kind,
+      title: n.kind === "action" ? `${n.id}: ${n.tool}` : `${n.id} (${n.kind})`,
+      sub,
+      x: n.ui?.x ?? 340,
+      y: n.ui?.y ?? 120,
+      hasIn: true,
+      hasOut: true,
+      status: st,
+    }));
+  });
+
+  renderWires();
+}
+
+function buildNodeCard({ id, kind, title, sub, x, y, hasIn, hasOut, status }) {
+  const el = document.createElement("div");
+  el.className = `node kind-${kind}` + (selectedNodeId === id ? " selected" : "");
+  el.style.left = x + "px";
+  el.style.top = y + "px";
+  el.dataset.nodeId = id;
+  el.innerHTML = `
+    <div class="node-hdr">
+      <span>${esc(kind.toUpperCase())}</span>
+      <span class="status-dot ${esc(status)}" title="${esc(status || 'idle')}"></span>
+    </div>
+    <div class="node-body">
+      <div class="node-title">${esc(title)}</div>
+      <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(sub)}</div>
+    </div>
+  `;
+  if (hasIn) {
+    const pIn = document.createElement("div");
+    pIn.className = "port in";
+    pIn.dataset.port = "in";
+    pIn.dataset.nodeId = id;
+    el.appendChild(pIn);
+  }
+  if (hasOut) {
+    const pOut = document.createElement("div");
+    pOut.className = "port out";
+    pOut.dataset.port = "out";
+    pOut.dataset.nodeId = id;
+    pOut.onmousedown = (ev) => {
+      ev.stopPropagation();
+      wireDrag = { from: id, mx: x + 220, my: y + 40 };
+    };
+    el.appendChild(pOut);
+  }
+  el.onmousedown = (ev) => {
+    if (ev.target.dataset.port) return;
+    ev.stopPropagation();
+    selectedNodeId = id;
+    selectedEdge = null;
+    nodeDrag = { id, startMouseX: ev.clientX, startMouseY: ev.clientY, origX: x, origY: y };
+    renderCanvas();
+    renderInspector();
+  };
+  return el;
+}
+
+function getNodePos(id) {
+  if (id === "__trigger__") return { x: wf.ui.trigger_x, y: wf.ui.trigger_y };
+  const n = wf.nodes.find(x => x.id === id);
+  return { x: n?.ui?.x ?? 340, y: n?.ui?.y ?? 120 };
+}
+
+function bezier(x1, y1, x2, y2) {
+  const dx = Math.max(50, Math.abs(x2 - x1) * 0.5);
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+function renderWires() {
+  const svg = document.getElementById("wiresSvg");
+  svg.innerHTML = "";
+  const edges = [];
+  wf.nodes.forEach(n => {
+    if (!n.depends_on || !n.depends_on.length) {
+      edges.push({ from: "__trigger__", to: n.id });
+    } else {
+      n.depends_on.forEach(dep => edges.push({ from: dep, to: n.id }));
+    }
+  });
+  edges.forEach(edge => {
+    const a = getNodePos(edge.from);
+    const b = getNodePos(edge.to);
+    const d = bezier(a.x + 220, a.y + 38, b.x, b.y + 38);
+    const isSel = selectedEdge && selectedEdge.from === edge.from && selectedEdge.to === edge.to;
+
+    const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    hit.setAttribute("d", d);
+    hit.setAttribute("class", "wire-hit");
+    hit.onclick = (ev) => {
+      ev.stopPropagation();
+      selectedEdge = edge;
+      selectedNodeId = null;
+      renderCanvas();
+      renderInspector();
+    };
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    path.setAttribute("class", "wire-path" + (isSel ? " selected" : ""));
+    svg.appendChild(path);
+    svg.appendChild(hit);
+  });
+  if (wireDrag) {
+    const a = getNodePos(wireDrag.from);
+    const draft = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    draft.setAttribute("d", bezier(a.x + 220, a.y + 38, wireDrag.mx, wireDrag.my));
+    draft.setAttribute("class", "wire-draft");
+    svg.appendChild(draft);
+  }
+}
+
+const wrap = document.getElementById("canvasWrap");
+wrap.onmousedown = (ev) => {
+  selectedNodeId = null;
+  selectedEdge = null;
+  panDrag = { sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y };
+  wrap.classList.add("panning");
+  renderCanvas();
+  renderInspector();
+};
+window.onmousemove = (ev) => {
+  if (nodeDrag) {
+    const dx = (ev.clientX - nodeDrag.startMouseX) / view.scale;
+    const dy = (ev.clientY - nodeDrag.startMouseY) / view.scale;
+    const nx = Math.round((nodeDrag.origX + dx) / 10) * 10;
+    const ny = Math.round((nodeDrag.origY + dy) / 10) * 10;
+    if (nodeDrag.id === "__trigger__") {
+      wf.ui.trigger_x = nx;
+      wf.ui.trigger_y = ny;
+    } else {
+      const n = wf.nodes.find(x => x.id === nodeDrag.id);
+      if (n) n.ui = { x: nx, y: ny };
+    }
+    renderCanvas();
+  } else if (wireDrag) {
+    const rect = wrap.getBoundingClientRect();
+    wireDrag.mx = (ev.clientX - rect.left - view.x) / view.scale;
+    wireDrag.my = (ev.clientY - rect.top - view.y) / view.scale;
+    renderWires();
+  } else if (panDrag) {
+    view.x = panDrag.vx + (ev.clientX - panDrag.sx);
+    view.y = panDrag.vy + (ev.clientY - panDrag.sy);
+    renderCanvas();
+  }
+};
+window.onmouseup = (ev) => {
+  if (wireDrag) {
+    const targetPort = ev.target?.dataset?.port === "in" ? ev.target.dataset.nodeId : null;
+    if (targetPort && targetPort !== "__trigger__" && targetPort !== wireDrag.from) {
+      const targetNode = wf.nodes.find(n => n.id === targetPort);
+      if (targetNode && wireDrag.from !== "__trigger__") {
+        targetNode.depends_on = Array.from(new Set([...(targetNode.depends_on || []), wireDrag.from]));
+      }
+    }
+    wireDrag = null;
+    renderCanvas();
+  }
+  nodeDrag = null;
+  panDrag = null;
+  wrap.classList.remove("panning");
+};
+wrap.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  zoomBy(ev.deltaY < 0 ? 1.08 : 0.92);
+}, { passive: false });
+
+window.addEventListener("keydown", (ev) => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+  if (ev.key === "Delete" || ev.key === "Backspace") deleteSelected();
+});
+
+function zoomBy(factor) {
+  view.scale = Math.max(0.4, Math.min(2.0, view.scale * factor));
+  renderCanvas();
+}
+function resetView() { view = { x: 80, y: 80, scale: 1 }; renderCanvas(); }
+
+function deleteSelected() {
+  if (selectedEdge && selectedEdge.from !== "__trigger__") {
+    const n = wf.nodes.find(x => x.id === selectedEdge.to);
+    if (n) n.depends_on = (n.depends_on || []).filter(d => d !== selectedEdge.from);
+    selectedEdge = null;
+    renderCanvas();
+    return;
+  }
+  if (selectedNodeId && selectedNodeId !== "__trigger__") {
+    wf.nodes = wf.nodes.filter(n => n.id !== selectedNodeId);
+    wf.nodes.forEach(n => { n.depends_on = (n.depends_on || []).filter(d => d !== selectedNodeId); });
+    selectedNodeId = null;
+    renderCanvas();
+    renderInspector();
+  }
+}
+
+function renderInspector() {
+  const box = document.getElementById("inspectorArea");
+  if (!selectedNodeId) {
+    box.innerHTML = `<div class="hint">Select a trigger or node on the canvas to configure it.</div>`;
+    return;
+  }
+  if (selectedNodeId === "__trigger__") {
+    const t = wf.trigger || { type: "manual", config: {} };
+    const cfgStr = JSON.stringify(t.config || {}, null, 2);
+    box.innerHTML = `
+      <div class="sec-title">Trigger Configuration</div>
+      <div class="field"><label>Trigger Type</label>
+        <select id="trigType">
+          ${["manual","daily","schedule","cron","interval","file_download","app_open","battery","network","voice"].map(k => `<option value="${k}" ${t.type===k?"selected":""}>${k}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field"><label>Trigger Config (JSON)</label>
+        <textarea id="trigCfg" rows="5">${esc(cfgStr)}</textarea>
+      </div>
+      <div class="hint">Examples: {"time":"08:00"} · {"path":"~/Downloads","pattern":"*.pdf"} · {"app":"notepad"} · {"below_percent":20}</div>
+    `;
+    document.getElementById("trigType").onchange = (e) => {
+      const tp = e.target.value;
+      const defaults = { daily:{time:"08:00"}, interval:{interval_seconds:300}, cron:{cron:"0 8 * * *"}, file_download:{path:"~/Downloads",pattern:"*"}, app_open:{app:"notepad"}, battery:{below_percent:20}, network:{online:true} };
+      wf.trigger = { type: tp, config: defaults[tp] || {} };
+      renderInspector();
+      renderCanvas();
+    };
+    document.getElementById("trigCfg").onchange = (e) => {
+      try { wf.trigger.config = JSON.parse(e.target.value || "{}"); renderCanvas(); setStatus("Trigger updated"); }
+      catch (err) { setStatus("Invalid JSON in trigger config", "err"); }
+    };
+    return;
+  }
+
+  const n = wf.nodes.find(x => x.id === selectedNodeId);
+  if (!n) return;
+  const toolOpts = toolsCatalog.map(t => `<option value="${esc(t.name)}"></option>`).join("");
+  box.innerHTML = `
+    <div class="sec-title">Node: ${esc(n.id)}</div>
+    <div class="field"><label>Node ID</label><input id="ndId" type="text" value="${esc(n.id)}" /></div>
+    <div class="field"><label>Kind</label>
+      <select id="ndKind">
+        ${["action","condition","delay","noop"].map(k => `<option value="${k}" ${n.kind===k?"selected":""}>${k}</option>`).join("")}
+      </select>
+    </div>
+    ${n.kind === "action" ? `
+      <div class="field"><label>Tool</label><input id="ndTool" list="toolDatalist" type="text" value="${esc(n.tool || "")}" /><datalist id="toolDatalist">${toolOpts}</datalist></div>
+      <div class="field"><label>Arguments (JSON)</label><textarea id="ndArgs" rows="5">${esc(JSON.stringify(n.args || {}, null, 2))}</textarea></div>
+    ` : ""}
+    ${n.kind === "delay" ? `<div class="field"><label>Delay Seconds</label><input id="ndDelay" type="number" min="0" value="${Number(n.delay_seconds || 0)}" /></div>` : ""}
+    <div class="field"><label>Condition (optional string or JSON)</label><input id="ndCond" type="text" value="${esc(n.condition == null ? "" : (typeof n.condition === "string" ? n.condition : JSON.stringify(n.condition)))}" placeholder="e.g. nodes.step_1.success" /></div>
+    <div class="row">
+      <div class="field" style="flex:1;"><label>Retries (0-2)</label><input id="ndRetries" type="number" min="0" max="2" value="${Number(n.max_retries || 0)}" /></div>
+      <div class="field" style="flex:1;"><label>Timeout (s)</label><input id="ndTimeout" type="number" min="0" value="${Number(n.timeout_s || 0)}" /></div>
+    </div>
+  `;
+  document.getElementById("ndId").onchange = (e) => {
+    const newId = e.target.value.trim();
+    if (!newId || wf.nodes.some(x => x !== n && x.id === newId)) return setStatus("Unique ID required", "err");
+    const oldId = n.id;
+    n.id = newId;
+    wf.nodes.forEach(x => { x.depends_on = (x.depends_on || []).map(d => d === oldId ? newId : d); });
+    selectedNodeId = newId;
+    renderCanvas();
+    renderInspector();
+  };
+  document.getElementById("ndKind").onchange = (e) => { n.kind = e.target.value; renderCanvas(); renderInspector(); };
+  if (document.getElementById("ndTool")) {
+    document.getElementById("ndTool").onchange = (e) => { n.tool = e.target.value.trim(); renderCanvas(); };
+  }
+  if (document.getElementById("ndArgs")) {
+    document.getElementById("ndArgs").onchange = (e) => {
+      try { n.args = JSON.parse(e.target.value || "{}"); renderCanvas(); setStatus("Args updated"); }
+      catch { setStatus("Invalid JSON in args", "err"); }
+    };
+  }
+  if (document.getElementById("ndDelay")) {
+    document.getElementById("ndDelay").onchange = (e) => { n.delay_seconds = Math.max(0, Number(e.target.value || 0)); renderCanvas(); };
+  }
+  document.getElementById("ndCond").onchange = (e) => {
+    const raw = e.target.value.trim();
+    if (!raw) { n.condition = null; }
+    else if (raw.startsWith("{")) { try { n.condition = JSON.parse(raw); } catch { return setStatus("Invalid condition JSON", "err"); } }
+    else { n.condition = raw; }
+    renderCanvas();
+  };
+  document.getElementById("ndRetries").onchange = (e) => { n.max_retries = Math.max(0, Math.min(2, Number(e.target.value || 0))); };
+  document.getElementById("ndTimeout").onchange = (e) => { n.timeout_s = Math.max(0, Number(e.target.value || 0)); };
+}
+
+async function validateCurrent() {
+  try {
+    const res = await api("/api/validate", { method: "POST", body: JSON.stringify(wf) });
+    if (res.ok) setStatus("Valid DAG", "ok");
+    else setStatus(res.error || "Invalid", "err");
+  } catch (e) { setStatus(e.message, "err"); }
+}
+
+async function saveWorkflow() {
+  try {
+    const res = await api("/api/workflows", { method: "POST", body: JSON.stringify(wf) });
+    wf = res.workflow;
+    const listRes = await api("/api/workflows");
+    savedWorkflows = listRes.workflows || [];
+    loadWorkflowObject(wf);
+    setStatus("Saved " + wf.id, "ok");
+  } catch (e) { setStatus(e.message, "err"); }
+}
+
+async function deleteCurrent() {
+  if (!wf.id) return newWorkflow();
+  try {
+    await api(`/api/workflows/${encodeURIComponent(wf.id)}`, { method: "DELETE" });
+    const listRes = await api("/api/workflows");
+    savedWorkflows = listRes.workflows || [];
+    newWorkflow();
+    setStatus("Deleted", "ok");
+  } catch (e) { setStatus(e.message, "err"); }
+}
+
+async function generateFromAI() {
+  const txt = document.getElementById("aiPrompt").value.trim();
+  if (!txt) return;
+  setStatus("Generating...");
+  try {
+    const res = await api("/api/generate", { method: "POST", body: JSON.stringify({ instruction: txt }) });
+    loadWorkflowObject(res.workflow);
+    autoLayout();
+    setStatus("Generated draft", "ok");
+  } catch (e) { setStatus(e.message, "err"); }
+}
+
+async function runNow() {
+  try {
+    if (!wf.id) await saveWorkflow();
+    else await api("/api/workflows", { method: "POST", body: JSON.stringify(wf) });
+    const res = await api(`/api/workflows/${encodeURIComponent(wf.id)}/run`, { method: "POST", body: "{}" });
+    const runId = res.run_id;
+    setStatus("Running " + runId);
+    for (let i = 0; i < 40; i++) {
+      await new Promise(r => setTimeout(r, 250));
+      const rData = await api(`/api/runs/${encodeURIComponent(runId)}`);
+      const run = rData.run;
+      if (run) {
+        nodeRunStates = run.node_states || {};
+        renderCanvas();
+        if (["done", "failed", "cancelled", "waiting", "needs_confirmation"].includes(run.status)) {
+          setStatus(`Run ${run.status}`, run.status === "done" ? "ok" : "err");
+          break;
+        }
+      }
+    }
+    await refreshRuns();
+  } catch (e) { setStatus(e.message, "err"); }
+}
+
+async function refreshRuns() {
+  try {
+    const res = await api("/api/runs");
+    const runs = res.runs || [];
+    const el = document.getElementById("runLog");
+    el.innerHTML = runs.length
+      ? runs.slice(0, 12).map(r => `<div>[${esc(r.status)}] ${esc(r.workflow_name)} (${esc(r.run_id)})</div>`).join("")
+      : "No runs yet.";
+  } catch (_) {}
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+bootstrap();
+</script>
+</body>
+</html>
