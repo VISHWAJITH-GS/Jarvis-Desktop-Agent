@@ -155,13 +155,27 @@ def _option(value, low, high, code):
     return value
 
 
-def _route(start, end, monitors, duration):
+def _arc_point(p0, p1, t):
+    """Smooth ease-in-out arc from OpenUltron's cursor_render.flight (pure math)."""
+    e = 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, t)))
+    lift = min(140.0, math.dist(p0, p1) / 4.0)
+    return (
+        p0[0] + (p1[0] - p0[0]) * e,
+        p0[1] + (p1[1] - p0[1]) * e - lift * math.sin(math.pi * e),
+    )
+
+
+def _route(start, end, monitors, duration, *, arc=False):
     """Plan before pressing. Skip gaps on approach, never drag through a gap."""
     count = max(1, math.ceil(duration / _INTERVAL))
     for step in range(1, count + 1):
         t = step / count
-        s = t * t * (3 - 2 * t)
-        point = end if step == count else tuple(round(a + (b - a) * s) for a, b in zip(start, end))
+        if arc:
+            rx, ry = _arc_point(start, end, t)
+            point = end if step == count else (round(rx), round(ry))
+        else:
+            s = t * t * (3 - 2 * t)
+            point = end if step == count else tuple(round(a + (b - a) * s) for a, b in zip(start, end))
         if any(m.contains(*point) for m in monitors):
             display_at(monitors, *point)
             yield duration * t, point
@@ -220,14 +234,16 @@ class Gesture:
             self.cancel.wait(min(remaining, _INTERVAL))
             self.check()
 
-    def move(self, end, duration):
+    def move(self, end, duration, *, arc=False, label="", verb="", target_box=None):
         self.check(layout=True)
         if self.position == end:
             return
         if self.held:
             _check_drag_path(self.position, end, self.monitors)
+        from actions.desktop_input import emit_cursor_state
+
         start = time.monotonic()
-        for elapsed, point in _route(self.position, end, self.monitors, duration):
+        for elapsed, point in _route(self.position, end, self.monitors, duration, arc=arc):
             self.wait(start + elapsed - time.monotonic())
             self.check()
             if point != self.position:
@@ -236,6 +252,17 @@ class Gesture:
                 self.position = point
                 if self.dm.get_cursor_position() != point:
                     raise DisplayError("landing_failed")
+                if arc:
+                    emit_cursor_state(
+                        {
+                            "x": point[0],
+                            "y": point[1],
+                            "state": "flying",
+                            "verb": verb,
+                            "label": label,
+                            "target": target_box,
+                        }
+                    )
         self.check(layout=True)
         if self.position != end:
             raise DisplayError("landing_failed")
@@ -335,6 +362,8 @@ class Gesture:
                     raise DisplayError("ambiguous_coordinates")
                 keys = aliases
             x1, y1, x2, y2 = (p.get(k) for k in keys)
+            if any(v is None for v in (x1, y1, x2, y2)):
+                raise DisplayError("missing_coordinates")
             point, end = mapped(x1, y1), mapped(x2, y2)
             _check_drag_path(point, end, self.monitors)
         elif "x" in p or "y" in p:
@@ -446,6 +475,7 @@ class Gesture:
             direction, amount = p.get("direction", "down"), p.get("amount", 3)
             if direction not in ("up", "down", "left", "right") or type(amount) is not int or not 1 <= amount <= 300:
                 raise DisplayError("invalid_scroll")
+            amount = min(amount, 20)
 
         point, end, expected = self.resolve(action, p, data)
         data["button"] = button
@@ -470,9 +500,26 @@ class Gesture:
             return
         if drag:
             destination = self.target(end)
-        self.move(point, 0.2 if drag else duration)
+        from actions.desktop_input import emit_cursor_state, is_guided_mode
+
+        guided = (p.get("guided") if isinstance(p.get("guided"), bool) else is_guided_mode()) and action not in (
+            "click_here",
+            "click_cursor_position",
+        )
+        tbox = None
+        if target.identity and target.identity[-1]:
+            l, t_, r, b = target.identity[-1]
+            tbox = (l, t_, r, b)
+        label = str(p.get("name") or p.get("description") or "")[:40]
+        if guided and tbox:
+            emit_cursor_state(
+                {"x": self.position[0], "y": self.position[1], "state": "flying", "verb": action, "label": label, "target": tbox}
+            )
+        self.move(point, 0.2 if drag else duration, arc=guided, label=label, verb=action, target_box=tbox)
         self.recheck(target)
         if action == "move":
+            if guided:
+                emit_cursor_state({"x": point[0], "y": point[1], "state": "done", "verb": "move", "label": label, "target": tbox})
             return
         if action == "button_down":
             self.down(button)
@@ -482,7 +529,7 @@ class Gesture:
                 self.down(key)
             if drag:
                 self.down(button)
-                self.move(end, duration)
+                self.move(end, duration, arc=guided, label=label, verb="drag")
                 self.recheck(destination)
                 self.release(button)
             elif action == "scroll":
@@ -493,6 +540,8 @@ class Gesture:
                 before = None
                 if data["target"] in ("uia", "visual"):
                     before = self.dm.sample(point, display_at(self.monitors, *point), radius=160)
+                if guided:
+                    emit_cursor_state({"x": point[0], "y": point[1], "state": "click", "verb": action, "label": label, "target": tbox, "click_t": time.time()})
                 for index in range(clicks):
                     if index:
                         self.wait(0.06)
@@ -504,6 +553,8 @@ class Gesture:
                     self.verify_change(point, before, "click_unverified")
                     data["verification"] = "screen_change"
             self.cleanup()
+        if guided:
+            emit_cursor_state({"x": self.position[0], "y": self.position[1], "state": "done", "verb": action, "label": label, "target": tbox})
         self.check(layout=True)
 
 
@@ -569,6 +620,10 @@ class PointerController:
                 "double_click",
                 "move",
                 "click_coordinates",
+                "click_element",
+                "double_click_element",
+                "screen_click",
+                "screen_find",
             ) and not any(p.get(k) is not None for k in ("x", "y", "name", "description", "target", "text", "item")):
                 raise DisplayError("missing_coordinates")
             if cancel_event is not None and cancel_event.is_set():

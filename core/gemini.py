@@ -69,8 +69,8 @@ import asyncio
 import json
 import re
 import sys
-import time
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -168,10 +168,10 @@ _LADDERS = {
     ),
     SMART: (
         LIVE,
-        "gemini-2.5-flash",
         "gemini-3.5-flash",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
+        "gemini-2.5-flash",
         "gemini-3.6-flash",
         "gemini-3-flash-preview",
         "gemini-flash-latest",
@@ -179,7 +179,7 @@ _LADDERS = {
     # Grounded search needs response.candidates[...].grounding_metadata, which a
     # Live turn does not produce. REST only, and it says so rather than silently
     # returning an answer with no sources behind it.
-    SEARCH: ("gemini-2.5-flash", "gemini-3.5-flash", "gemini-flash-latest"),
+    SEARCH: ("gemini-3.5-flash", "gemini-2.5-flash", "gemini-flash-latest"),
 }
 
 # The conversation's own model, and ONE careful fallback behind it.
@@ -717,7 +717,7 @@ def _to_openai_messages(contents, config) -> tuple[list[dict], Optional[float]]:
 
 def _provider_call(model: str, contents, config, timeout_ms: int):
     """Call alternative/local LLM provider, enforcing English-only instruction."""
-    from memory.config_manager import get_provider_fallback_enabled, get_provider_config
+    from memory.config_manager import get_provider_config, get_provider_fallback_enabled
 
     if not get_provider_fallback_enabled():
         raise RuntimeError("Provider fallback is disabled in config.")

@@ -626,7 +626,13 @@ class BackgroundWorkflowDispatcher:
         from core.key_pool import get_key_pool
 
         pool = get_key_pool()
-        candidate_models = ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest")
+        candidate_models = (
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-3.5-flash",
+            "gemini-2.5-flash",
+        )
 
         for model_name in candidate_models:
             key_idx, client = self.pool.get_client_with_index(worker_name, model=model_name)

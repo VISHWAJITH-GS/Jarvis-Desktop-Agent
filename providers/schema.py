@@ -82,10 +82,12 @@ _LIVE_ONLY = ("behavior", "scheduling")
 # "reminder", which would have quietly demoted it to an extra.
 CORE_TOOLS: tuple[str, ...] = (
     "takeover_desktop",
+    "jarvis_control",
     "windows_uia",
     "open_app",
     "computer_settings",
     "computer_control",
+    "computer_use",
     "file_search",
     "file_controller",
     "browser_control",

@@ -342,6 +342,17 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
     if tool == "open_app":
         return RiskTier.LOW
 
+    if tool == "pilot_mode":
+        if action in ("on", "off", "enable", "disable", "start", "stop", "status"):
+            return RiskTier.LOW
+        goal_txt = str(params.get("goal") or params.get("instruction") or params.get("task") or "").lower()
+        if any(
+            kw in goal_txt
+            for kw in ("delete", "remove", "format", "shutdown", "restart", "uninstall", "pay", "purchase", "buy", "send email")
+        ):
+            return RiskTier.MEDIUM
+        return RiskTier.LOW
+
     # 5b. Skill Learning & Management
     if tool == "skill_learner":
         if action in (
@@ -495,18 +506,56 @@ def _classify_default_tier(tool_name: str, params: Dict[str, Any]) -> RiskTier:
 
     # 9b. UI Primitives & Keyboard Shortcuts (Ctrl+A, Ctrl+C, Ctrl+V, clicking, scrolling, focus)
     UI_PRIMITIVE_ACTIONS = {
-        "hotkey", "press", "press_key", "key", "key_combination", "shortcut",
-        "click", "double_click", "right_click", "middle_click", "mouse_down", "mouse_up",
-        "move", "mouse_move", "scroll", "scroll_page", "scroll_element",
-        "type", "write", "paste", "copy", "select_all", "drag", "wait", "sleep",
-        "screenshot", "get_cursor_pos", "find_elements", "open_file_explorer_item",
-        "type_text", "focus", "select", "inspect", "get_text", "read", "uia_open",
+        "hotkey", "ui_hotkey", "press", "press_key", "key_press", "key", "key_combination", "shortcut",
+        "click", "left_click", "double_click", "right_click", "middle_click",
+        "mouse_down", "mouse_up", "button_down", "button_up", "click_element", "ui_click", "uia_click",
+        "double_click_element", "click_here", "click_cursor_position", "click_coordinates",
+        "screen_click", "screen_find", "move", "mouse_move", "scroll", "scroll_page",
+        "scroll_element", "scroll_window", "uia_scroll", "type", "smart_type", "write",
+        "paste", "copy", "select_all", "clear_field", "drag", "drag_and_drop", "wait", "sleep",
+        "screenshot", "get_cursor_pos", "find_elements", "find_ui_element", "open_file_explorer_item",
+        "type_text", "ui_type", "uia_type", "insert_code", "type_code", "focus", "select",
+        "inspect", "inspect_window", "inspect_ui_tree", "inspect_screen", "inspect_active_window",
+        "get_text", "read", "uia_open", "cancel_pointer",
     }
-    if tool in ("computer_control", "windows_uia", "click_element", "input_text", "scroll_page", "scroll_element", "press_key"):
+    _RISKY_COMBOS = {
+        "alt+f4",
+        "ctrl+w",
+        "ctrl+shift+w",
+        "shift+delete",
+        "ctrl+shift+delete",
+        "ctrl+alt+delete",
+        "win+l",
+    }
+    _MOD_ORDER = ("ctrl", "shift", "alt", "win")
+    _KEY_NORM = {"control": "ctrl", "del": "delete", "return": "enter", "esc": "escape", "windows": "win"}
+    _RISKY_TARGET_RE = re.compile(
+        r"\b(delete|remove|erase|format|uninstall|install|send|post|publish|submit|buy|pay|purchase|"
+        r"order|transfer|empty recycle|reset|sign out|log ?out|shut ?down|restart|turn off|allow|grant)\b",
+        re.I,
+    )
+    if tool in ("computer_control", "computer_use", "windows_uia", "click_element", "input_text", "scroll_page", "scroll_element", "press_key"):
         if action in ("cmd", "shell", "run", "terminal", "execute", "run_command", "powershell", "execute_code", "execute_script"):
             return RiskTier.HIGH
+        if action in ("hotkey", "ui_hotkey", "key_combination", "shortcut", "press", "press_key", "key_press"):
+            raw_keys = params.get("keys") or params.get("key") or ""
+            if isinstance(raw_keys, (list, tuple)):
+                parts = [_KEY_NORM.get(str(k).strip().lower(), str(k).strip().lower()) for k in raw_keys if str(k).strip()]
+            else:
+                parts = [_KEY_NORM.get(k.strip().lower(), k.strip().lower()) for k in str(raw_keys).split("+") if k.strip()]
+            mods = [_KEY_NORM.get(str(m).strip().lower(), str(m).strip().lower()) for m in (params.get("modifiers") or []) if str(m).strip()]
+            all_keys = mods + parts
+            norm_mods = sorted((k for k in all_keys if k in _MOD_ORDER), key=_MOD_ORDER.index)
+            rest = [k for k in all_keys if k not in _MOD_ORDER]
+            combo = "+".join(norm_mods + rest)
+            if combo in _RISKY_COMBOS:
+                return RiskTier.MEDIUM
+        if action in ("click", "left_click", "double_click", "click_element", "ui_click", "uia_click", "double_click_element", "screen_click"):
+            tgt = str(params.get("name") or params.get("element_name") or params.get("description") or "")
+            if tgt and _RISKY_TARGET_RE.search(tgt):
+                return RiskTier.MEDIUM
         if action in UI_PRIMITIVE_ACTIONS or tool in ("click_element", "input_text", "scroll_page", "scroll_element", "press_key"):
-            if tool in ("input_text", "press_key", "click_element") or action in ("type", "input", "input_text", "press_key", "click"):
+            if tool in ("input_text", "press_key", "click_element") or action in ("type", "type_text", "ui_type", "uia_type", "input", "input_text", "press_key", "press", "click"):
                 try:
                     from actions.whatsapp_gate import is_whatsapp_send_action
                     if is_whatsapp_send_action(action or tool, params):

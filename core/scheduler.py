@@ -17,9 +17,14 @@ import sqlite3
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
+from zoneinfo import ZoneInfo
+
+from croniter import croniter
 
 from memory.config_manager import get_user_data_dir
 
@@ -81,6 +86,7 @@ class Scheduler:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._bg_tasks: dict[str, dict[str, Any]] = {}
+        self._active_cancels: dict[str, threading.Event] = {}
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -108,10 +114,22 @@ class Scheduler:
                     consecutive_failures INTEGER DEFAULT 0,
                     cooldown_s INTEGER DEFAULT 0,
                     max_runs_per_hour INTEGER DEFAULT 12,
+                    max_retries INTEGER DEFAULT 0,
+                    retry_backoff_s REAL DEFAULT 1.0,
+                    timeout_s REAL DEFAULT 0.0,
                     created_at TEXT NOT NULL
                 )
                 """
             )
+            for col_sql in (
+                "ALTER TABLE jobs ADD COLUMN max_retries INTEGER DEFAULT 0",
+                "ALTER TABLE jobs ADD COLUMN retry_backoff_s REAL DEFAULT 1.0",
+                "ALTER TABLE jobs ADD COLUMN timeout_s REAL DEFAULT 0.0",
+            ):
+                try:
+                    conn.execute(col_sql)
+                except sqlite3.OperationalError:
+                    pass
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS audit_log (
@@ -124,12 +142,28 @@ class Scheduler:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS task_run_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    success INTEGER NOT NULL DEFAULT 0,
+                    attempt INTEGER NOT NULL DEFAULT 1,
+                    result TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
 
     def kill_all(self) -> None:
         """Global kill switch: stop all scheduled and background runs immediately."""
         self._killed = True
         self._stop_event.set()
         with self._lock:
+            for ev in self._active_cancels.values():
+                ev.set()
             for t in self._bg_tasks.values():
                 if t.get("status") == "running":
                     t["status"] = "cancelled"
@@ -152,11 +186,18 @@ class Scheduler:
         pre_approved: bool = False,
         cooldown_s: int = 0,
         max_runs_per_hour: int = 12,
+        max_retries: int = 0,
+        retry_backoff_s: float = 1.0,
+        timeout_s: float = 0.0,
     ) -> dict[str, Any]:
         if action_type == "workflow":
             ok, msg = validate_workflow(action_payload.get("steps", []))
             if not ok:
                 raise ValueError(msg)
+        if (schedule_type or "").lower() == "cron":
+            expr = str(schedule_spec.get("expr") or schedule_spec.get("cron") or "").strip()
+            if not expr or not croniter.is_valid(expr):
+                raise ValueError(f"Invalid cron expression: {expr!r}")
 
         job_id = uuid.uuid4().hex[:12]
         now = self._now_fn()
@@ -167,8 +208,8 @@ class Scheduler:
                 INSERT INTO jobs (
                     id, name, schedule_type, schedule_spec, action_type, action_payload,
                     missed_policy, enabled, pre_approved, next_run, cooldown_s,
-                    max_runs_per_hour, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+                    max_runs_per_hour, max_retries, retry_backoff_s, timeout_s, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job_id,
@@ -182,6 +223,9 @@ class Scheduler:
                     next_run.isoformat() if next_run else None,
                     int(cooldown_s or 0),
                     int(max_runs_per_hour or 12),
+                    max(0, int(max_retries or 0)),
+                    max(0.0, float(retry_backoff_s or 0.0)),
+                    max(0.0, float(timeout_s or 0.0)),
                     now.isoformat(),
                 ),
             )
@@ -224,6 +268,39 @@ class Scheduler:
                 rows = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (lim,)).fetchall()
         return [dict(r) for r in rows]
 
+    def get_task_run_logs(self, task_id: Optional[str] = None, limit: int = 50) -> list[dict[str, Any]]:
+        lim = max(1, min(int(limit or 50), 200))
+        with self._lock, self._connect() as conn:
+            if task_id:
+                rows = conn.execute(
+                    "SELECT * FROM task_run_logs WHERE task_id = ? ORDER BY id DESC LIMIT ?",
+                    (task_id, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM task_run_logs ORDER BY id DESC LIMIT ?", (lim,)).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "task_id": r["task_id"],
+                "started_at": r["started_at"],
+                "finished_at": r["finished_at"],
+                "success": bool(r["success"]),
+                "attempt": r["attempt"],
+                "result": r["result"],
+                "error": r["error"],
+            }
+            for r in rows
+        ]
+
+    def cancel_job_run(self, job_id: str) -> bool:
+        """Signal cancellation for a currently running scheduled job."""
+        with self._lock:
+            ev = self._active_cancels.get(job_id)
+            if ev is not None:
+                ev.set()
+                return True
+        return False
+
     def _is_step_allowed_unattended(self, tool_name: str, pre_approved: bool) -> bool:
         if pre_approved:
             return True
@@ -247,79 +324,119 @@ class Scheduler:
         pre_approved = bool(job.get("pre_approved", False))
         action_type = job["action_type"]
         payload = job["action_payload"]
-        statuses: list[str] = []
+        max_retries = max(0, int(job.get("max_retries", 0) or 0))
+        backoff_s = max(0.0, float(job.get("retry_backoff_s", 1.0) or 0.0))
+        timeout_s = max(0.0, float(job.get("timeout_s", 0.0) or 0.0))
+        cancel_ev = threading.Event()
+        with self._lock:
+            self._active_cancels[job_id] = cancel_ev
 
-        with self._sem:
-            if self._killed:
-                return {"ok": False, "status": "killed", "error": "Global kill switch is active"}
+        def _invoke_with_timeout(fn: Callable[[], Any]) -> Any:
+            if timeout_s <= 0:
+                return fn()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                fut = pool.submit(fn)
+                try:
+                    return fut.result(timeout=timeout_s)
+                except FutureTimeoutError as exc:
+                    fut.cancel()
+                    raise TimeoutError(f"Job '{job_id}' exceeded timeout ({timeout_s}s)") from exc
 
-            try:
-                if action_type == "tool":
-                    tname = str(payload.get("tool", ""))
-                    if not self._is_step_allowed_unattended(tname, pre_approved):
-                        statuses.append("pending_confirmation")
-                        self._record_audit(job_id, trigger_type, statuses, time.monotonic() - t0)
-                        return {"ok": False, "status": "pending_confirmation", "error": f"Tool '{tname}' requires pre-approval"}
-                    if self._dispatcher:
-                        res = self._dispatcher(tname, payload.get("args", {}))
-                        st = str(getattr(res, "status", None) or (res.get("status") if isinstance(res, dict) else "done"))
-                        statuses.append(st)
-                    else:
-                        statuses.append("done")
+        try:
+            with self._sem:
+                if self._killed or cancel_ev.is_set():
+                    return {"ok": False, "status": "cancelled" if cancel_ev.is_set() else "killed", "error": "Run cancelled or killed"}
 
-                elif action_type == "workflow":
-                    prev_data: dict[str, Any] = {}
-                    prev_status = "done"
-                    for st_def in payload.get("steps", []):
-                        cond = st_def.get("if")
-                        if cond and str(cond) != prev_status:
-                            statuses.append("skipped")
-                            continue
-                        tname = str(st_def.get("tool", ""))
-                        if tname and not self._is_step_allowed_unattended(tname, pre_approved):
-                            statuses.append("pending_confirmation")
-                            self._record_audit(job_id, trigger_type, statuses, time.monotonic() - t0)
-                            return {"ok": False, "status": "pending_confirmation", "error": f"Step '{tname}' requires pre-approval"}
-                        resolved_args = _resolve_prev_placeholders(copy.deepcopy(st_def.get("args", {})), prev_data)
-                        if self._dispatcher and tname:
-                            res = self._dispatcher(tname, resolved_args)
-                            prev_status = str(getattr(res, "status", None) or (res.get("status") if isinstance(res, dict) else "done"))
-                            data = getattr(res, "data", None) or (res.get("data") if isinstance(res, dict) else {})
-                            if isinstance(data, dict):
-                                prev_data.update(data)
-                        else:
+                last_exc: Optional[Exception] = None
+                for attempt in range(1, max_retries + 2):
+                    if self._killed or cancel_ev.is_set():
+                        return {"ok": False, "status": "cancelled", "error": "Run cancelled"}
+
+                    started_iso = self._now_fn().isoformat()
+                    statuses: list[str] = []
+                    try:
+                        if action_type == "tool":
+                            tname = str(payload.get("tool", ""))
+                            if not self._is_step_allowed_unattended(tname, pre_approved):
+                                statuses.append("pending_confirmation")
+                                self._record_audit(job_id, trigger_type, statuses, time.monotonic() - t0)
+                                self._record_task_run(job_id, started_iso, False, attempt, "", f"Tool '{tname}' requires pre-approval")
+                                return {"ok": False, "status": "pending_confirmation", "error": f"Tool '{tname}' requires pre-approval"}
+                            if self._dispatcher:
+                                res = _invoke_with_timeout(lambda: self._dispatcher(tname, payload.get("args", {})))
+                                st = str(getattr(res, "status", None) or (res.get("status") if isinstance(res, dict) else "done"))
+                                statuses.append(st)
+                            else:
+                                statuses.append("done")
+
+                        elif action_type == "workflow":
+                            prev_data: dict[str, Any] = {}
                             prev_status = "done"
-                        statuses.append(prev_status)
+                            for st_def in payload.get("steps", []):
+                                if self._killed or cancel_ev.is_set():
+                                    raise InterruptedError("Workflow cancelled")
+                                cond = st_def.get("if")
+                                if cond and str(cond) != prev_status:
+                                    statuses.append("skipped")
+                                    continue
+                                tname = str(st_def.get("tool", ""))
+                                if tname and not self._is_step_allowed_unattended(tname, pre_approved):
+                                    statuses.append("pending_confirmation")
+                                    self._record_audit(job_id, trigger_type, statuses, time.monotonic() - t0)
+                                    self._record_task_run(job_id, started_iso, False, attempt, "", f"Step '{tname}' requires pre-approval")
+                                    return {"ok": False, "status": "pending_confirmation", "error": f"Step '{tname}' requires pre-approval"}
+                                resolved_args = _resolve_prev_placeholders(copy.deepcopy(st_def.get("args", {})), prev_data)
+                                if self._dispatcher and tname:
+                                    res = _invoke_with_timeout(lambda tn=tname, ra=resolved_args: self._dispatcher(tn, ra))
+                                    prev_status = str(getattr(res, "status", None) or (res.get("status") if isinstance(res, dict) else "done"))
+                                    data = getattr(res, "data", None) or (res.get("data") if isinstance(res, dict) else {})
+                                    if isinstance(data, dict):
+                                        prev_data.update(data)
+                                else:
+                                    prev_status = "done"
+                                statuses.append(prev_status)
 
-                elif action_type == "prompt":
-                    statuses.append("done")
+                        elif action_type == "prompt":
+                            statuses.append("done")
 
-                now = self._now_fn()
-                next_run = self._compute_next_run(job["schedule_type"], job["schedule_spec"], now)
-                with self._lock, self._connect() as conn:
-                    conn.execute(
-                        """
-                        UPDATE jobs SET last_run = ?, last_status = ?, consecutive_failures = 0, next_run = ?
-                        WHERE id = ?
-                        """,
-                        (now.isoformat(), "done", next_run.isoformat() if next_run else None, job_id),
-                    )
-                self._record_audit(job_id, trigger_type, statuses, time.monotonic() - t0)
-                if self._on_deliver:
-                    self._on_deliver({"job_id": job_id, "name": job["name"], "status": "done", "statuses": statuses})
-                return {"ok": True, "status": "done", "statuses": statuses}
+                        now = self._now_fn()
+                        next_run = self._compute_next_run(job["schedule_type"], job["schedule_spec"], now)
+                        with self._lock, self._connect() as conn:
+                            conn.execute(
+                                """
+                                UPDATE jobs SET last_run = ?, last_status = ?, consecutive_failures = 0, next_run = ?
+                                WHERE id = ?
+                                """,
+                                (now.isoformat(), "done", next_run.isoformat() if next_run else None, job_id),
+                            )
+                        self._record_audit(job_id, trigger_type, statuses, time.monotonic() - t0)
+                        self._record_task_run(job_id, started_iso, True, attempt, json.dumps(statuses), "")
+                        if self._on_deliver:
+                            self._on_deliver({"job_id": job_id, "name": job["name"], "status": "done", "statuses": statuses})
+                        return {"ok": True, "status": "done", "statuses": statuses, "attempt": attempt}
 
-            except Exception as exc:
-                fails = int(job.get("consecutive_failures", 0)) + 1
-                enabled = 0 if fails >= 3 else int(job.get("enabled", 1))
-                with self._lock, self._connect() as conn:
-                    conn.execute(
-                        "UPDATE jobs SET last_status = ?, consecutive_failures = ?, enabled = ? WHERE id = ?",
-                        (f"failed: {exc}", fails, enabled, job_id),
-                    )
-                statuses.append("failed")
-                self._record_audit(job_id, trigger_type, statuses, time.monotonic() - t0)
-                return {"ok": False, "status": "failed", "error": str(exc), "auto_paused": enabled == 0}
+                    except Exception as exc:
+                        last_exc = exc
+                        self._record_task_run(job_id, started_iso, False, attempt, "", str(exc))
+                        if attempt <= max_retries and not self._killed and not cancel_ev.is_set():
+                            if backoff_s > 0:
+                                time.sleep(backoff_s * attempt)
+                            continue
+                        fails = int(job.get("consecutive_failures", 0)) + 1
+                        enabled = 0 if fails >= 3 else int(job.get("enabled", 1))
+                        with self._lock, self._connect() as conn:
+                            conn.execute(
+                                "UPDATE jobs SET last_status = ?, consecutive_failures = ?, enabled = ? WHERE id = ?",
+                                (f"failed: {exc}", fails, enabled, job_id),
+                            )
+                        statuses.append("failed")
+                        self._record_audit(job_id, trigger_type, statuses, time.monotonic() - t0)
+                        return {"ok": False, "status": "failed", "error": str(exc), "auto_paused": enabled == 0, "attempts": attempt}
+
+                return {"ok": False, "status": "failed", "error": str(last_exc or "unknown error")}
+        finally:
+            with self._lock:
+                self._active_cancels.pop(job_id, None)
 
     def tick(self) -> list[dict[str, Any]]:
         """Evaluate due jobs once (useful for deterministic unit tests and background loop)."""
@@ -391,6 +508,32 @@ class Scheduler:
                 (job_id, trigger_type, json.dumps(statuses), round(duration_s, 4), self._now_fn().isoformat()),
             )
 
+    def _record_task_run(
+        self,
+        task_id: str,
+        started_at: str,
+        success: bool,
+        attempt: int,
+        result: str,
+        error: str,
+    ) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO task_run_logs (task_id, started_at, finished_at, success, attempt, result, error)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task_id,
+                    started_at,
+                    self._now_fn().isoformat(),
+                    1 if success else 0,
+                    attempt,
+                    str(result)[:2000],
+                    str(error)[:2000],
+                ),
+            )
+
     @staticmethod
     def _compute_next_run(schedule_type: str, spec: dict[str, Any], now: datetime) -> Optional[datetime]:
         st = (schedule_type or "").lower()
@@ -403,6 +546,17 @@ class Scheduler:
         if st == "interval":
             secs = max(1, int(spec.get("seconds", 60)))
             return now + timedelta(seconds=secs)
+        if st == "cron":
+            expr = str(spec.get("expr") or spec.get("cron") or "").strip()
+            if not expr or not croniter.is_valid(expr):
+                return None
+            tz_name = str(spec.get("tz") or "").strip()
+            if tz_name:
+                tz = ZoneInfo(tz_name)
+                local_now = now.astimezone(tz)
+                nxt = croniter(expr, local_now).get_next(datetime)
+                return nxt.astimezone(now.tzinfo or timezone.utc)
+            return croniter(expr, now).get_next(datetime)
         if st == "daily":
             hh, mm = map(int, str(spec.get("time", "09:00")).split(":"))
             cand = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
@@ -421,6 +575,7 @@ class Scheduler:
 
     @staticmethod
     def _row_to_job(row: sqlite3.Row) -> dict[str, Any]:
+        keys = row.keys()
         return {
             "id": row["id"],
             "name": row["name"],
@@ -437,6 +592,9 @@ class Scheduler:
             "consecutive_failures": row["consecutive_failures"],
             "cooldown_s": row["cooldown_s"],
             "max_runs_per_hour": row["max_runs_per_hour"],
+            "max_retries": row["max_retries"] if "max_retries" in keys else 0,
+            "retry_backoff_s": row["retry_backoff_s"] if "retry_backoff_s" in keys else 1.0,
+            "timeout_s": row["timeout_s"] if "timeout_s" in keys else 0.0,
             "created_at": row["created_at"],
         }
 

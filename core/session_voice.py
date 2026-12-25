@@ -426,13 +426,15 @@ class LiveVoiceMixin:
             loop.call_soon_threadsafe(ev.set)
 
     def request_engine_switch(self, new_engine: str):
-        """Thread-safe: Switch active engine (gemini_live <-> local) without restart, keeping context."""
+        """Thread-safe: Keep Gemini Live active (jarvis-combined is Gemini-only)."""
         from memory import config_manager
-        target = config_manager.ENGINE_LOCAL if str(new_engine).lower() in ("local", "pipeline", "ollama") else config_manager.ENGINE_GEMINI_LIVE
+        if str(new_engine).lower() in ("local", "pipeline", "ollama"):
+            self.ui.write_log("SYS: Local/Ollama engines are disabled in this build; keeping Gemini Live active.")
+        target = config_manager.ENGINE_GEMINI_LIVE
         config_manager.set_active_engine(target)
         dest = config_manager.get_audio_destination_label()
         eng_name = target.replace('_', ' ').title()
-        self.ui.write_log(f"SYS: Engine switched to {eng_name}. Audio destination: {dest}")
+        self.ui.write_log(f"SYS: Engine active: {eng_name}. Audio destination: {dest}")
         self._just_switched_engine = True
         self.request_reconnect(keep_context=True, reason=f"engine switch to {target}")
 

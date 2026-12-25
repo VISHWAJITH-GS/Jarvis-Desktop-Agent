@@ -14,14 +14,19 @@ _SECRET_RE = re.compile(r"(AIza[0-9A-Za-z_-]{20,}|sk-[0-9A-Za-z]{20,}|Bearer\s+[
 
 
 def redact_secrets(text: str) -> str:
-    redacted = _SECRET_RE.sub("[REDACTED]", text)
     try:
-        from memory.config_manager import redact_secret
+        from core.safety_redact import redact
 
-        redacted = redact_secret(redacted)
+        return redact(text)
     except Exception:
-        pass
-    return redacted
+        redacted = _SECRET_RE.sub("[REDACTED]", text)
+        try:
+            from memory.config_manager import redact_secret
+
+            redacted = redact_secret(redacted)
+        except Exception:
+            pass
+        return redacted
 
 
 @dataclass

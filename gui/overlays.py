@@ -1,7 +1,5 @@
 from __future__ import annotations
-from PyQt6.QtCore import *
-from PyQt6.QtGui import *
-from PyQt6.QtWidgets import *
+
 import json
 import math
 import os
@@ -13,38 +11,43 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+from PyQt6.QtCore import *
+from PyQt6.QtGui import *
+from PyQt6.QtWidgets import *
+
 from gui.base import *
 from gui.base import (
+    _DEFAULT_H,
+    _DEFAULT_W,
+    _LEFT_W,
+    _MIN_H,
+    _MIN_W,
+    _OS,
+    _RIGHT_W,
     _WIN_HIDE,
-    _base_dir,
+    API_FILE,
     BASE_DIR,
     CONFIG_DIR,
-    API_FILE,
-    _read_full_config,
-    _DEFAULT_W,
-    _DEFAULT_H,
-    _MIN_W,
-    _MIN_H,
-    _LEFT_W,
-    _RIGHT_W,
-    _OS,
-    _ResizeEdge,
-    _detect_resize_edge,
+    HAVE_VIDEO,
+    QAudioOutput,
+    QGraphicsVideoItem,
+    QMediaPlayer,
+    _base_dir,
     _cursor_for_edge,
+    _detect_resize_edge,
     _FramelessWindowResizeMixin,
-    _SysMetrics,
+    _load_app_fonts,
     _metrics,
     _nvml_gpu_windows,
-    _load_app_fonts,
-    keena_font,
-    HAVE_VIDEO,
+    _read_full_config,
+    _ResizeEdge,
+    _SysMetrics,
     get_uicon,
-    QGraphicsVideoItem,
-    QAudioOutput,
-    QMediaPlayer,
+    keena_font,
 )
 from gui.theme import *
-from gui.theme import _RESIZE_MARGIN, _NO_SCROLLBAR_STYLE, _HUE_LINKED, _PALETTE_DEFAULTS, _lerp_color
+from gui.theme import _HUE_LINKED, _NO_SCROLLBAR_STYLE, _PALETTE_DEFAULTS, _RESIZE_MARGIN, _lerp_color
 
 
 class ScreenGlowOverlay(QWidget):
@@ -229,6 +232,147 @@ class ScreenGlowOverlay(QWidget):
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(rg)
                 painter.drawEllipse(int(tx - rad), int(ty - rad), int(rad * 2), int(rad * 2))
+        finally:
+            if painter.isActive():
+                painter.end()
+
+
+class GuidedCursorOverlay(QWidget):
+    """Non-focusing click-through overlay rendering Pilot-style cursor brackets, trail, and chip."""
+
+    _BOX_W = 560
+    _BOX_H = 240
+    _TIP_X = 70
+    _TIP_Y = 60
+
+    def __init__(self, parent=None):
+        super().__init__(None)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.resize(self._BOX_W, self._BOX_H)
+
+        self._state: dict = {
+            "x": 0.0,
+            "y": 0.0,
+            "state": "idle",
+            "verb": "",
+            "label": "",
+            "step": 0,
+            "typed": "",
+            "target": None,
+            "click_t": 0.0,
+            "target_t": 0.0,
+        }
+        self._trail: list[tuple[float, float]] = []
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self.hide_cursor)
+
+    def _dpr_for(self, x: float, y: float) -> float:
+        try:
+            from PyQt6.QtCore import QPoint
+            from PyQt6.QtGui import QGuiApplication
+
+            scr = QGuiApplication.screenAt(QPoint(round(x), round(y))) or QGuiApplication.primaryScreen()
+            if scr is not None:
+                dpr = float(scr.devicePixelRatio() or 1.0)
+                return dpr if dpr > 0 else 1.0
+        except Exception:
+            pass
+        return 1.0
+
+    def update_state(self, state: dict) -> None:
+        if not isinstance(state, dict):
+            return
+        raw_x = float(state.get("x", self._state["x"]))
+        raw_y = float(state.get("y", self._state["y"]))
+        # Physical Win32/UIA coordinates are scaled to logical Qt coordinates when physical=True
+        scale = self._dpr_for(raw_x, raw_y) if state.get("physical", True) else 1.0
+        x = raw_x / scale
+        y = raw_y / scale
+        norm_state = dict(state)
+        norm_state["x"] = x
+        norm_state["y"] = y
+        if isinstance(norm_state.get("target"), (tuple, list)) and len(norm_state["target"]) == 4:
+            t = norm_state["target"]
+            norm_state["target"] = (t[0] / scale, t[1] / scale, t[2] / scale, t[3] / scale)
+        if not self._trail or self._trail[-1] != (x, y):
+            self._trail.append((x, y))
+            if len(self._trail) > 14:
+                self._trail = self._trail[-14:]
+        if norm_state.get("target") and norm_state.get("target") != self._state.get("target"):
+            self._state["target_t"] = time.time()
+        self._state.update(norm_state)
+        self.move(round(x - self._TIP_X), round(y - self._TIP_Y))
+        if not self.isVisible():
+            self.show()
+        self.raise_()
+        self.update()
+        st = str(self._state.get("state") or "idle")
+        if st in ("done", "stopped", "error"):
+            self._hide_timer.start(2200)
+        else:
+            self._hide_timer.start(5000)
+
+    def hide_cursor(self) -> None:
+        self._hide_timer.stop()
+        self._trail.clear()
+        self.hide()
+
+    def paintEvent(self, event):
+        if not self.isVisible():
+            return
+        try:
+            from PIL import Image
+
+            from gui.cursor_render import draw_overlay
+        except Exception:
+            return
+        now = time.time()
+        x = float(self._state.get("x", 0.0))
+        y = float(self._state.get("y", 0.0))
+        ox = x - self._TIP_X
+        oy = y - self._TIP_Y
+        target = self._state.get("target")
+        rel_target = None
+        if target and len(target) == 4:
+            rel_target = (target[0] - ox, target[1] - oy, target[2] - ox, target[3] - oy)
+        click_t = float(self._state.get("click_t") or 0.0)
+        ripple = (now - click_t) / 0.45 if click_t else -1.0
+        if not (0.0 <= ripple <= 1.0):
+            ripple = -1.0
+        target_t = float(self._state.get("target_t") or now)
+        lock = min(1.0, max(0.0, (now - target_t) / 0.25)) if rel_target else 0.0
+        img = Image.new("RGBA", (self._BOX_W, self._BOX_H), (0, 0, 0, 0))
+        draw_overlay(
+            img,
+            1.0,
+            tip=(self._TIP_X, self._TIP_Y),
+            state=str(self._state.get("state") or "idle"),
+            t=now,
+            trail=[(px - ox, py - oy) for px, py in self._trail[:-1]],
+            target=rel_target,
+            lock=lock,
+            ripple=ripple,
+            label=str(self._state.get("label") or ""),
+            verb=str(self._state.get("verb") or ""),
+            step=int(self._state.get("step") or 0),
+            typed=str(self._state.get("typed") or ""),
+        )
+        raw = img.tobytes("raw", "RGBA")
+        qimg = QImage(raw, self._BOX_W, self._BOX_H, QImage.Format.Format_RGBA8888)
+        painter = QPainter(self)
+        if not painter.isActive():
+            return
+        try:
+            painter.drawImage(0, 0, qimg)
         finally:
             if painter.isActive():
                 painter.end()
@@ -1056,7 +1200,7 @@ class AudioDeviceOverlay(_HudOverlay):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        from core.audio_devices import list_devices, DEFAULT_LABEL
+        from core.audio_devices import DEFAULT_LABEL, list_devices
         from memory.config_manager import get_input_device, get_output_device
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -1197,13 +1341,13 @@ class AudioDeviceOverlay(_HudOverlay):
 
         # ── Bluetooth Options & Audio Routing Controls ───────────────────────
         from memory.config_manager import (
+            ROUTING_MODE_AUTO_HYBRID,
+            ROUTING_MODE_BLUETOOTH_ONLY,
+            ROUTING_MODE_BUILTIN_ONLY,
+            get_allow_bluetooth_mic,
+            get_audio_input_mode,
             get_audio_routing_mode,
             save_audio_routing_mode,
-            ROUTING_MODE_AUTO_HYBRID,
-            ROUTING_MODE_BUILTIN_ONLY,
-            ROUTING_MODE_BLUETOOTH_ONLY,
-            get_audio_input_mode,
-            get_allow_bluetooth_mic,
         )
 
         rcap = QLabel("AUDIO ROUTING ARCHITECTURE")
@@ -1330,7 +1474,6 @@ class AudioDeviceOverlay(_HudOverlay):
         stutter a drag, and there is no reason to make the interface wait for
         it.
         """
-        import threading
 
         value = self._vol.value()
         device = self._out_box.currentData() or ""
@@ -1376,7 +1519,6 @@ class AudioDeviceOverlay(_HudOverlay):
         Results come back by signal, not by timer. See the note on
         `_level_seen` above for why that distinction is the whole feature.
         """
-        import threading
 
         name = box.currentData() or ""
         self._active = (button, label, meter)
@@ -1467,12 +1609,12 @@ class AudioDeviceOverlay(_HudOverlay):
     def _apply(self):
         from core.audio_devices import is_bluetooth_device
         from memory.config_manager import (
-            save_input_device,
-            save_output_device,
-            save_audio_input_mode,
             save_allow_bluetooth_mic,
+            save_audio_input_mode,
             save_bt_mic_policy,
+            save_input_device,
             save_input_device_explicit,
+            save_output_device,
         )
 
         new_in = self._in_box.currentData() or ""
@@ -1711,12 +1853,12 @@ class LocalModelPickerOverlay(_HudOverlay):
         self._model_cards: dict[str, QPushButton] = {}
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            LocalModelPickerOverlay {{
+        self.setStyleSheet("""
+            LocalModelPickerOverlay {
                 background: rgba(12, 9, 3, 252);
                 border: 1px solid #f4b942;
                 border-radius: 8px;
-            }}
+            }
         """)
         self.setFixedWidth(self._OW)
 

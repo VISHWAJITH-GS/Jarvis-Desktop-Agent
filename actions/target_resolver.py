@@ -85,6 +85,19 @@ class TargetResolver:
                     role = "Button"
                     if label:
                         result = windows_uia.find_named_button(label)
+            if (
+                result.get("status") == "failed"
+                and not automation_id
+                and not parent_name
+                and re.search(r"\b(?:brave|chrome|edge|browser)\s+(?:browser\s+)?settings\b", query, re.I)
+            ):
+                for alias in ("Settings", "Customize and control Brave", "Customize and control Google Chrome", "Settings and more"):
+                    cand = windows_uia.find_element(alias, control_type=control_type, exact=True)
+                    if cand.get("status") == "success":
+                        label = alias
+                        role = control_type
+                        result = cand
+                        break
             if result.get("status") == "ambiguous" or result.get("disambiguated"):
                 raise DisplayError("ambiguous_target")
             if result.get("status") == "success":

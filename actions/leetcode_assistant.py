@@ -153,9 +153,10 @@ class LeetCodeAssistant:
     def inspect_editor_code(self) -> Optional[str]:
         """Inspect code in user's active editor via clipboard copy if permission granted."""
         try:
-            import pyperclip
-            import pyautogui
             import time
+
+            import pyautogui
+            import pyperclip
 
             # Save existing clipboard
             old_clip = pyperclip.paste()
@@ -545,7 +546,7 @@ def leetcode_assistant(parameters: dict = None, player=None, **kwargs) -> str:
 TOOL = {
     "name": "leetcode_assistant",
     "tier": "extra",
-    "permission": "READ_ONLY",
+    "permission": "read_only",
     "description": (
         "LeetCode + HackerRank DSA coach: progressive hints, pattern identification/explanation, "
         "18-week roadmap, daily problem, quiz, platform I/O conversion, progress & spaced repetition, "

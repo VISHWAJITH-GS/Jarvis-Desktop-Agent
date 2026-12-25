@@ -45,6 +45,29 @@ logger = logging.getLogger(__name__)
 _IS_WINDOWS = platform.system() == "Windows"
 
 
+def _resolve_target_name(
+    name: Optional[str] = None,
+    element_name: Optional[str] = None,
+    description: Optional[str] = None,
+) -> tuple[Optional[str], Optional[str]]:
+    """Normalize target aliases into one name, rejecting empty or conflicting values."""
+    provided = [
+        (key, val)
+        for key, val in (("name", name), ("element_name", element_name), ("description", description))
+        if val is not None
+    ]
+    if not provided:
+        return None, None
+    cleaned: list[str] = []
+    for key, val in provided:
+        if not isinstance(val, str) or not val.strip():
+            return None, f"Target '{key}' cannot be empty."
+        cleaned.append(val.strip())
+    if len({v.casefold() for v in cleaned}) > 1:
+        return None, "Conflicting target names provided (name, element_name, description)."
+    return cleaned[0], None
+
+
 class ComputerUseEngine:
     """Central orchestrator for all local computer perception and execution primitives."""
 
@@ -226,96 +249,50 @@ class ComputerUseEngine:
         return pointer("double_click_element", params)
 
     def type_text(
-        self, text: str, element_name: Optional[str] = None, press_enter: bool = False
+        self,
+        text: str,
+        element_name: Optional[str] = None,
+        press_enter: bool = False,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        control_type: Optional[str] = "Edit",
     ) -> outcome.ActionResult:
-        t0 = time.monotonic()
-        target_node = None
-        try:
-            if element_name:
-                clicked = self.click_element(name=element_name, control_type="Edit", uia_only=True)
-                if not clicked.is_success():
-                    return clicked
-                hit = windows_uia.find_element_at_point(*clicked.data["executed"])
-                target_node = self.ui_tree_manager.node_from_wrapper(hit["element"]) if hit else None
-                if not target_node or not target_node.is_focused or target_node.name != element_name:
-                    return outcome.ActionResult.failed("type_text", "target_changed", message="Editor lost focus.")
-            import pyautogui
-            import pyperclip
+        from actions import desktop_input
 
-            from actions._text_utils import normalize_code_text
+        return desktop_input.dispatch(
+            "type_text",
+            {
+                "text": text,
+                "element_name": element_name,
+                "name": name,
+                "description": description,
+                "press_enter": press_enter,
+                "control_type": control_type,
+            },
+            source="computer_use",
+            pointer_fn=pointer,
+        )
 
-            clean_text = normalize_code_text(text) if ("\n" in text or "\r" in text or "```" in text) else text
-            prev_clip = None
-            try:
-                prev_clip = pyperclip.paste()
-            except Exception:
-                prev_clip = None
-            pyperclip.copy(clean_text)
-            time.sleep(0.06)
-            pyautogui.hotkey("ctrl", "v")
-            time.sleep(0.08)
-            if prev_clip is not None:
-                try:
-                    pyperclip.copy(prev_clip)
-                except Exception:
-                    pass
-            if press_enter:
-                pyautogui.press("enter")
+    def press_key(self, key: str = "", modifiers: Optional[List[str]] = None) -> outcome.ActionResult:
+        from actions import desktop_input
 
-            ver = self.verifier.verify_text_input(expected_text=clean_text, target_node=target_node)
-            return outcome.ActionResult(
-                status=outcome.STATUS_DONE,
-                action="type_text",
-                success=True,
-                verified=ver.verified,
-                message=f"Typed text into active field ({len(text)} chars).",
-                data={"length": len(text)},
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
-        except Exception as e:
-            return outcome.ActionResult(
-                status=outcome.STATUS_FAILED,
-                action="type_text",
-                success=False,
-                verified=False,
-                message=f"Text typing failed: {e}",
-                error=str(e),
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
-
-    def press_key(self, key: str, modifiers: Optional[List[str]] = None) -> outcome.ActionResult:
-        t0 = time.monotonic()
-        try:
-            import pyautogui
-
-            if modifiers:
-                pyautogui.hotkey(*modifiers, key.lower())
-            else:
-                pyautogui.press(key.lower())
-            return outcome.ActionResult(
-                status=outcome.STATUS_DONE,
-                action="press_key",
-                success=True,
-                verified=True,
-                message=f"Pressed key: {'+'.join((modifiers or []) + [key])}",
-                data={"key": key, "modifiers": modifiers},
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
-        except Exception as e:
-            return outcome.ActionResult(
-                status=outcome.STATUS_FAILED,
-                action="press_key",
-                success=False,
-                verified=False,
-                message=f"Key press failed: {e}",
-                error=str(e),
-                duration_ms=(time.monotonic() - t0) * 1000,
-            )
+        return desktop_input.dispatch(
+            "press_key",
+            {"key": key, "modifiers": modifiers},
+            source="computer_use",
+        )
 
     def scroll(self, direction: str = "down", amount: int = 3, **options) -> outcome.ActionResult:
         return pointer("scroll", dict(direction=direction, amount=amount, **options))
 
-    def drag_and_drop(self, start_x: int, start_y: int, end_x: int, end_y: int, **options) -> outcome.ActionResult:
+    def drag_and_drop(
+        self,
+        start_x: Optional[int] = None,
+        start_y: Optional[int] = None,
+        end_x: Optional[int] = None,
+        end_y: Optional[int] = None,
+        **options,
+    ) -> outcome.ActionResult:
         return pointer("drag_and_drop", dict(start_x=start_x, start_y=start_y, end_x=end_x, end_y=end_y, **options))
 
     def switch_window(self, title_or_app: str) -> outcome.ActionResult:
@@ -433,8 +410,16 @@ def computer_use(
     action = p.get("action", "").lower().strip()
     res: outcome.ActionResult
 
-    if action in POINTER_ACTIONS:
-        result = pointer(action, p, cancel_event)
+    if action in POINTER_ACTIONS or action in ("type_text", "press_key"):
+        from actions import desktop_input
+
+        result = desktop_input.dispatch(
+            action,
+            p,
+            cancel_event=cancel_event,
+            source="computer_use",
+            pointer_fn=pointer,
+        )
         return result if structured_result else result.message
     engine = get_computer_use_engine()
     if action == "capture_desktop":
@@ -462,13 +447,16 @@ def computer_use(
         )
     elif action == "type_text":
         res = engine.type_text(
-            text=p.get("text", ""),
+            text=p.get("text"),
             element_name=p.get("element_name"),
+            name=p.get("name"),
+            description=p.get("description"),
             press_enter=bool(p.get("press_enter", False)),
+            control_type=p.get("control_type", "Edit"),
         )
     elif action == "press_key":
         res = engine.press_key(
-            key=p.get("key", "enter"),
+            key=p.get("key", ""),
             modifiers=p.get("modifiers"),
         )
     elif action == "switch_window":
@@ -495,6 +483,8 @@ def computer_use(
             error=f"Sub-action '{action}' not recognized",
         )
 
+    if structured_result:
+        return res
     return res.to_speech_text() if hasattr(res, "to_speech_text") else res.message
 
 
@@ -524,12 +514,28 @@ TOOL = {
             },
             "name": {
                 "type": "STRING",
-                "description": "Name or visual label of the UI control to find or click.",
+                "description": "Name or visual label of the UI control to find, click, or type into.",
+            },
+            "element_name": {
+                "type": "STRING",
+                "description": "Accessible name of the target input control for type_text (alias of name).",
             },
             "description": {"type": "STRING", "description": "For move, describe the target without x, y or frame_id to locate it afresh."},
+            "query": {"type": "STRING", "description": "Optional perception query for inspect_screen."},
+            "max_depth": {"type": "INTEGER", "description": "Maximum UI tree depth for inspect_ui_tree."},
+            "limit": {"type": "INTEGER", "description": "Maximum elements returned by inspect_ui_tree."},
+            "offset": {"type": "INTEGER", "description": "Pagination offset for inspect_ui_tree."},
             "text": {
                 "type": "STRING",
                 "description": "Text to type into focused or targeted control.",
+            },
+            "press_enter": {
+                "type": "BOOLEAN",
+                "description": "Whether to press Enter after typing (default: false).",
+            },
+            "clear_first": {
+                "type": "BOOLEAN",
+                "description": "Whether to clear an existing field before typing (default: false).",
             },
             "coordinate_space": {"type": "STRING", "description": "desktop (physical pixels) or image (requires frame_id)."},
             "uia_only": {"type": "BOOLEAN", "description": "Require UI Automation for a named target, disabling visual fallback."},
@@ -572,9 +578,17 @@ TOOL = {
                 "type": "STRING",
                 "description": "Scroll direction: 'up', 'down', 'left', 'right'.",
             },
+            "title": {
+                "type": "STRING",
+                "description": "Window title to switch, minimize, maximize, or close.",
+            },
             "app_name": {
                 "type": "STRING",
                 "description": "Application name to launch or window to switch to.",
+            },
+            "arguments": {
+                "type": "STRING",
+                "description": "Optional command-line arguments when launching an application.",
             },
         },
         "required": ["action"],
@@ -593,7 +607,16 @@ try:
 
     platform_hooks.register_hook("click_element", lambda **kw: get_computer_use_engine().click_element(**kw))
     platform_hooks.register_hook("click_cursor_position", lambda: get_computer_use_engine().click_cursor_position())
-    platform_hooks.register_hook("type_text", lambda text="": get_computer_use_engine().type_text(text=text))
+    platform_hooks.register_hook(
+        "type_text",
+        lambda text="", element_name=None, name=None, description=None, press_enter=False: get_computer_use_engine().type_text(
+            text=text,
+            element_name=element_name,
+            name=name,
+            description=description,
+            press_enter=press_enter,
+        ),
+    )
     platform_hooks.register_hook("visual_grounding_click", _visual_grounding_click)
 except Exception:
     pass

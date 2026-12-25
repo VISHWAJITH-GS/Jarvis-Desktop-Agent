@@ -173,13 +173,21 @@ class ActionVerifier:
                         details={"toggled": toggled},
                     )
                 elif action_type == "click":
-                    # Check if element is responsive, enabled, or if active window shifted
-                    is_enabled = getattr(wrapper, "is_enabled", lambda: True)()
                     win_info = self.display_manager.get_active_window_info()
+                    if expected_state:
+                        exp_title = str(expected_state.get("window_title") or "").lower()
+                        curr_title = str(win_info.get("title") or "").lower()
+                        if exp_title and exp_title in curr_title:
+                            return VerificationResult(
+                                verified=True,
+                                status="done",
+                                message=f"Element '{node.name}' click verified: window '{win_info.get('title')}'.",
+                                details={"node": node.to_dict(), "active_window": win_info},
+                            )
                     return VerificationResult(
-                        verified=True,
-                        status="done",
-                        message=f"Element '{node.name}' clicked successfully. Active window: '{win_info.get('title')}'.",
+                        verified=False,
+                        status="unverified",
+                        message=f"Clicked '{node.name}', awaiting expected state change.",
                         details={"node": node.to_dict(), "active_window": win_info},
                     )
             except Exception as e:

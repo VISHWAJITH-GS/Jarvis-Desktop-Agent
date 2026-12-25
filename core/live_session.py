@@ -270,9 +270,24 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
             self.ui.on_mute_toggle = self.global_toggle_mute
 
         sanitize_hotkeys_and_wake_words()
+        def _on_double_esc_stop() -> None:
+            try:
+                from actions import desktop_input
+
+                desktop_input.cancel_desktop_input()
+            except Exception:
+                pass
+            try:
+                from core.agent_orchestrator import get_orchestrator
+
+                get_orchestrator().emergency_stop()
+            except Exception:
+                pass
+
         self._global_input = GlobalInputController(
             on_toggle_mute=self.global_toggle_mute,
             on_force_listening=self.global_force_listening,
+            on_double_esc=_on_double_esc_stop,
             mute_chord=get_listening_shortcut(),
             force_listening_chord=get_force_listening_shortcut(),
             mouse_gesture_enabled=get_mouse_gesture_enabled(),
@@ -947,27 +962,12 @@ class JarvisLive(LiveAudioMixin, LiveMonitorsMixin, LiveVoiceMixin):
                     self._conn_backoff = 0
                     continue
                 if key_outcome == "exhausted":
-                    if self._engine_mode() != "pipeline":
-                        from memory import config_manager
-                        config_manager.ensure_local_pipeline_configured()
-                        config_manager.set_active_engine(config_manager.ENGINE_LOCAL)
-                        self.ui.write_log(
-                            "SYS: Gemini Live quota exhausted across all keys and models. "
-                            "Automatically falling back to local engine (Ollama/Whisper)."
-                        )
-                        self._pending_fallback_speech = (
-                            "Gemini Live is currently out of quota or unavailable across all keys, so I have switched to the local engine. "
-                            "Say 'switch to Gemini' whenever you would like to return to cloud mode."
-                        )
-                        self._reconnect_keep = True
-                        self._reconnect_reason = "quota fallback to local engine"
-                        self._conn_backoff = 0
-                        continue
-                    else:
-                        self.ui.write_log("SYS: Every live model is rate-limited — retrying.")
-                        self._conn_backoff = 15
-                        await asyncio.sleep(self._conn_backoff)
-                        continue
+                    self.ui.write_log(
+                        "SYS: Gemini Live quota exhausted across all keys and models — retrying after backoff."
+                    )
+                    self._conn_backoff = 15
+                    await asyncio.sleep(self._conn_backoff)
+                    continue
                 if key_outcome == "auth_exhausted":
                     self.ui.write_log("ERR: All Gemini API keys invalid — please re-enter your key.")
                     self.ui.set_state("SLEEPING")

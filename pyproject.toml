@@ -3,9 +3,9 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "jarvis-desktop-agent"
+name = "jarvis-combined"
 version = "1.0.0"
-description = "Real-time AI voice assistant for desktop with durable autonomy (based on Mark LVI by FatihMakes)"
+description = "Hybrid Windows 11 desktop AI agent combining JARVIS core/voice/Notch UI with OpenUltron security, croniter scheduling, MCP/skills, and Gemini Pilot mode"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "CC-BY-NC-4.0" }

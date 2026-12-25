@@ -326,6 +326,53 @@ def jarvis_control(parameters: Optional[Dict[str, Any]] = None, player=None, ses
 
         return _do_switch()
 
+    # ── 10. Autopilot / Guided Pointer Mode ──────────────────────────────────
+    if action in (
+        "enable_autopilot",
+        "autopilot_on",
+        "autopilot_mode",
+        "pilot_mode",
+        "guided_mode",
+        "enable_guided_mode",
+    ):
+        from actions import desktop_input
+
+        config_manager.set_pointer_mode("guided")
+        desktop_input.set_guided_mode(True)
+        if player and hasattr(player, "show_guided_cursor"):
+            try:
+                from actions.display_manager import get_display_manager
+
+                cx, cy = get_display_manager().get_cursor_position()
+                player.show_guided_cursor(
+                    {"x": cx, "y": cy, "state": "idle", "verb": "autopilot", "label": "ready"}
+                )
+            except Exception:
+                pass
+        if player and hasattr(player, "write_log"):
+            player.write_log("SYS: Autopilot mode enabled (Guided cursor active; press Esc twice to stop).")
+        return (
+            "Autopilot mode is now enabled, sir. Guided cursor and desktop control are active; "
+            "press Escape twice anytime to stop."
+        )
+
+    if action in ("disable_autopilot", "autopilot_off", "quick_mode", "disable_guided_mode"):
+        from actions import desktop_input
+
+        config_manager.set_pointer_mode("quick")
+        desktop_input.set_guided_mode(False)
+        if player and hasattr(player, "hide_guided_cursor"):
+            player.hide_guided_cursor()
+        if player and hasattr(player, "write_log"):
+            player.write_log("SYS: Autopilot mode disabled.")
+        return "Autopilot mode is now disabled, sir."
+
+    if action in ("autopilot_status", "pointer_mode"):
+        from actions import desktop_input
+
+        mode = "guided" if desktop_input.is_guided_mode() else "quick"
+        return f"Autopilot mode is currently {'enabled' if mode == 'guided' else 'disabled'} ({mode} mode), sir."
+
     return f"Unknown jarvis_control action: '{raw_action}'."
 
 
@@ -362,6 +409,9 @@ TOOL = {
                     "remove_hotword",
                     "list_hotwords",
                     "switch_engine",
+                    "enable_autopilot",
+                    "disable_autopilot",
+                    "autopilot_status",
                 ],
                 "description": "The self-control, display, vocabulary, or engine action to perform.",
             },

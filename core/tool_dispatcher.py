@@ -103,9 +103,11 @@ class ToolDispatcher:
                 response={"result": msg, "status": "blocked", "silent": True},
             )
 
-        # Central permission policy gate
+        # Central permission policy gate + RBAC CapabilityPolicy check
         try:
             from core.permissions import resolve_action_policy, POLICY_DENY, POLICY_ALLOW, log_permission_decision
+            from core.capability_policy import get_default_capability_policy, required_capabilities_for_tool
+
             pol, p_entry = resolve_action_policy(name, args)
             p_id = p_entry.id if p_entry else f"tool:{name}"
             if pol == POLICY_DENY:
@@ -117,6 +119,20 @@ class ToolDispatcher:
                     name=name,
                     response={"result": msg, "status": "blocked"},
                 )
+
+            cap_policy = get_default_capability_policy()
+            caller_id = str(getattr(live, "agent_id", "") or "_default")
+            for req_cap in required_capabilities_for_tool(name):
+                cap_str = req_cap.value if hasattr(req_cap, "value") else str(req_cap)
+                if not cap_policy.check(caller_id, cap_str, name):
+                    msg = f"Action '{name}' blocked: missing capability '{cap_str}'."
+                    log_permission_decision(p_id, name, "DENIED", msg)
+                    _restore_listening()
+                    return types.FunctionResponse(
+                        id=fc.id,
+                        name=name,
+                        response={"result": msg, "status": "blocked"},
+                    )
         except Exception as pe:
             print(f"[Permissions] Central check exception: {pe}")
 
@@ -471,6 +487,17 @@ class ToolDispatcher:
                     ],
                 )
             )
+        except Exception:
+            pass
+
+        # Pre-cloud secret redaction (OpenUltron safety guard)
+        try:
+            from core.safety_redact import redact as _redact_output
+
+            if isinstance(result, str):
+                result = _redact_output(result)
+            elif result is not None:
+                result = _redact_output(str(result))
         except Exception:
             pass
 

@@ -187,12 +187,22 @@ class AgentManager:
         *,
         source_path: Optional[Path] = None,
         overwrite: bool = False,
+        signature_b64: str = "",
+        public_key: Optional[bytes] = None,
+        require_signature: bool = False,
     ) -> AgentSpec:
-        """Import a TOML spec, enforce size cap, reject unsafe paths/symlinks, re-validate, and force enabled=False."""
+        """Import a TOML spec, enforce size cap, reject unsafe paths/symlinks, verify optional Ed25519 signature, and force enabled=False."""
         if len(toml_text.encode("utf-8")) > MAX_IMPORT_BYTES:
             raise ValueError(f"Imported spec exceeds maximum size of {MAX_IMPORT_BYTES} bytes.")
         if source_path is not None and not _is_safe_import_path(Path(source_path)):
             raise ValueError(f"Rejected unsafe import path: {source_path}")
+        if signature_b64 or require_signature:
+            if not signature_b64 or public_key is None:
+                raise ValueError("Ed25519 signature and public_key are required for signed agent import.")
+            from core.signing import verify_b64
+
+            if not verify_b64(toml_text.encode("utf-8"), signature_b64, public_key):
+                raise ValueError("Invalid Ed25519 signature on imported agent spec.")
         raw = tomllib.loads(toml_text)
         if not isinstance(raw, dict):
             raise ValueError("Imported spec must be a TOML table.")

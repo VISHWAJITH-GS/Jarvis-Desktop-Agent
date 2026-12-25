@@ -1393,6 +1393,19 @@ def _extract_all_tool_calls(text: str, known: set[str]) -> list[FunctionCall]:
                         target_tool = "windows_uia"
                         args = obj
                     elif (
+                        action_val in (
+                            "double_click_element",
+                            "click_cursor_position",
+                            "click_here",
+                            "drag_and_drop",
+                            "press_key",
+                            "click_coordinates",
+                        )
+                        and "computer_use" in known
+                    ):
+                        target_tool = "computer_use"
+                        args = obj
+                    elif (
                         action_val in ("new_tab", "go_to", "navigate", "search", "close_tab")
                         and "browser_control" in known
                     ):

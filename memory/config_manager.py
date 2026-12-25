@@ -2618,3 +2618,18 @@ def save_notch_settings(values: dict[str, Any]) -> dict[str, Any]:
     _save_flag("notch_settings", merged)
     return get_notch_settings()
 
+
+def get_pointer_mode() -> str:
+    """Return the desktop pointer interaction mode: 'quick' or 'guided'."""
+    raw = str(load_api_keys().get("pointer_mode") or "quick").strip().lower()
+    return raw if raw in ("quick", "guided") else "quick"
+
+
+def set_pointer_mode(mode: str) -> str:
+    """Persist the desktop pointer interaction mode ('quick' or 'guided')."""
+    norm = str(mode or "").strip().lower()
+    if norm not in ("quick", "guided"):
+        raise ValueError("pointer_mode must be 'quick' or 'guided'")
+    _save_flag("pointer_mode", norm)
+    return norm
+

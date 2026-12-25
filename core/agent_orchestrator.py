@@ -98,20 +98,31 @@ class AgentOrchestrator:
         self.vision = GeminiVisionClient()
         self.registry = registry or get_default_registry()
         self._emergency_stop = False
+        self._stop_event = threading.Event()
+        self._run_id = 0
         self._lock = threading.Lock()
 
     def emergency_stop(self) -> None:
         """Immediately abort any running autonomous task."""
         with self._lock:
             self._emergency_stop = True
+            self._stop_event.set()
         from core import platform_hooks
 
         platform_hooks.call_hook("cancel_pointer")
+        try:
+            from actions import desktop_input
+
+            desktop_input.cancel_desktop_input()
+        except Exception:
+            pass
         self.log("🛑 EMERGENCY STOP TRIGGERED. Halting all ongoing automation.")
 
     def reset_emergency_stop(self) -> None:
         with self._lock:
             self._emergency_stop = False
+            self._stop_event.clear()
+            self._run_id += 1
 
     def is_stopped(self) -> bool:
         with self._lock:
@@ -287,7 +298,13 @@ Return ONLY a valid JSON array of step objects:
                     return False, err_msg
 
         self.log(f"Executing [{action}]")
-        _ctx = {"player": self.player, "speak": self.speak_fn, "response": None, "session_memory": None}
+        _ctx = {
+            "player": self.player,
+            "speak": self.speak_fn,
+            "response": None,
+            "session_memory": None,
+            "cancel_event": self._stop_event,
+        }
 
         t0 = time.monotonic()
         act_res: Optional[outcome.ActionResult] = None
@@ -338,7 +355,14 @@ Return ONLY a valid JSON array of step objects:
             elif action == "type_text":
                 from core import platform_hooks
 
-                act_res = platform_hooks.call_hook("type_text", text=params.get("text", ""))
+                act_res = platform_hooks.call_hook(
+                    "type_text",
+                    text=params.get("text", ""),
+                    element_name=params.get("element_name"),
+                    name=params.get("name"),
+                    description=params.get("description"),
+                    press_enter=bool(params.get("press_enter", False)),
+                )
             elif action == "browser_navigate":
                 from core import platform_hooks
 
@@ -397,11 +421,15 @@ Return ONLY a valid JSON array of step objects:
         self.reset_emergency_stop()
         self.log("Starting autonomous desktop task")
 
+        run_id = self._run_id
+
         # Step 1: Initial Observation
         observation = self.observe_screen()
 
         # Step 2: Planning
         plan = self.plan_task(goal, observation)
+        if self.is_stopped() or run_id != self._run_id:
+            return outcome.failed("takeover_desktop", "Emergency stop triggered", retry=False)
         if not plan:
             return f"Could not generate execution plan for '{goal}'."
 
@@ -442,23 +470,12 @@ Return ONLY a valid JSON array of step objects:
             step_results.append(st_obj)
             results_log.append(f"Step {step_idx + 1} ({action}): {'✓' if ok else '✗'} {result_msg}")
 
-            # Step 8, 9: Bounded recovery if failed or unverified
+            # Step 8, 9: Bounded recovery if failed or unverified (never fabricate verification)
             if not ok:
-                self.log(f"Step {step_idx + 1} failed: {result_msg}. Attempting bounded recovery...")
+                self.log(f"Step {step_idx + 1} failed: {result_msg}. Checking bounded recovery...")
                 recovered = False
 
-                if action in ("click_element", "uia_click", "click") and "not found via UIA" in result_msg:
-                    params = current.get("parameters", {})
-                    target = params.get("target") or params.get("name") or ""
-                    # Attempt visual grounding fallback click
-                    from core import platform_hooks
-
-                    coords = platform_hooks.call_hook("visual_grounding_click", target, default=None)
-                    if coords:
-                        recovered = True
-                        results_log[-1] += f" [Recovered via visual grounding at {coords}]"
-
-                elif action in ("open_app", "uia_open"):
+                if action in ("open_app", "uia_open"):
                     target_app = current.get("parameters", {}).get("app_name") or current.get("parameters", {}).get(
                         "name", ""
                     )
@@ -467,8 +484,10 @@ Return ONLY a valid JSON array of step objects:
 
                         os.startfile(target_app)
                         time.sleep(1.2)
-                        recovered = True
-                        results_log[-1] += f" [Recovered via direct OS startfile for '{target_app}']"
+                        ver = self.observe_screen()
+                        if target_app and target_app.lower() in (ver.get("window_title") or "").lower():
+                            recovered = True
+                            results_log[-1] += f" [Recovered via direct OS startfile for '{target_app}']"
                     except Exception:
                         pass
 

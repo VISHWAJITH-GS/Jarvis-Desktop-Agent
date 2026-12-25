@@ -820,17 +820,34 @@ def type_text(
     window: Optional[Any] = None,
     element_name: Optional[str] = None,
     name: Optional[str] = None,
+    description: Optional[str] = None,
     **kwargs: Any,
 ) -> dict:
     """
     Identify intended input field, focus it, enter text, and verify.
-    Accepts element_or_name, element_name, or name.
+    Accepts element_or_name, element_name, name, or description.
     """
+    if text is None or not isinstance(text, str):
+        return {"status": "failed", "reason": "Missing or invalid text parameter."}
+
     if element_or_name is None:
-        element_or_name = element_name if element_name is not None else name
-    """
-    Identify intended input field, focus it, enter text, and verify.
-    """
+        alias_vals = [
+            (k, v)
+            for k, v in (("element_name", element_name), ("name", name), ("description", description))
+            if v is not None
+        ]
+        if alias_vals:
+            cleaned = []
+            for k, v in alias_vals:
+                if not isinstance(v, str) or not v.strip():
+                    return {"status": "failed", "reason": f"Target '{k}' cannot be empty."}
+                cleaned.append(v.strip())
+            if len({c.casefold() for c in cleaned}) > 1:
+                return {"status": "failed", "reason": "Conflicting target names provided."}
+            element_or_name = cleaned[0]
+    elif isinstance(element_or_name, str) and not element_or_name.strip():
+        return {"status": "failed", "reason": "Target element name cannot be empty."}
+
     if not is_available():
         return {
             "status": "failed",
@@ -848,65 +865,72 @@ def type_text(
                 return res
             elem = res.get("element")
 
-        # Focus element if present
-        if elem:
+        # Focus element if present; never fall back to blind keyboard clear/type on focus failure
+        if elem is not None:
+            if hasattr(elem, "is_enabled"):
+                try:
+                    if elem.is_enabled() is False:
+                        return {"status": "failed", "reason": "Target element is disabled."}
+                except Exception:
+                    pass
             try:
                 elem.set_focus()
                 time.sleep(0.1)
-            except Exception:
-                pass
+            except Exception as focus_err:
+                return {"status": "failed", "reason": f"Failed to focus target element: {focus_err}"}
 
             # Try ValuePattern
             try:
                 if hasattr(elem, "iface_value") and elem.iface_value:
                     elem.iface_value.SetValue(text)
-                    read_back = ""
+                    read_back = None
+                    read_error = None
                     try:
                         read_back = elem.iface_value.CurrentValue
-                    except Exception:
-                        pass
-                    verified = (read_back == text) if read_back else True
+                    except Exception as e:
+                        read_error = e
+                    verified = (read_error is None) and (read_back == text)
+                    if not verified:
+                        return {
+                            "status": "unverified",
+                            "method": "ValuePattern",
+                            "typed": text,
+                            "read_back": read_back,
+                            "verified": False,
+                            "reason": "ValuePattern readback did not match expected text.",
+                        }
                     return {
                         "status": "done",
                         "method": "ValuePattern",
                         "typed": text,
-                        "verified": verified,
+                        "read_back": read_back,
+                        "verified": True,
                     }
             except (NoPatternInterfaceError, Exception):
                 pass
 
-        # Fallback to keyboard
-        if _PYAUTOGUI:
-            if clear_first:
-                pyautogui.hotkey("ctrl", "a")
-                time.sleep(0.05)
-                pyautogui.press("delete")
-                time.sleep(0.05)
-            from actions._text_utils import is_code_or_multiline, normalize_code_text
+        # Fallback to keyboard via shared desktop_input backend
+        from actions import desktop_input
+        from actions._text_utils import is_code_or_multiline, normalize_code_text
 
-            text_str = str(text or "")
-            if is_code_or_multiline(text_str) and _PYPERCLIP:
-                clean = normalize_code_text(text_str) if ("\n" in text_str or "\r" in text_str or "```" in text_str) else text_str
-                prev_clip = None
-                try:
-                    prev_clip = pyperclip.paste()
-                except Exception:
-                    prev_clip = None
-                pyperclip.copy(clean)
-                time.sleep(0.06)
-                pyautogui.hotkey("ctrl", "v")
-                time.sleep(0.08)
-                if prev_clip is not None:
-                    try:
-                        pyperclip.copy(prev_clip)
-                    except Exception:
-                        pass
-            else:
-                pyautogui.write(text_str, interval=0.008)
-        elif send_keys:
-            if clear_first:
-                send_keys("^a{DELETE}")
-            send_keys(text, with_spaces=True)
+        kb = desktop_input.get_keyboard_backend()
+        if clear_first:
+            kb.clear_field()
+
+        text_str = str(text or "")
+        if is_code_or_multiline(text_str):
+            clean = normalize_code_text(text_str) if ("\n" in text_str or "\r" in text_str or "```" in text_str) else text_str
+            kb.paste_text(clean)
+        else:
+            ok, sent_count, expected_count, err_code = kb.send_unicode(text_str)
+            if not ok:
+                return {
+                    "status": "unverified",
+                    "method": "Keyboard",
+                    "typed": text,
+                    "verified": False,
+                    "reason": f"Keyboard input interrupted ({err_code or 'short_write'}): {sent_count}/{expected_count} events.",
+                }
 
         return {
             "status": "done",
@@ -933,6 +957,12 @@ def scroll(
             "reason": "Windows UI Automation is not available on this platform.",
         }
 
+    if direction not in ("up", "down", "left", "right"):
+        return {"status": "failed", "reason": f"Invalid scroll direction '{direction}'."}
+    if type(amount) is not int or not 1 <= amount <= 300:
+        return {"status": "failed", "reason": f"Invalid scroll amount '{amount}'."}
+    steps = min(amount, 20)
+
     try:
         elem = element_or_window
         if elem and hasattr(elem, "iface_scroll") and elem.iface_scroll:
@@ -948,19 +978,16 @@ def scroll(
                     horiz = 4
                 elif direction == "left":
                     horiz = 0
-                for _ in range(amount):
+                for _ in range(steps):
                     elem.iface_scroll.Scroll(horiz, vert)
-                return {"status": "done", "method": "ScrollPattern", "direction": direction}
+                return {"status": "done", "method": "ScrollPattern", "direction": direction, "amount": steps}
             except (NoPatternInterfaceError, Exception):
                 pass
 
-        if _PYAUTOGUI:
-            from actions._pointer import pointer
+        from actions._pointer import pointer
 
-            result = pointer("scroll", dict(direction=direction, amount=amount))
-            return dict(status=result.status, method="wheel", direction=direction, reason=result.message)
-
-        return {"status": "failed", "reason": "No scroll provider available."}
+        result = pointer("scroll", dict(direction=direction, amount=steps))
+        return dict(status=result.status, method="wheel", direction=direction, amount=steps, reason=result.message)
     except Exception as e:
         return {"status": "failed", "reason": f"Scroll failed: {e}"}
 
@@ -1069,8 +1096,8 @@ def _get_ego_window() -> Optional[Any]:
     return None
 
 
-def find_window_by_name(name: str) -> Optional[Any]:
-    """Find a top-level window by title or process substring."""
+def _get_brave_window() -> Optional[Any]:
+    """Find active or top Brave browser window."""
     if not is_available():
         return None
     desktop = get_desktop()
@@ -1079,14 +1106,68 @@ def find_window_by_name(name: str) -> Optional[Any]:
     try:
         active = get_active_window()
         if active.get("status") == "success":
+            proc = active.get("process_name", "").lower()
+            if "brave" in proc:
+                return active.get("wrapper")
+        windows = desktop.windows(process_name="brave.exe", visible_only=True)
+        if windows:
+            return windows[0]
+        for w in desktop.windows(visible_only=True):
+            if "brave" in w.window_text().lower():
+                return w
+    except Exception:
+        pass
+    return None
+
+
+def find_window_by_name(name: str) -> Optional[Any]:
+    """Find a top-level window by title or process substring (skipping JARVIS itself)."""
+    if not is_available():
+        return None
+    desktop = get_desktop()
+    if not desktop:
+        return None
+    import os
+
+    want = (name or "").strip().lower()
+    if not want:
+        return None
+    proc_aliases = {
+        "brave": "brave.exe",
+        "brave browser": "brave.exe",
+        "chrome": "chrome.exe",
+        "google chrome": "chrome.exe",
+        "edge": "msedge.exe",
+        "microsoft edge": "msedge.exe",
+        "notepad": "notepad.exe",
+        "explorer": "explorer.exe",
+        "file explorer": "explorer.exe",
+        "vs code": "code.exe",
+        "vscode": "code.exe",
+        "spotify": "spotify.exe",
+    }
+    own_pid = os.getpid()
+    try:
+        active = get_active_window()
+        if active.get("status") == "success" and active.get("pid") != own_pid:
             title = active.get("title", "").lower()
             proc = active.get("process_name", "").lower()
-            if name.lower() in title or name.lower() in proc:
+            if want in title or want in proc:
                 return active.get("wrapper")
+        alias_proc = proc_aliases.get(want)
+        if alias_proc:
+            by_proc = desktop.windows(process_name=alias_proc, visible_only=True)
+            if by_proc:
+                return by_proc[0]
         for w in desktop.windows(visible_only=True):
-            w_text = w.window_text().lower()
-            if name.lower() in w_text:
-                return w
+            try:
+                if getattr(getattr(w, "element_info", None), "process_id", None) == own_pid:
+                    continue
+                w_text = w.window_text().lower()
+                if want in w_text:
+                    return w
+            except Exception:
+                continue
     except Exception:
         pass
     return None
@@ -1716,40 +1797,10 @@ def windows_uia(
                 return outcome.ask("find_element", res.get("question", "Ambiguous elements."))
             return outcome.failed("find_element", res.get("reason", "Element not found."))
 
-        if action in ("click", "click_element", "ui_click"):
-            name = params.get("name") or params.get("description", "")
-            ctype = params.get("control_type")
-            res = click_element(name, control_type=ctype)
-            if res.get("status") in ("done", "success"):
-                return outcome.done(
-                    "click_element",
-                    target=name,
-                    method=res.get("method"),
-                    verified=res.get("verified", True),
-                )
-            if res.get("status") == "ambiguous":
-                return outcome.ask("click_element", res.get("question", "Ambiguous elements."))
-            return outcome.failed("click_element", res.get("reason", "Failed to click element."))
+        if action in ("click", "click_element", "ui_click", "type", "type_text", "ui_type", "hotkey", "ui_hotkey", "press_key", "scroll", "scroll_window"):
+            from actions import desktop_input
 
-        if action in ("type", "type_text", "ui_type"):
-            text = params.get("text", "")
-            name = params.get("name") or params.get("description")
-            res = type_text(text, element_or_name=name)
-            if res.get("status") == "done":
-                return outcome.done(
-                    "type_text",
-                    typed=text,
-                    verified=res.get("verified", True),
-                    method=res.get("method"),
-                )
-            return outcome.failed("type_text", res.get("reason", "Failed to type text."))
-
-        if action in ("hotkey", "ui_hotkey", "press_key"):
-            keys = params.get("keys") or params.get("key") or params.get("text", "")
-            res = press_hotkey(keys)
-            if res.get("status") == "done":
-                return outcome.done("hotkey", keys=keys, method=res.get("method"))
-            return outcome.failed("hotkey", res.get("reason", "Failed to send hotkey."))
+            return desktop_input.dispatch(action, params, source="windows_uia").message
 
         if action in ("list_windows", "windows_list"):
             wins = list_desktop_windows()
@@ -1786,14 +1837,6 @@ def windows_uia(
             if res.get("status") == "done":
                 return outcome.done("set_window_state", title=res.get("title"), state=state)
             return outcome.failed("set_window_state", res.get("reason", "Failed to set window state."))
-
-        if action in ("scroll", "scroll_window"):
-            direction = params.get("direction", "down")
-            amount = params.get("amount", 3)
-            res = scroll(direction=direction, amount=amount)
-            if res.get("status") == "done":
-                return outcome.done("scroll", direction=direction, amount=amount)
-            return outcome.failed("scroll", res.get("reason", "Failed to scroll."))
 
         if action in ("open_folder", "open_file", "open_item", "open_file_explorer_item", "uia_open"):
             item_name = params.get("name") or params.get("item") or params.get("text", "")
@@ -1832,6 +1875,14 @@ TOOL = {
                 "type": "STRING",
                 "description": "Accessible name of the UI element, folder, or target window title",
             },
+            "element_name": {
+                "type": "STRING",
+                "description": "Accessible name of the target input field for type_text (alias of name)",
+            },
+            "description": {
+                "type": "STRING",
+                "description": "Accessible description or label of the target UI element",
+            },
             "title": {
                 "type": "STRING",
                 "description": "Window title for focus_window, close_window, or set_window_state",
@@ -1844,6 +1895,10 @@ TOOL = {
                 "type": "STRING",
                 "description": "Key or hotkey combination to press (e.g. 'ctrl+c', 'alt+tab', 'enter')",
             },
+            "key": {
+                "type": "STRING",
+                "description": "Single key name alias for hotkey/press_key",
+            },
             "control_type": {
                 "type": "STRING",
                 "description": "Control type filter: Button | ListItem | Edit | MenuItem | TreeItem | CheckBox",
@@ -1852,6 +1907,10 @@ TOOL = {
                 "type": "STRING",
                 "description": "Text to type into the field or search",
             },
+            "clear_first": {
+                "type": "BOOLEAN",
+                "description": "Whether to clear the field before typing (default: true)",
+            },
             "direction": {
                 "type": "STRING",
                 "description": "Scroll direction: up | down | left | right",
@@ -1859,6 +1918,14 @@ TOOL = {
             "amount": {
                 "type": "INTEGER",
                 "description": "Scroll amount or depth",
+            },
+            "max_depth": {
+                "type": "INTEGER",
+                "description": "Maximum UI tree depth for inspect_window",
+            },
+            "limit": {
+                "type": "INTEGER",
+                "description": "Maximum elements returned by inspect_window",
             },
         },
         "required": ["action"],

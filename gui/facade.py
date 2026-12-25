@@ -282,6 +282,8 @@ class _NotchHost(QObject):
     _tasks_sig = pyqtSignal(str)
     _memory_actions_sig = pyqtSignal(str)
     _screen_glow_sig = pyqtSignal(int)
+    _guided_cursor_sig = pyqtSignal(object)
+    _guided_cursor_hide_sig = pyqtSignal()
     _refresh_audio_sig = pyqtSignal()
     _audio_status_sig = pyqtSignal(object)
     _model_picker_sig = pyqtSignal()
@@ -322,10 +324,13 @@ class _NotchHost(QObject):
         self._reserved_display_ids: set[int] = set()
         self._minimized_display_ids: set[int] = set()
         self._screen_glow_overlay = None
+        self._guided_cursor_overlay = None
         self._reminders_dock = None
         self._tasks_dock = None
         self._memory_actions_dock = None
         self._remote_overlay = None
+        self._tray = None
+        self._pilot_pill = None
 
         # Callbacks wired by JarvisLive
         self.on_text_command = None
@@ -377,6 +382,16 @@ class _NotchHost(QObject):
         self._tasks_sig.connect(self._show_tasks)
         self._memory_actions_sig.connect(self._show_memory_actions)
         self._screen_glow_sig.connect(self._on_screen_glow)
+        self._guided_cursor_sig.connect(self._on_guided_cursor)
+        self._guided_cursor_hide_sig.connect(self._on_guided_cursor_hide)
+        try:
+            from actions import desktop_input
+
+            desktop_input.set_cursor_observer(
+                lambda st: self._guided_cursor_hide_sig.emit() if st is None else self._guided_cursor_sig.emit(dict(st))
+            )
+        except Exception:
+            pass
         self._model_picker_sig.connect(self._open_local_model_picker)
         self._telemetry_sig.connect(self._show_telemetry)
         self._phone_link_controls_sig.connect(self._open_phone_link_settings)
@@ -424,6 +439,29 @@ class _NotchHost(QObject):
 
         self._ready = self._check_config()
         notch = self._ensure_notch()
+        try:
+            from gui.pilot_pill import init_pilot_pill_host
+
+            init_pilot_pill_host()
+        except Exception:
+            pass
+        try:
+            from gui.tray import create_tray_if_available
+
+            self._tray = create_tray_if_available(
+                assistant_name=self._assistant_name,
+                on_toggle_notch=self._on_notch_restore,
+                on_expand_notch=notch.expand,
+                on_collapse_notch=lambda: notch.collapse(force=True),
+                on_toggle_mute=self._toggle_mute,
+                on_wake=self._tap_wake_manual,
+                on_interrupt=self._do_interrupt,
+                on_open_settings=self._expand_settings_matrix,
+                on_toggle_pilot=self._toggle_pilot_from_tray,
+                on_quit=self.shutdown_application,
+            )
+        except Exception:
+            self._tray = None
         if not self._ready:
             self._show_setup()
         elif start_minimized:
@@ -528,12 +566,22 @@ class _NotchHost(QObject):
 
     # ── Notch Signal Slots ──────────────────────────────────────────────────
 
+    def _toggle_pilot_from_tray(self) -> None:
+        try:
+            from gui.pilot_pill import toggle_pilot_pill
+
+            toggle_pilot_pill()
+        except Exception:
+            pass
+
     def _on_notch_state(self, state: str) -> None:
         if self._is_closed:
             return
         self._state = str(state or "IDLE").upper()
         if self._notch is not None:
             self._notch.set_state(self._state)
+        if self._tray is not None:
+            self._tray.set_state(self._state, self._muted)
 
     def _on_notch_alert(self, title: str, message: str, kind: str) -> None:
         if not self._is_closed:
@@ -593,6 +641,8 @@ class _NotchHost(QObject):
         self._state = st
         if self._notch is not None:
             self._notch.set_state(st)
+        if self._tray is not None:
+            self._tray.set_state(st, self._muted)
         try:
             from core.telemetry_service import get_event_bus
 
@@ -1317,6 +1367,17 @@ class _NotchHost(QObject):
         half_w = (self._notch.width() * 0.5) if (self._notch is not None and self._notch.isVisible()) else 90.0
         self._screen_glow_overlay.trigger_glow(int(duration_ms), target_screen=scr, notch_half_w=half_w)
 
+    def _on_guided_cursor(self, state: dict) -> None:
+        from gui.overlays import GuidedCursorOverlay
+
+        if self._guided_cursor_overlay is None:
+            self._guided_cursor_overlay = GuidedCursorOverlay()
+        self._guided_cursor_overlay.update_state(state)
+
+    def _on_guided_cursor_hide(self) -> None:
+        if self._guided_cursor_overlay is not None:
+            self._guided_cursor_overlay.hide_cursor()
+
     def _on_jarvis_window_control(self, action: str) -> None:
         act = (action or "").lower().strip()
         notch = self._ensure_notch()
@@ -1342,6 +1403,18 @@ class _NotchHost(QObject):
                 self._screen_time_svc.stop()
             except Exception:
                 pass
+        try:
+            from actions import desktop_input
+
+            desktop_input.set_cursor_observer(None)
+        except Exception:
+            pass
+        if self._guided_cursor_overlay is not None:
+            try:
+                self._guided_cursor_overlay.hide_cursor()
+                self._guided_cursor_overlay.close()
+            except Exception:
+                pass
         if self._screen_glow_overlay is not None:
             try:
                 self._screen_glow_overlay.hide_glow()
@@ -1361,6 +1434,13 @@ class _NotchHost(QObject):
                     dock.close()
                 except Exception:
                     pass
+        if self._tray is not None:
+            try:
+                self._tray.hide()
+                self._tray.deleteLater()
+            except Exception:
+                pass
+            self._tray = None
         if self._notch is not None:
             try:
                 self._notch.hide_notch()
@@ -1975,6 +2055,20 @@ class JarvisUI:
         try:
             if self._is_alive():
                 self._win._screen_glow_sig.emit(int(duration_ms))
+        except (RuntimeError, AttributeError):
+            pass
+
+    def show_guided_cursor(self, state: dict):
+        try:
+            if self._is_alive():
+                self._win._guided_cursor_sig.emit(dict(state or {}))
+        except (RuntimeError, AttributeError):
+            pass
+
+    def hide_guided_cursor(self):
+        try:
+            if self._is_alive():
+                self._win._guided_cursor_hide_sig.emit()
         except (RuntimeError, AttributeError):
             pass
 

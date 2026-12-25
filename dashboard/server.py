@@ -1722,6 +1722,72 @@ class DashboardServer:
             except Exception as e:
                 return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+        @app.get("/api/v1/scheduler/jobs")
+        async def api_v1_scheduler_jobs(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.scheduler import get_scheduler
+
+            return JSONResponse({"ok": True, "jobs": get_scheduler().list_jobs()})
+
+        @app.get("/api/v1/scheduler/logs")
+        async def api_v1_scheduler_logs(req: Request, limit: int = 50):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.scheduler import get_scheduler
+
+            return JSONResponse({"ok": True, "logs": get_scheduler().get_task_run_logs(limit=limit)})
+
+        @app.get("/api/v1/pilot/status")
+        async def api_v1_pilot_status(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from actions.pilot_mode import STATE
+
+            return JSONResponse({"ok": True, "pilot": dict(STATE)})
+
+        @app.post("/api/v1/pilot/toggle")
+        async def api_v1_pilot_toggle(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from actions.pilot_mode import STATE, set_on
+
+            msg = set_on(not bool(STATE.get("on")))
+            return JSONResponse({"ok": True, "message": msg, "pilot": dict(STATE)})
+
+        @app.get("/api/v1/skills")
+        async def api_v1_skills(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.skills import UnifiedSkillRegistry
+
+            reg = UnifiedSkillRegistry()
+            skills = reg.discover()
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "skills": [
+                        {
+                            "name": s.name,
+                            "version": s.version,
+                            "description": s.description,
+                            "format": s.source_format,
+                            "signed": bool(s.signature),
+                        }
+                        for s in skills.values()
+                    ],
+                }
+            )
+
+        @app.get("/api/v1/mcp/servers")
+        async def api_v1_mcp_servers(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.mcp import MCPServerRegistry
+
+            cfgs = MCPServerRegistry().load_config()
+            return JSONResponse({"ok": True, "servers": list(cfgs.keys())})
+
         @app.websocket("/ws")
         async def ws_ep(websocket: WebSocket, token: str = ""):
             if not _ws_check_origin(websocket):

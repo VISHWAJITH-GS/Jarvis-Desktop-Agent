@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import platform
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -36,6 +37,7 @@ from actions import windows_uia
 
 logger = logging.getLogger(__name__)
 _IS_WINDOWS = platform.system() == "Windows"
+_SNAPSHOT_TTL_S = 15.0
 
 
 @dataclass
@@ -56,6 +58,9 @@ class UIElementNode:
     supported_patterns: List[str] = field(default_factory=list)
     depth: int = 0
     children_count: int = 0
+    is_password: bool = False
+    runtime_id: Optional[Tuple[int, ...]] = None
+    item_id: int = 0
     raw_wrapper: Any = None
 
     def center_point(self) -> Tuple[int, int]:
@@ -81,6 +86,9 @@ class UIElementNode:
             "window_handle": self.window_handle,
             "supported_patterns": self.supported_patterns,
             "depth": self.depth,
+            "is_password": self.is_password,
+            "runtime_id": list(self.runtime_id) if self.runtime_id else None,
+            "item_id": self.item_id,
         }
 
 
@@ -89,6 +97,9 @@ class UITreeManager:
 
     def __init__(self):
         self._last_inspected_elements: List[UIElementNode] = []
+        self._snapshot_seq: int = 0
+        self._snapshots: Dict[int, Dict[str, Any]] = {}
+        self._hwnd_cache: Dict[int, Tuple[float, int]] = {}
 
     def is_available(self) -> bool:
         return windows_uia.is_available()
@@ -182,6 +193,23 @@ class UITreeManager:
 
             patterns = self.get_supported_patterns(elem)
 
+            is_password = False
+            try:
+                if hasattr(info, "element") and hasattr(info.element, "CurrentIsPassword"):
+                    is_password = bool(info.element.CurrentIsPassword)
+                elif getattr(info, "is_password", False):
+                    is_password = True
+            except Exception:
+                pass
+
+            runtime_id = None
+            try:
+                rid = getattr(info, "runtime_id", None)
+                if rid:
+                    runtime_id = tuple(int(x) for x in rid)
+            except Exception:
+                pass
+
             return UIElementNode(
                 name=name,
                 control_type=control_type,
@@ -198,6 +226,8 @@ class UITreeManager:
                 window_handle=handle,
                 supported_patterns=patterns,
                 depth=depth,
+                is_password=is_password,
+                runtime_id=runtime_id,
                 raw_wrapper=elem,
             )
         except Exception as e:
@@ -414,14 +444,140 @@ class UITreeManager:
             if best_node:
                 return best_node, f"Resolved ambiguity by spatial proximity to ({px}, {py})"
 
-        # Ambiguity resolution step 6: Enabled & visible
+        # Ambiguity resolution step 6: Enabled & visible — never guess among indistinguishable duplicates
         viable = [n for n in matched_by_name if n.is_enabled and n.is_visible and not n.is_offscreen]
         if len(viable) == 1:
             return viable[0], "Resolved ambiguity: single enabled and visible control"
-        if viable:
-            return viable[0], f"Selected first active control among {len(viable)} duplicate matches"
+        if len(viable) > 1:
+            places = ", ".join(
+                f"'{n.name}' in {n.parent_name or n.parent_type or 'window'}" for n in viable[:4]
+            )
+            return None, f"ambiguous: multiple visible matches for '{name}' ({places})"
 
-        return matched_by_name[0], f"Selected top candidate among {len(matched_by_name)} duplicate matches"
+        if len(matched_by_name) == 1:
+            return matched_by_name[0], "Single candidate match"
+        return None, f"ambiguous: multiple matches for '{name}'"
+
+    def invalidate_snapshot(self, hwnd: Optional[int] = None) -> None:
+        """Expire cached window snapshots when a dialog, scroll, resize, or navigation changes the view."""
+        if hwnd is None:
+            self._hwnd_cache.clear()
+            self._snapshots.clear()
+            return
+        snap_id_pair = self._hwnd_cache.pop(hwnd, None)
+        if snap_id_pair:
+            self._snapshots.pop(snap_id_pair[1], None)
+
+    def snapshot_window(
+        self,
+        window: Optional[Any] = None,
+        *,
+        max_depth: int = 5,
+        limit: int = 150,
+        fresh: bool = False,
+        include_unnamed: bool = False,
+    ) -> Dict[str, Any]:
+        """Capture a numbered per-window control snapshot with short IDs (1..N) and bounds."""
+        if not self.is_available():
+            return {"status": "failed", "reason": "UIA unavailable", "elements": []}
+
+        target_root = window
+        hwnd = 0
+        pid = 0
+        win_title = ""
+        if target_root is None:
+            active = windows_uia.get_active_window()
+            if active.get("status") == "success":
+                target_root = active.get("wrapper")
+                hwnd = int(active.get("handle") or 0)
+                pid = int(active.get("pid") or 0)
+                win_title = str(active.get("title") or "")
+        else:
+            hwnd = int(getattr(target_root, "handle", 0) or getattr(getattr(target_root, "element_info", None), "handle", 0) or 0)
+            pid = int(getattr(getattr(target_root, "element_info", None), "process_id", 0) or 0)
+            try:
+                win_title = str(target_root.window_text() or "")
+            except Exception:
+                win_title = ""
+
+        if target_root is None:
+            return {"status": "failed", "reason": "No target window available.", "elements": []}
+
+        now = time.monotonic()
+        cached = self._hwnd_cache.get(hwnd) if hwnd and not fresh and not include_unnamed else None
+        if cached and (now - cached[0]) < _SNAPSHOT_TTL_S and cached[1] in self._snapshots:
+            return self._snapshots[cached[1]]
+
+        res = self.inspect_ui_tree(
+            window=target_root,
+            max_depth=max_depth,
+            limit=limit,
+            only_visible=True,
+            only_actionable=not include_unnamed,
+        )
+        if res.get("status") != "success":
+            return res
+
+        self._snapshot_seq += 1
+        snap_id = self._snapshot_seq
+        nodes = list(self._last_inspected_elements[:limit])
+        numbered: list[UIElementNode] = []
+        for idx, node in enumerate(nodes, 1):
+            node.item_id = idx
+            numbered.append(node)
+
+        payload = {
+            "status": "success",
+            "snapshot_id": snap_id,
+            "hwnd": hwnd,
+            "pid": pid,
+            "title": win_title,
+            "captured_at": now,
+            "nodes": numbered,
+            "elements": [n.to_dict() for n in numbered],
+        }
+        self._snapshots[snap_id] = payload
+        if hwnd and not include_unnamed:
+            self._hwnd_cache[hwnd] = (now, snap_id)
+        return payload
+
+    def recheck_numbered_item(
+        self,
+        snapshot_id: int,
+        item_id: int,
+        *,
+        tolerance_px: int = 12,
+        window: Optional[Any] = None,
+    ) -> Tuple[Optional[UIElementNode], str]:
+        """Re-read the window and confirm item #item_id still matches name, type, and 12px position."""
+        snap = self._snapshots.get(snapshot_id)
+        if not snap:
+            return None, "Snapshot expired or unknown."
+        nodes: list[UIElementNode] = snap.get("nodes") or []
+        if not isinstance(item_id, int) or not 1 <= item_id <= len(nodes):
+            return None, f"Item #{item_id} is out of range for snapshot {snapshot_id}."
+        was = nodes[item_id - 1]
+        wx, wy = was.center_point()
+
+        fresh_snap = self.snapshot_window(window=window, fresh=True, limit=len(nodes) + 30)
+        if fresh_snap.get("status") != "success":
+            return None, fresh_snap.get("reason", "Could not refresh window snapshot.")
+        for cur in fresh_snap.get("nodes") or []:
+            if cur.name == was.name and cur.control_type == was.control_type:
+                cx, cy = cur.center_point()
+                if abs(cx - wx) <= tolerance_px and abs(cy - wy) <= tolerance_px:
+                    return cur, "ok"
+        return None, f"Item #{item_id} '{was.name}' moved or disappeared since snapshot {snapshot_id}."
+
+    def has_password_field(self, window: Optional[Any] = None) -> bool:
+        """Return True if the active or specified window contains a visible UIA password field."""
+        if not self.is_available():
+            return False
+        snap = self.snapshot_window(window=window, fresh=True, include_unnamed=True)
+        for node in snap.get("nodes") or []:
+            if node.is_password:
+                return True
+        return False
 
     def invoke_control_pattern(self, node: UIElementNode) -> Tuple[bool, str]:
         """

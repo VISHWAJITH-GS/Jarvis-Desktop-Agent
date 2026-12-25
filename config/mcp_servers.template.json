@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "example-stdio": {
+      "enabled": false,
+      "transport": "stdio",
+      "command": "python",
+      "args": ["-m", "your_mcp_server"],
+      "env": {}
+    },
+    "example-http": {
+      "enabled": false,
+      "transport": "http",
+      "url": "http://127.0.0.1:8765/mcp",
+      "token": "$MCP_SERVER_TOKEN"
+    }
+  }
+}

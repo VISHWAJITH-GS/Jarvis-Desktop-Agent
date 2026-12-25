@@ -770,40 +770,20 @@ def computer_control(
     if not action:
         return "No action specified for computer_control."
 
-    if action in POINTER_ACTIONS:
-        result = pointer(action, params, cancel_event)
+    from actions import desktop_input
+
+    if action in desktop_input.SUPPORTED_ACTIONS:
+        result = desktop_input.dispatch(
+            action,
+            params,
+            cancel_event=cancel_event,
+            source="computer_control",
+        )
         return result if structured_result else result.message
 
     try:
-        if action in ("insert_code", "type_code"):
-            code = params.get("code") or params.get("text", "")
-            editor = params.get("editor") or params.get("editor_title") or params.get("app_name") or params.get("title")
-            lang = params.get("language")
-            clear_first = bool(params.get("clear_first", False))
-            return _insert_code(code=code, editor_title=editor, language=lang, clear_first=clear_first)
-
-        if action == "type":
-            return _type(params.get("text", ""), clear_first=bool(params.get("clear_first", False)))
-
-        if action == "smart_type":
-            return _smart_type(
-                params.get("text", ""),
-                clear_first=params.get("clear_first", True),
-            )
-
-        if action in ("hotkey", "key_combination", "shortcut"):
-            raw = params.get("keys") or params.get("key", "")
-            keys = [k.strip() for k in raw.split("+")] if isinstance(raw, str) else raw
-            return _hotkey(*keys)
-
-        if action in ("press", "press_key", "key_press"):
-            return _press(params.get("key") or params.get("keys", "enter"))
-
         if action == "copy":
             return _clipboard_get()
-
-        if action == "paste":
-            return _clipboard_paste(params.get("text", ""))
 
         if action == "screenshot":
             return _screenshot(params.get("path"), params.get("monitor_index"))
@@ -818,26 +798,14 @@ def computer_control(
         if action in ("uia_find", "find_element"):
             return windows_uia.windows_uia({**params, "action": "find_element"})
 
-        if action in ("uia_click", "click_element"):
-            return windows_uia.windows_uia({**params, "action": "click_element"})
-
         if action in ("uia_open", "open_folder", "open_item"):
             return windows_uia.windows_uia({**params, "action": "open_file_explorer_item"})
-
-        if action in ("uia_type", "type_text"):
-            return windows_uia.windows_uia({**params, "action": "type_text"})
-
-        if action in ("uia_scroll", "scroll_window"):
-            return windows_uia.windows_uia({**params, "action": "scroll"})
 
         if action == "wait":
             secs = float(params.get("seconds", 1.0))
             secs = min(secs, 30.0)
             time.sleep(secs)
             return f"Waited {secs}s"
-
-        if action == "clear_field":
-            return _clear_field()
 
         if action == "focus_window":
             return _focus_window(params.get("title", ""))

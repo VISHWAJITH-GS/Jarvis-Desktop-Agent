@@ -187,6 +187,7 @@ class EgoLiteProvider(BrowserProvider):
             "stderr": subprocess.PIPE,
             "text": True,
             "encoding": "utf-8",
+            "errors": "replace",
         }
         if platform.system() == "Windows":
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)

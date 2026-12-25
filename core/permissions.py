@@ -77,6 +77,7 @@ PERMISSION_LEVELS = {READ_ONLY, NORMAL, SENSITIVE, DESTRUCTIVE, FORBIDDEN}
 # Fallback mapping for generic tool declarations
 ACTION_PERMISSIONS: dict[str, str] = {
     # Read-only tools (Immediate)
+    "student_briefing": READ_ONLY,
     "web_search": READ_ONLY,
     "history": READ_ONLY,
     "learned_skills": NORMAL,
@@ -148,6 +149,11 @@ ACTION_PERMISSIONS: dict[str, str] = {
     "delete_routine": NORMAL,
     "configure_quiet_hours": NORMAL,
     # Sensitive tools (Require confirmation by default unless sub-action is immediate)
+    "pilot_mode": NORMAL,
+    "agent_manage": SENSITIVE,
+    "talk_to_agent": NORMAL,
+    "exit_agent_chat": NORMAL,
+    "gmail_compose": SENSITIVE,
     "computer_control": SENSITIVE,
     "windows_control": SENSITIVE,
     "computer_settings": SENSITIVE,

@@ -299,8 +299,8 @@
       ]
     },
     "actions/action_verifier.py": {
-      "mtime": 1795929006.3686373,
-      "size": 10434,
+      "mtime": 1798175621.382795,
+      "size": 10900,
       "tools": []
     },
     "actions/background_browser.py": {
@@ -618,8 +618,8 @@
       ]
     },
     "actions/computer_control.py": {
-      "mtime": 1798040204.5773697,
-      "size": 40665,
+      "mtime": 1798174582.167446,
+      "size": 39133,
       "tools": [
         {
           "behavior": null,
@@ -829,8 +829,8 @@
       ]
     },
     "actions/computer_use_engine.py": {
-      "mtime": 1798040205.143126,
-      "size": 26529,
+      "mtime": 1798174582.1402695,
+      "size": 26981,
       "tools": [
         {
           "behavior": null,
@@ -853,6 +853,10 @@
                 "description": "Application name to launch or window to switch to.",
                 "type": "STRING"
               },
+              "arguments": {
+                "description": "Optional command-line arguments when launching an application.",
+                "type": "STRING"
+              },
               "automation_id": {
                 "description": "Exact UIA ID with name",
                 "type": "STRING"
@@ -860,6 +864,10 @@
               "button": {
                 "description": "left, right or middle",
                 "type": "STRING"
+              },
+              "clear_first": {
+                "description": "Whether to clear an existing field before typing (default: false).",
+                "type": "BOOLEAN"
               },
               "clicks": {
                 "description": "1 or 2",
@@ -889,6 +897,10 @@
                 "description": "Motion seconds 0.05 to 5, default 0.3 or 0.5 for drag.",
                 "type": "NUMBER"
               },
+              "element_name": {
+                "description": "Accessible name of the target input control for type_text (alias of name).",
+                "type": "STRING"
+              },
               "end_x": {
                 "description": "Alias for x2",
                 "type": "INTEGER"
@@ -909,6 +921,14 @@
                 "description": "Key name to press (e.g. 'enter', 'tab', 'escape', 'f5').",
                 "type": "STRING"
               },
+              "limit": {
+                "description": "Maximum elements returned by inspect_ui_tree.",
+                "type": "INTEGER"
+              },
+              "max_depth": {
+                "description": "Maximum UI tree depth for inspect_ui_tree.",
+                "type": "INTEGER"
+              },
               "modifiers": {
                 "description": "Modifier keys (e.g. ['ctrl'], ['alt', 'shift']).",
                 "items": {
@@ -921,7 +941,19 @@
                 "type": "INTEGER"
               },
               "name": {
-                "description": "Name or visual label of the UI control to find or click.",
+                "description": "Name or visual label of the UI control to find, click, or type into.",
+                "type": "STRING"
+              },
+              "offset": {
+                "description": "Pagination offset for inspect_ui_tree.",
+                "type": "INTEGER"
+              },
+              "press_enter": {
+                "description": "Whether to press Enter after typing (default: false).",
+                "type": "BOOLEAN"
+              },
+              "query": {
+                "description": "Optional perception query for inspect_screen.",
                 "type": "STRING"
               },
               "start_x": {
@@ -934,6 +966,10 @@
               },
               "text": {
                 "description": "Text to type into focused or targeted control.",
+                "type": "STRING"
+              },
+              "title": {
+                "description": "Window title to switch, minimize, maximize, or close.",
                 "type": "STRING"
               },
               "uia_only": {
@@ -1003,8 +1039,8 @@
       ]
     },
     "actions/deep_research.py": {
-      "mtime": 1796523427.1182873,
-      "size": 8264,
+      "mtime": 1798180769.9923985,
+      "size": 9295,
       "tools": [
         {
           "behavior": null,
@@ -1092,6 +1128,11 @@
           "tier": null
         }
       ]
+    },
+    "actions/desktop_input.py": {
+      "mtime": 1798176445.960297,
+      "size": 42964,
+      "tools": []
     },
     "actions/display_manager.py": {
       "mtime": 1798040660.5421388,
@@ -1956,8 +1997,8 @@
       ]
     },
     "actions/jarvis_control.py": {
-      "mtime": 1795929006.3950047,
-      "size": 19962,
+      "mtime": 1798176423.698589,
+      "size": 22099,
       "tools": [
         {
           "behavior": null,
@@ -1987,7 +2028,10 @@
                   "add_hotword",
                   "remove_hotword",
                   "list_hotwords",
-                  "switch_engine"
+                  "switch_engine",
+                  "enable_autopilot",
+                  "disable_autopilot",
+                  "autopilot_status"
                 ],
                 "type": "STRING"
               },
@@ -2024,9 +2068,87 @@
       ]
     },
     "actions/leetcode_assistant.py": {
-      "mtime": 1796633117.4675329,
-      "size": 26589,
-      "tools": []
+      "mtime": 1798182593.5931773,
+      "size": 26590,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "LeetCode & HackerRank DSA coach: hints, patterns, roadmap, quiz, progress, mock interview.",
+          "description": "LeetCode + HackerRank DSA coach: progressive hints, pattern identification/explanation, 18-week roadmap, daily problem, quiz, platform I/O conversion, progress & spaced repetition, and mock interviews.",
+          "file": "leetcode_assistant.py",
+          "handler_name": "leetcode_assistant",
+          "name": "leetcode_assistant",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "Coaching action to perform.",
+                "enum": [
+                  "hint",
+                  "explain_pattern",
+                  "identify_pattern",
+                  "solve",
+                  "review_solution",
+                  "daily_problem",
+                  "roadmap",
+                  "quiz",
+                  "platform_compare",
+                  "convert_io",
+                  "log_result",
+                  "progress",
+                  "revise",
+                  "mock_interview",
+                  "approach",
+                  "debug",
+                  "complexity",
+                  "edge_cases"
+                ],
+                "type": "STRING"
+              },
+              "code": {
+                "description": "User code snippet.",
+                "type": "STRING"
+              },
+              "difficulty": {
+                "description": "Easy | Medium | Hard.",
+                "type": "STRING"
+              },
+              "language": {
+                "description": "Language (Java, Python3, C++).",
+                "type": "STRING"
+              },
+              "notes": {
+                "description": "Optional notes.",
+                "type": "STRING"
+              },
+              "outcome": {
+                "description": "solved | stuck | needed_hint | solution_viewed.",
+                "type": "STRING"
+              },
+              "pattern": {
+                "description": "Pattern or topic name.",
+                "type": "STRING"
+              },
+              "platform": {
+                "description": "LeetCode | HackerRank.",
+                "type": "STRING"
+              },
+              "problem": {
+                "description": "Problem title or statement.",
+                "type": "STRING"
+              },
+              "time_minutes": {
+                "description": "Minutes spent.",
+                "type": "INTEGER"
+              }
+            },
+            "required": [],
+            "type": "OBJECT"
+          },
+          "permission": "read_only",
+          "scheduling": null,
+          "tier": "extra"
+        }
+      ]
     },
     "actions/media_control.py": {
       "mtime": 1797774707.6816592,
@@ -2125,6 +2247,41 @@
             "required": [
               "app_name"
             ],
+            "type": "OBJECT"
+          },
+          "permission": "normal",
+          "scheduling": null,
+          "tier": null
+        }
+      ]
+    },
+    "actions/pilot_cursor.py": {
+      "mtime": 1798182065.0730133,
+      "size": 6429,
+      "tools": []
+    },
+    "actions/pilot_mode.py": {
+      "mtime": 1798182582.2728121,
+      "size": 33641,
+      "tools": [
+        {
+          "behavior": null,
+          "brief": "Gemini Pilot mode with floating cursor for accurate screen element clicking.",
+          "description": "Gemini-powered live desktop Pilot mode with JARVIS's floating cursor and 4-tier accurate clicking (UIA #id/name, Set-of-Marks Gemini Vision, Windows OCR, Visual Grounding). Supports action='on'|'off'|'status' or a 'goal' instruction.",
+          "file": "pilot_mode.py",
+          "handler_name": "pilot_mode_handler",
+          "name": "pilot_mode",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "Optional: on | off | status",
+                "type": "STRING"
+              },
+              "goal": {
+                "description": "Task to execute on the desktop.",
+                "type": "STRING"
+              }
+            },
             "type": "OBJECT"
           },
           "permission": "normal",
@@ -2496,6 +2653,11 @@
           "tier": "core"
         }
       ]
+    },
+    "actions/screen_text.py": {
+      "mtime": 1798176129.372297,
+      "size": 5448,
+      "tools": []
     },
     "actions/security_privacy.py": {
       "mtime": 1795929006.4000041,
@@ -2917,8 +3079,8 @@
       ]
     },
     "actions/target_resolver.py": {
-      "mtime": 1798039251.9215274,
-      "size": 9227,
+      "mtime": 1798176424.485961,
+      "size": 10532,
       "tools": []
     },
     "actions/tasks.py": {
@@ -3127,8 +3289,8 @@
       ]
     },
     "actions/ui_tree_manager.py": {
-      "mtime": 1795235296.2281804,
-      "size": 18196,
+      "mtime": 1798175621.2861216,
+      "size": 24521,
       "tools": []
     },
     "actions/verify_outcome.py": {
@@ -3279,8 +3441,8 @@
       ]
     },
     "actions/visual_grounding.py": {
-      "mtime": 1798041315.78401,
-      "size": 7953,
+      "mtime": 1798176424.341743,
+      "size": 13099,
       "tools": []
     },
     "actions/visual_verifier.py": {
@@ -3379,8 +3541,8 @@
       ]
     },
     "actions/windows_uia.py": {
-      "mtime": 1798039606.3698,
-      "size": 72154,
+      "mtime": 1798176424.2216933,
+      "size": 75726,
       "tools": [
         {
           "behavior": null,
@@ -3399,17 +3561,41 @@
                 "description": "Scroll amount or depth",
                 "type": "INTEGER"
               },
+              "clear_first": {
+                "description": "Whether to clear the field before typing (default: true)",
+                "type": "BOOLEAN"
+              },
               "control_type": {
                 "description": "Control type filter: Button | ListItem | Edit | MenuItem | TreeItem | CheckBox",
+                "type": "STRING"
+              },
+              "description": {
+                "description": "Accessible description or label of the target UI element",
                 "type": "STRING"
               },
               "direction": {
                 "description": "Scroll direction: up | down | left | right",
                 "type": "STRING"
               },
+              "element_name": {
+                "description": "Accessible name of the target input field for type_text (alias of name)",
+                "type": "STRING"
+              },
+              "key": {
+                "description": "Single key name alias for hotkey/press_key",
+                "type": "STRING"
+              },
               "keys": {
                 "description": "Key or hotkey combination to press (e.g. 'ctrl+c', 'alt+tab', 'enter')",
                 "type": "STRING"
+              },
+              "limit": {
+                "description": "Maximum elements returned by inspect_window",
+                "type": "INTEGER"
+              },
+              "max_depth": {
+                "description": "Maximum UI tree depth for inspect_window",
+                "type": "INTEGER"
               },
               "name": {
                 "description": "Accessible name of the UI element, folder, or target window title",

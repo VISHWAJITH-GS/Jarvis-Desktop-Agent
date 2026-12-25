@@ -150,12 +150,15 @@ class GlobalInputController:
         *,
         on_toggle_mute: Optional[Callable[[], None]] = None,
         on_force_listening: Optional[Callable[[], None]] = None,
+        on_double_esc: Optional[Callable[[], None]] = None,
         mute_chord: Optional[str | list | tuple] = None,
         force_listening_chord: Optional[str | list | tuple] = None,
     ):
         # Support both the explicit new names and legacy aliases seamlessly.
+        # Keep force-listening independent from double-Esc desktop stop.
         self.on_toggle_mute = on_toggle_mute or on_toggle_listening
         self.on_force_listening = on_force_listening or on_emergency_stop
+        self.on_double_esc = on_double_esc
 
         effective_mute_chord = mute_chord if mute_chord is not None else listening_chord
         effective_force_chord = force_listening_chord if force_listening_chord is not None else emergency_chord
@@ -185,6 +188,13 @@ class GlobalInputController:
         self._listening_down_time = 0.0
         self._emergency_down_time = 0.0
         self._mouse_down_time = 0.0
+        self._esc_was_down = False
+        self._esc_press_times: List[float] = []
+        self._esc_quiet_until = 0.0
+
+    def suppress_esc(self, seconds: float = 0.5) -> None:
+        """Ignore JARVIS's own Esc key presses for a short window."""
+        self._esc_quiet_until = max(self._esc_quiet_until, time.monotonic() + max(0.0, float(seconds)))
 
     # Backward-compatible callback properties
     @property
@@ -462,6 +472,17 @@ class GlobalInputController:
                         if not l_down and not r_down:
                             self._mouse_latched = False
                             self._mouse_down_time = 0.0
+
+                # 4. Double-Esc within 1.0s cancels active desktop automation
+                if self.on_double_esc is not None:
+                    esc_down = bool(user32.GetAsyncKeyState(0x1B) & 0x8001)
+                    now = time.monotonic()
+                    if esc_down and not self._esc_was_down and now > self._esc_quiet_until:
+                        self._esc_press_times = [t for t in self._esc_press_times if now - t < 1.0] + [now]
+                        if len(self._esc_press_times) >= 2:
+                            self._esc_press_times.clear()
+                            self._dispatch(self.on_double_esc, "Double-Esc Stop")
+                    self._esc_was_down = esc_down
 
             except Exception as e:
                 logger.debug("[GlobalInput] Monitor tick exception: %s", e)
