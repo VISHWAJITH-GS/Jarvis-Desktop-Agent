@@ -78,9 +78,13 @@ def _resolve_image_source(source: str, title: str) -> str:
 def display_window(parameters: dict = None, player=None, session_memory=None) -> str:
     params = parameters or {}
     action = (params.get("action") or "show_image").strip().lower()
-    source = (
-        params.get("path_or_url") or params.get("source") or params.get("text") or params.get("content") or ""
-    ).strip()
+    raw_source = (
+        params.get("path_or_url")
+        if params.get("path_or_url") is not None
+        else (params.get("source") if params.get("source") is not None else (params.get("text") if params.get("text") is not None else params.get("content")))
+    )
+    is_dict_source = isinstance(raw_source, dict)
+    source = raw_source if is_dict_source else str(raw_source or "").strip()
     raw_display_id = params.get("display_id")
     title = (params.get("title") or "").strip()
 
@@ -223,20 +227,59 @@ def display_window(parameters: dict = None, player=None, session_memory=None) ->
 
     # ── Show image, video, text, or task plan/progress ───────────────────────
     if action in ("show_task", "task", "show_progress", "progress", "show_plan", "plan"):
-        content_type = "task"
-        if not isinstance(source, dict):
-            source = {
-                "folder": title or "TASK_PLAN",
-                "request": source or params.get("text", "") or "Task execution plan and progress",
-                "status": "planning",
-                "phases": ["planning", "writing", "executing", "verifying", "done"],
-                "steps": [(0.0, "Initiating task plan and environment...")],
-                "files": {},
-            }
-        if not title:
-            title = f"Task: {source.get('folder', 'Progress')}"
+        parsed_task_dict = source if isinstance(source, dict) else None
+        if parsed_task_dict is None and isinstance(source, str) and source.strip().startswith("{"):
+            try:
+                import json
+
+                obj = json.loads(source)
+                if isinstance(obj, dict):
+                    parsed_task_dict = obj
+            except Exception:
+                pass
+
+        text_body = (
+            str(params.get("text") or params.get("content") or (source if isinstance(source, str) else "")).strip()
+        )
+        # Conceptual roadmaps, study guides, outlines, and formatted markdown belong in show_text,
+        # NOT in the live dev-agent progress console (which shows OPEN FOLDER / RUN PROJECT / STOP TASK).
+        looks_like_doc = False
+        if parsed_task_dict is None:
+            t_low = (title or "").lower()
+            s_low = text_body.lower()
+            if (
+                params.get("code")
+                or params.get("content_type") in ("prose", "list", "steps", "table", "code")
+                or "\n" in text_body
+                or any(tok in text_body for tok in ("# ", "## ", "- ", "* ", "• ", "1. ", "**"))
+                or any(w in t_low or w in s_low for w in ("roadmap", "curriculum", "syllabus", "guide", "outline", "concept", "study"))
+            ):
+                looks_like_doc = True
+
+        if looks_like_doc:
+            if not text_body:
+                return "Please provide the full formatted Markdown content in 'text' to display."
+            content_type = "text"
+            source = text_body
+        else:
+            if action in ("show_plan", "plan") and parsed_task_dict is None and not text_body:
+                return "Please provide the roadmap or document content in 'text' using action='show_text'."
+            content_type = "task"
+            if parsed_task_dict is not None:
+                source = parsed_task_dict
+            else:
+                source = {
+                    "folder": title or "TASK_PLAN",
+                    "request": text_body or "Task execution plan and progress",
+                    "status": "planning",
+                    "phases": ["planning", "writing", "executing", "verifying", "done"],
+                    "steps": [(0.0, text_body or "Initiating task plan and environment...")],
+                    "files": {},
+                }
+            if not title:
+                title = f"Task: {source.get('folder', 'Progress')}"
     elif action in ("show_text", "text", "display_text") or (
-        (params.get("text") or params.get("code")) and action not in ("show_image", "show_video")
+        (params.get("text") or params.get("content") or params.get("code")) and action not in ("show_image", "show_video")
     ):
         content_type = "text"
         if params.get("code") and not source:
@@ -277,20 +320,20 @@ def display_window(parameters: dict = None, player=None, session_memory=None) ->
 TOOL = {
     "name": "display_window",
     "description": (
-        "Controls multi-display floating windows for images, videos, texts, and task planning/progress. "
-        "Call this to show images, videos, texts/articles/stories/code, or task plans & execution progress with action controls "
-        "in a new named display window (e.g. Display 1, Display 2), "
-        "or to focus a display to the center ('focus display 2'), "
-        "maximize a display or all displays ('maximize display 1', 'maximize all displays'), "
-        "minimize a display or all displays to the left edge dock ('minimize display 2', 'minimize all displays'), "
-        "close a display or close all displays ('close display 1', 'close all displays'), or list active displays."
+        "Controls multi-display floating windows for images, videos, structured text/roadmaps/code, and live coding task trackers. "
+        "Use action='show_text' (with full Markdown in 'text') for articles, learning roadmaps, outlines, guides, bullet lists, tables, or prose. "
+        "Use action='show_task' ONLY when tracking a live background coding project progress dict. "
+        "Also supports focusing, maximizing, minimizing, closing ('close' display_id=0 for all), and listing active displays."
     ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "The display action: 'show_image', 'show_video', 'show_text', 'show_task', 'show_plan', 'focus', 'maximize', 'minimize', 'close', or 'list'",
+                "description": (
+                    "Display action: 'show_text' (articles, roadmaps, bullet lists, guides, code), 'show_image', 'show_video', "
+                    "'show_task'/'show_plan' (live coding execution tracker dict only), 'focus', 'maximize', 'minimize', 'close', or 'list'"
+                ),
                 "enum": [
                     "show_image",
                     "show_video",

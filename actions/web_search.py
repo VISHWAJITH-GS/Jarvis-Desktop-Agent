@@ -362,8 +362,152 @@ def _compare(items: list[str], aspect: str) -> str:
 # ── Webpage Reader & Summarizer ──────────────────────────────────────────────
 
 
+def _html_to_markdown(raw_html: str) -> str:
+    """Convert HTML into clean, structured Markdown (headings, short paragraphs, bullets)."""
+    import html
+    from html.parser import HTMLParser
+    import re
+
+    _SKIP_TAGS = {"script", "style", "nav", "footer", "header", "noscript", "svg", "iframe", "form"}
+    _HEADING_TAGS = {"h1": "##", "h2": "##", "h3": "###", "h4": "####", "h5": "####", "h6": "####"}
+    _BLOCK_TAGS = {"p", "article", "section", "blockquote", "div", "tr", "pre", "dt", "dd"}
+
+    class _Parser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.parts: list[str] = []
+            self._skip_depth = 0
+            self._heading_prefix = ""
+            self._heading_buf: list[str] = []
+            self._list_stack: list[tuple[str, int]] = []
+            self._in_li = False
+            self._li_buf: list[str] = []
+            self._in_row = False
+
+        def handle_starttag(self, tag: str, attrs) -> None:
+            t = tag.lower()
+            if t in _SKIP_TAGS:
+                self._skip_depth += 1
+                return
+            if self._skip_depth:
+                return
+            if t in _HEADING_TAGS:
+                self._flush_li()
+                self._heading_prefix = _HEADING_TAGS[t]
+                self._heading_buf = []
+            elif t == "ul":
+                self._flush_li()
+                self._list_stack.append(("ul", 0))
+            elif t == "ol":
+                self._flush_li()
+                self._list_stack.append(("ol", 0))
+            elif t == "li":
+                self._flush_li()
+                self._in_li = True
+                self._li_buf = []
+                if self._list_stack and self._list_stack[-1][0] == "ol":
+                    kind, n = self._list_stack[-1]
+                    self._list_stack[-1] = (kind, n + 1)
+            elif t == "br":
+                if self._in_li:
+                    self._li_buf.append(" ")
+                else:
+                    self.parts.append("\n")
+            elif t in _BLOCK_TAGS:
+                if t == "tr":
+                    self._in_row = True
+                if not self._in_li:
+                    self.parts.append("\n\n")
+            elif t in ("td", "th") and self._in_row:
+                self.parts.append(" · ")
+
+        def handle_endtag(self, tag: str) -> None:
+            t = tag.lower()
+            if t in _SKIP_TAGS:
+                if self._skip_depth > 0:
+                    self._skip_depth -= 1
+                return
+            if self._skip_depth:
+                return
+            if t in _HEADING_TAGS and self._heading_prefix:
+                heading_txt = re.sub(r"\s+", " ", "".join(self._heading_buf)).strip()
+                if heading_txt:
+                    self.parts.append(f"\n\n{self._heading_prefix} **{heading_txt}**\n\n")
+                self._heading_prefix = ""
+                self._heading_buf = []
+            elif t == "li":
+                self._flush_li()
+            elif t in ("ul", "ol"):
+                self._flush_li()
+                if self._list_stack:
+                    self._list_stack.pop()
+                self.parts.append("\n")
+            elif t in _BLOCK_TAGS:
+                if t == "tr":
+                    self._in_row = False
+                if not self._in_li:
+                    self.parts.append("\n\n")
+
+        def handle_data(self, data: str) -> None:
+            if self._skip_depth or not data:
+                return
+            if self._heading_prefix:
+                self._heading_buf.append(data)
+            elif self._in_li:
+                self._li_buf.append(data)
+            else:
+                self.parts.append(data)
+
+        def _flush_li(self) -> None:
+            if not self._in_li:
+                return
+            item = re.sub(r"\s+", " ", "".join(self._li_buf)).strip()
+            self._in_li = False
+            self._li_buf = []
+            if not item:
+                return
+            indent = "  " * max(0, len(self._list_stack) - 1)
+            if self._list_stack and self._list_stack[-1][0] == "ol":
+                idx = max(1, self._list_stack[-1][1])
+                self.parts.append(f"\n{indent}{idx}. {item}\n")
+            else:
+                self.parts.append(f"\n{indent}- {item}\n")
+
+    parser = _Parser()
+    try:
+        parser.feed(raw_html)
+        parser.close()
+        parser._flush_li()
+    except Exception:
+        clean = re.sub(
+            r"<(script|style|nav|footer|header|noscript)[^>]*>.*?</\1>", " ", raw_html, flags=re.IGNORECASE | re.DOTALL
+        )
+        fallback = html.unescape(re.sub(r"<[^>]+>", " ", clean))
+        return re.sub(r"\s+", " ", fallback).strip()
+
+    raw_md = "".join(parser.parts)
+    lines: list[str] = []
+    for ln in raw_md.splitlines():
+        s = ln.strip()
+        if not s:
+            if lines and lines[-1] != "":
+                lines.append("")
+            continue
+        # Preserve nested list indentation
+        leading = len(ln) - len(ln.lstrip(" "))
+        norm = re.sub(r"\s+", " ", s)
+        norm = re.sub(r"^(?:·\s*)+", "", norm).strip()
+        if not norm:
+            continue
+        if leading >= 2 and norm.startswith(("- ", "1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9.")):
+            lines.append(("  " * min(3, leading // 2)) + norm)
+        else:
+            lines.append(norm)
+    return "\n".join(lines).strip()
+
+
 def _read_webpage(url: str, max_chars: int = 5000) -> str:
-    """Fetch webpage content, strip HTML tags/scripts, and return readable text."""
+    """Fetch webpage content, extract structured headings/paragraphs/bullets, and return readable text."""
     import urllib.request
     import html
     import re
@@ -388,14 +532,11 @@ def _read_webpage(url: str, max_chars: int = 5000) -> str:
     m_title = re.search(r"<title[^>]*>(.*?)</title>", raw_html, flags=re.IGNORECASE | re.DOTALL)
     title = html.unescape(m_title.group(1)).strip() if m_title else "Webpage"
 
-    clean = re.sub(
-        r"<(script|style|nav|footer|header|noscript)[^>]*>.*?</\1>", " ", raw_html, flags=re.IGNORECASE | re.DOTALL
-    )
-    text = re.sub(r"<[^>]+>", " ", clean)
-    text = html.unescape(text)
-    text = re.sub(r"\s+", " ", text).strip()
+    body_md = _html_to_markdown(raw_html)
+    if len(body_md) > max_chars:
+        body_md = body_md[:max_chars].rstrip() + "..."
 
-    return f"Title: {title}\nSource: {clean_url}\n\nContent:\n{text[:max_chars]}"
+    return f"## **{title}**\n\n**Source:** {clean_url}\n\n### **Overview**\n\n{body_md}"
 
 
 def _summarize_webpage(url_or_query: str) -> str:
@@ -408,8 +549,9 @@ def _summarize_webpage(url_or_query: str) -> str:
         else _search(url_or_query)
     )
     prompt = (
-        f"You are JARVIS. Summarize the following webpage content clearly and accurately in 3-4 bullet points. "
-        f"Include key facts, conclusions, and cite the source URL:\n\n{content}"
+        "You are JARVIS. Summarize the following webpage content using clean Markdown: "
+        "bold section headings, short paragraphs (one concept per paragraph), and concise bullet points "
+        "with key facts and the source URL:\n\n" + content
     )
     try:
         summary = gemini.text(prompt, tier=gemini.FAST, timeout_ms=8000)

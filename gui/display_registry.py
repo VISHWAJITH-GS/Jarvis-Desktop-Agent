@@ -299,10 +299,17 @@ class DisplayRegistry:
             all_entries = list(cls._displays.values())
             cls._displays.clear()
 
-        if not all_entries:
+        player_displays = []
+        if player is not None and hasattr(player, "get_open_displays"):
+            try:
+                player_displays = list(player.get_open_displays() or [])
+            except Exception:
+                player_displays = []
+
+        count = max(len(all_entries), len(player_displays))
+        if count == 0:
             return "Sir, there are no active display windows to close."
 
-        count = len(all_entries)
         if player is not None:
             if hasattr(player, "close_display_window"):
                 player.close_display_window(0)

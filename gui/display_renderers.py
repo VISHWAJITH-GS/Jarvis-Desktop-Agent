@@ -488,29 +488,118 @@ def render_images(payload: DisplayPayload, parent: QWidget | None = None) -> QWi
 
 
 def _auto_structure_prose(text: str) -> str:
-    """For long (>150 words) unstructured prose, split into lead + ~3-sentence paragraphs for display only."""
-    words = text.split()
-    if len(words) <= 150:
+    """Structure prose into bold headings, short paragraphs, and indented bullet lists."""
+    try:
+        from ui.display_parse import format_readable_markdown
+
+        return format_readable_markdown(text)
+    except Exception:
         return text
-    if any(tok in text for tok in ("\n#", "\n- ", "\n* ", "\n1. ", "**")):
-        return text
-    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
-    if len(sentences) <= 4:
-        return text
-    paras = [sentences[0]]
-    chunk: list[str] = []
-    for s in sentences[1:]:
-        chunk.append(s)
-        if len(chunk) >= 3:
-            paras.append(" ".join(chunk))
-            chunk = []
-    if chunk:
-        paras.append(" ".join(chunk))
-    return "\n\n".join(paras)
+
+
+class _ResponsiveProseBrowser(QTextBrowser):
+    """QTextBrowser whose font size, margins, and readable line measure adapt to display width."""
+
+    def __init__(self, *, has_table: bool = False, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._has_table = bool(has_table)
+        self._raw_markdown = ""
+        self._last_font_px = 0
+        self._last_layout_key: tuple[int, int, int] | None = None
+        self.setReadOnly(True)
+        self.setOpenExternalLinks(True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setStyleSheet(f"""
+            QTextBrowser {{
+                background: {C.DARK};
+                color: {C.TEXT};
+                border: 1px solid {C.BORDER};
+                border-radius: 3px;
+                padding: 4px 6px;
+                selection-background-color: {C.PRI_GHO};
+            }}
+            QScrollBar:vertical {{ background: transparent; width: 6px; }}
+            QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 3px; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+        """)
+
+    def _stretch_tables(self, frame=None) -> None:
+        root = frame if frame is not None else self.document().rootFrame()
+        for child in root.childFrames():
+            if isinstance(child, QTextTable):
+                fmt = child.format()
+                fmt.setWidth(QTextLength(QTextLength.Type.PercentageLength, 100))
+                child.setFormat(fmt)
+            self._stretch_tables(child)
+
+    def _apply_responsive_layout(self) -> None:
+        vw = max(280, int(self.width() or 560))
+        scr = self.screen() or QGuiApplication.primaryScreen()
+        scr_w = scr.availableGeometry().width() if scr is not None else 1280
+
+        if vw < 620 or scr_w <= 1024:
+            font_px = 13
+            pad_y = 10
+            base_pad_x = 12
+        elif vw < 1040:
+            font_px = 14
+            pad_y = 14
+            base_pad_x = 20
+        elif vw < 1440:
+            font_px = 15
+            pad_y = 18
+            base_pad_x = 28
+        else:
+            font_px = 16
+            pad_y = 22
+            base_pad_x = 32
+
+        max_measure = 1140 if self._has_table else 900
+        if vw > max_measure + (base_pad_x * 2):
+            pad_x = max(base_pad_x, (vw - max_measure) // 2)
+        else:
+            pad_x = base_pad_x
+
+        layout_key = (font_px, pad_x, pad_y)
+        if layout_key == self._last_layout_key:
+            return
+        self._last_layout_key = layout_key
+
+        font = QFont("Montserrat")
+        font.setPixelSize(font_px)
+        font.setWeight(QFont.Weight.Normal)
+        self.setFont(font)
+        self.setViewportMargins(pad_x, pad_y, pad_x, pad_y)
+        self.document().setDocumentMargin(4)
+        self.document().setDefaultStyleSheet(
+            f"""
+            body {{ color: {C.TEXT}; line-height: 162%; }}
+            h1 {{ color: {C.PRI}; font-weight: 700; font-size: {font_px + 5}px; margin-top: 16px; margin-bottom: 8px; }}
+            h2 {{ color: {C.PRI}; font-weight: 700; font-size: {font_px + 3}px; margin-top: 16px; margin-bottom: 7px; }}
+            h3, h4 {{ color: {C.PRI}; font-weight: 700; font-size: {font_px + 1}px; margin-top: 14px; margin-bottom: 6px; }}
+            p {{ margin-top: 0px; margin-bottom: 11px; }}
+            strong, b {{ color: {C.WHITE}; font-weight: 700; }}
+            ul, ol {{ margin-top: 2px; margin-bottom: 12px; margin-left: 18px; }}
+            li {{ margin-bottom: 5px; line-height: 158%; }}
+            table {{ width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; }}
+            th, td {{ padding: 6px 10px; }}
+            blockquote {{ color: {C.TEXT_DIM}; border-left: 2px solid {C.PRI}; padding-left: 12px; margin: 8px 0px; }}
+            code {{ font-family: 'Cascadia Code', Consolas, monospace; background: {C.PANEL2}; padding: 1px 5px; }}
+            a {{ color: {C.PRI}; }}
+            """
+        )
+        if self._raw_markdown and font_px != self._last_font_px:
+            self.setMarkdown(self._raw_markdown)
+        self._last_font_px = font_px
+        self._stretch_tables()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply_responsive_layout()
 
 
 def _build_prose_widget(text: str, raw_for_copy: str, parent: QWidget | None = None) -> QWidget:
-    """Render a full-width markdown prose/table block with word count and Copy."""
+    """Render a full-width markdown prose/table block with responsive spacing, word count, and Copy."""
     outer = QWidget(parent)
     outer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     outer_lay = QVBoxLayout(outer)
@@ -518,50 +607,12 @@ def _build_prose_widget(text: str, raw_for_copy: str, parent: QWidget | None = N
     outer_lay.setSpacing(6)
 
     display_md = _auto_structure_prose(text)
-    browser = QTextBrowser()
-    browser.setReadOnly(True)
-    browser.setOpenExternalLinks(True)
-    browser.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    font = QFont("Montserrat")
-    font.setPixelSize(14)
-    font.setWeight(QFont.Weight.Normal)
-    browser.setFont(font)
-    browser.document().setDefaultStyleSheet(
-        f"""
-        body {{ color: {C.TEXT}; line-height: 155%; }}
-        h1, h2, h3, h4 {{ color: {C.PRI}; margin-top: 12px; margin-bottom: 6px; }}
-        p {{ margin-bottom: 10px; }}
-        table {{ width: 100%; border-collapse: collapse; margin-top: 6px; margin-bottom: 10px; }}
-        th, td {{ padding: 6px 10px; }}
-        blockquote {{ color: {C.TEXT_DIM}; border-left: 2px solid {C.PRI}; padding-left: 10px; }}
-        code {{ font-family: 'Cascadia Code', Consolas, monospace; background: {C.PANEL2}; padding: 1px 4px; }}
-        a {{ color: {C.PRI}; }}
-        """
-    )
-    browser.setStyleSheet(f"""
-        QTextBrowser {{
-            background: {C.DARK};
-            color: {C.TEXT};
-            border: 1px solid {C.BORDER};
-            border-radius: 3px;
-            padding: 12px 16px;
-            selection-background-color: {C.PRI_GHO};
-        }}
-        QScrollBar:vertical {{ background: transparent; width: 6px; }}
-        QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 3px; }}
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-    """)
+    has_table = bool(re.search(r"^\s*\|.+\|\s*$", display_md, re.MULTILINE))
+    browser = _ResponsiveProseBrowser(has_table=has_table, parent=outer)
+    browser._raw_markdown = display_md
+    browser._apply_responsive_layout()
     browser.setMarkdown(display_md)
-
-    def _stretch_tables(frame) -> None:
-        for child in frame.childFrames():
-            if isinstance(child, QTextTable):
-                fmt = child.format()
-                fmt.setWidth(QTextLength(QTextLength.Type.PercentageLength, 100))
-                child.setFormat(fmt)
-            _stretch_tables(child)
-
-    _stretch_tables(browser.document().rootFrame())
+    browser._stretch_tables()
 
     outer_lay.addWidget(browser, 1)
 

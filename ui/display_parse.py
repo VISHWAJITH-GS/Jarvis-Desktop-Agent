@@ -61,6 +61,185 @@ def normalize_text(s: str) -> str:
     return text
 
 
+_KV_META_RE = re.compile(r"^(Title|Source|URL|Author|Date|Published|Status|Summary)\s*:\s*(.+)$", re.IGNORECASE)
+_BRACKET_SEC_RE = re.compile(r"^\[\s*([A-Za-z][A-Za-z0-9 +&/,:'-]{2,48})\s*\]$")
+_MD_HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+_LIST_ITEM_RE = re.compile(r"^(\s*)(?:[-*•▪→◦]+|\d+[.)])\s+(.+)$")
+
+
+def _split_long_paragraph(para: str, max_words_per_para: int = 45) -> list[str]:
+    """Break a dense single paragraph (> 2 sentences or > max_words) into crisp 2-sentence paragraphs."""
+    words = para.split()
+    if len(words) <= max_words_per_para:
+        return [para]
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", para.strip()) if s.strip()]
+    if len(sentences) <= 2:
+        return [para]
+    out: list[str] = []
+    buf: list[str] = []
+    buf_words = 0
+    for idx, sent in enumerate(sentences):
+        w_cnt = len(sent.split())
+        if idx == 0 and len(sentences) >= 4:
+            out.append(sent)
+            continue
+        if buf and (len(buf) >= 2 or buf_words + w_cnt > max_words_per_para):
+            out.append(" ".join(buf))
+            buf = [sent]
+            buf_words = w_cnt
+        else:
+            buf.append(sent)
+            buf_words += w_cnt
+    if buf:
+        out.append(" ".join(buf))
+    return out
+
+
+def format_readable_markdown(text: str) -> str:
+    """Transform plain or lightly structured prose into scannable Markdown with bold headings, short paragraphs, and indented lists.
+
+    Leaves short status/indication strings (<= 160 chars without structural headers) unchanged so Notch alerts work as before.
+    """
+    if not text or not isinstance(text, str):
+        return "" if text is None else str(text)
+
+    norm = normalize_text(text).strip()
+    if not norm:
+        return ""
+
+    # Preserve Markdown tables intact; only format non-table chunks if needed
+    has_table = bool(re.search(r"^\s*\|.+\|\s*$", norm, re.MULTILINE))
+    is_short_plain = len(norm) <= 160 and "\n" not in norm and "Title:" not in norm and "Source:" not in norm
+    if is_short_plain:
+        return norm
+
+    # Pre-split legacy single-line webpage markers ("Title: ... Source: ... Content: ...")
+    if "Title:" in norm and ("Source:" in norm or "Content:" in norm):
+        norm = re.sub(r"\s+(Source\s*:)", r"\n\1", norm)
+        norm = re.sub(r"\s+(Content\s*:)", r"\n\n\1\n\n", norm)
+    # Break inline "[ Section Header ]" tokens onto own lines
+    norm = re.sub(r"\s*(\[\s*[A-Za-z][A-Za-z0-9 +&/,:'-]{2,48}\s*\])\s+", r"\n\n\1\n\n", norm)
+    # Normalize inline bullet symbols (• / ▪) into line breaks
+    norm = re.sub(r"\s+[•▪]\s+", "\n- ", norm)
+
+    raw_lines = norm.splitlines()
+    blocks: list[str] = []
+    para_buf: list[str] = []
+    list_buf: list[str] = []
+
+    def _flush_para() -> None:
+        if not para_buf:
+            return
+        joined = " ".join(p.strip() for p in para_buf if p.strip()).strip()
+        para_buf.clear()
+        if joined:
+            blocks.extend(_split_long_paragraph(joined))
+
+    def _flush_list() -> None:
+        if not list_buf:
+            return
+        blocks.append("\n".join(list_buf))
+        list_buf.clear()
+
+    for ln in raw_lines:
+        stripped = ln.strip()
+        if not stripped:
+            _flush_para()
+            _flush_list()
+            continue
+
+        # Table rows stay grouped verbatim
+        if has_table and stripped.startswith("|") and stripped.endswith("|"):
+            _flush_para()
+            _flush_list()
+            if blocks and blocks[-1].startswith("|"):
+                blocks[-1] = blocks[-1] + "\n" + stripped
+            else:
+                blocks.append(stripped)
+            continue
+
+        # Markdown headings -> ensure bold heading text
+        m_hd = _MD_HEADING_RE.match(stripped)
+        if m_hd:
+            _flush_para()
+            _flush_list()
+            hashes, htext = m_hd.group(1), m_hd.group(2).strip()
+            if not (htext.startswith("**") and htext.endswith("**")):
+                htext = f"**{htext.strip('*').strip()}**"
+            blocks.append(f"{hashes} {htext}")
+            continue
+
+        # Bracketed section banner [ What's inside ]
+        m_br = _BRACKET_SEC_RE.match(stripped)
+        if m_br:
+            _flush_para()
+            _flush_list()
+            banner = m_br.group(1).strip()
+            if banner.isupper():
+                banner = banner[0].upper() + banner[1:].lower()
+            blocks.append(f"### **{banner}**")
+            continue
+
+        # Legacy "Title: ..." / "Source: ..." / "Content:" lines
+        m_kv = _KV_META_RE.match(stripped)
+        if m_kv:
+            _flush_para()
+            k, v = m_kv.group(1).strip().title(), m_kv.group(2).strip()
+            if k == "Title":
+                _flush_list()
+                blocks.append(f"## **{v.strip('*')}**")
+            elif k == "Content":
+                _flush_list()
+                blocks.append("### **Overview**")
+                if v:
+                    para_buf.append(v)
+            else:
+                list_buf.append(f"- **{k}:** {v}")
+            continue
+
+        if re.match(r"^Content\s*:\s*$", stripped, re.IGNORECASE):
+            _flush_para()
+            _flush_list()
+            blocks.append("### **Overview**")
+            continue
+
+        # List items -> consistent indentation (preserve 2-space nesting levels)
+        m_li = _LIST_ITEM_RE.match(ln)
+        if m_li:
+            _flush_para()
+            raw_indent, body = len(m_li.group(1)), m_li.group(2).strip()
+            indent = "  " * min(3, raw_indent // 2) if raw_indent >= 2 else ""
+            # Preserve numbered marker if original line started with digits
+            m_num = re.match(r"^(\d+)[.)]\s+", stripped)
+            if m_num:
+                list_buf.append(f"{indent}{m_num.group(1)}. {body}")
+            else:
+                list_buf.append(f"{indent}- {body}")
+            continue
+
+        # Standalone short bold/label line acting as subheading ("Key Benefits:" or "**Architecture**")
+        if (
+            not para_buf
+            and len(stripped) <= 56
+            and not stripped.endswith((".", "!", "?", ","))
+            and (
+                (stripped.startswith("**") and stripped.endswith("**"))
+                or (stripped.endswith(":") and " " in stripped.rstrip(":"))
+            )
+        ):
+            _flush_list()
+            clean_lbl = stripped.rstrip(":").strip("*").strip()
+            blocks.append(f"### **{clean_lbl}**")
+            continue
+
+        _flush_list()
+        para_buf.append(stripped)
+
+    _flush_para()
+    _flush_list()
+    return "\n\n".join(blocks).strip() or norm
+
+
 def detect_language(code: str, title: str = "", hint: str = "") -> str:
     """Detect programming language from explicit hint, title words, keyword heuristics, or pygments."""
     if hint and hint.strip():

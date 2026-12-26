@@ -1140,20 +1140,20 @@
       "tools": []
     },
     "actions/display_window.py": {
-      "mtime": 1796523895.3369162,
-      "size": 16472,
+      "mtime": 1798271037.7188046,
+      "size": 18610,
       "tools": [
         {
           "behavior": null,
           "brief": null,
-          "description": "Controls multi-display floating windows for images, videos, texts, and task planning/progress. Call this to show images, videos, texts/articles/stories/code, or task plans & execution progress with action controls in a new named display window (e.g. Display 1, Display 2), or to focus a display to the center ('focus display 2'), maximize a display or all displays ('maximize display 1', 'maximize all displays'), minimize a display or all displays to the left edge dock ('minimize display 2', 'minimize all displays'), close a display or close all displays ('close display 1', 'close all displays'), or list active displays.",
+          "description": "Controls multi-display floating windows for images, videos, structured text/roadmaps/code, and live coding task trackers. Use action='show_text' (with full Markdown in 'text') for articles, learning roadmaps, outlines, guides, bullet lists, tables, or prose. Use action='show_task' ONLY when tracking a live background coding project progress dict. Also supports focusing, maximizing, minimizing, closing ('close' display_id=0 for all), and listing active displays.",
           "file": "display_window.py",
           "handler_name": "display_window",
           "name": "display_window",
           "parameters": {
             "properties": {
               "action": {
-                "description": "The display action: 'show_image', 'show_video', 'show_text', 'show_task', 'show_plan', 'focus', 'maximize', 'minimize', 'close', or 'list'",
+                "description": "Display action: 'show_text' (articles, roadmaps, bullet lists, guides, code), 'show_image', 'show_video', 'show_task'/'show_plan' (live coding execution tracker dict only), 'focus', 'maximize', 'minimize', 'close', or 'list'",
                 "enum": [
                   "show_image",
                   "show_video",
@@ -1997,8 +1997,8 @@
       ]
     },
     "actions/jarvis_control.py": {
-      "mtime": 1798183707.216466,
-      "size": 22099,
+      "mtime": 1798271037.9109442,
+      "size": 23874,
       "tools": [
         {
           "behavior": null,
@@ -3451,8 +3451,8 @@
       "tools": []
     },
     "actions/web_search.py": {
-      "mtime": 1796193222.8669302,
-      "size": 18943,
+      "mtime": 1798270159.293024,
+      "size": 24348,
       "tools": [
         {
           "behavior": null,

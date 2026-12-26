@@ -2403,10 +2403,37 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
         self.display_id = display_id
         self.display_name = (name or f"DISPLAY {display_id}").replace("//", "-").strip()
         self.content_type = (content_type or "image").lower()
-        if isinstance(source, dict):
-            self._task_data = source
-            self.source = str(source.get("path") or source.get("folder") or "")
-            self.title_text = (title or f"TASK: {source.get('folder') or 'PROGRESS'}").replace("//", "-").strip()
+        parsed_task = source if isinstance(source, dict) else None
+        if parsed_task is None and self.content_type in ("task", "progress", "plan"):
+            raw_s = str(source or "").strip()
+            if raw_s.startswith("{") and raw_s.endswith("}"):
+                try:
+                    obj = json.loads(raw_s)
+                    if isinstance(obj, dict):
+                        parsed_task = obj
+                except Exception:
+                    try:
+                        import ast
+
+                        obj = ast.literal_eval(raw_s)
+                        if isinstance(obj, dict):
+                            parsed_task = obj
+                    except Exception:
+                        pass
+            if parsed_task is None and raw_s:
+                parsed_task = {
+                    "folder": title or "TASK_PLAN",
+                    "request": raw_s,
+                    "status": "planning",
+                    "phases": ["planning", "executing", "done"],
+                    "steps": [(0.0, raw_s)],
+                    "files": {},
+                }
+
+        if parsed_task is not None:
+            self._task_data = parsed_task
+            self.source = str(parsed_task.get("path") or parsed_task.get("folder") or "")
+            self.title_text = (title or f"TASK: {parsed_task.get('folder') or 'PROGRESS'}").replace("//", "-").strip()
         else:
             self.source = str(source or "")
             self.title_text = (
@@ -2426,7 +2453,15 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Window
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.resize(680, 500)
+        scr = QApplication.primaryScreen()
+        avail = scr.availableGeometry() if scr else QRect(0, 0, 1280, 720)
+        if self.content_type == "text":
+            init_w = min(avail.width() - 36, max(540, min(920, int(round(avail.width() * 0.56)))))
+            init_h = min(avail.height() - 48, max(420, min(740, int(round(avail.height() * 0.64)))))
+        else:
+            init_w = min(avail.width() - 36, 680)
+            init_h = min(avail.height() - 48, 500)
+        self.resize(init_w, init_h)
         self.setMinimumSize(320, 240)
         self._init_frameless_resize()
         self._normal_geom = None
@@ -2896,7 +2931,10 @@ class JarvisDisplayWindow(_FramelessWindowResizeMixin, QWidget):
             from gui.display_renderers import build_content_widget
             from ui.display_parse import sniff
 
-            payload = sniff(str(raw_text or ""), title=getattr(self, "display_title", ""))
+            payload = sniff(
+                str(raw_text or ""),
+                title=getattr(self, "title_text", "") or getattr(self, "display_title", ""),
+            )
             widget = build_content_widget(payload, self)
             lay.addWidget(widget, 1)
             return

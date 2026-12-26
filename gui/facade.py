@@ -1174,6 +1174,17 @@ class _NotchHost(QObject):
         win.setGeometry(self._compute_display_geometry(role, win.width(), win.height(), exclude=win))
         win.closed.connect(self._on_display_closed)
         self._displays[disp_id] = win
+        try:
+            from gui import display_registry
+
+            display_registry.register_display(
+                disp_id,
+                title=getattr(win, "title_text", title) or title,
+                kind=win.content_type,
+                qt_window_ref=win,
+            )
+        except Exception:
+            pass
         win.show()
         win.raise_()
         return disp_id
@@ -1181,37 +1192,83 @@ class _NotchHost(QObject):
     def _on_display_closed(self, disp_id: int) -> None:
         self._displays.pop(disp_id, None)
         self._minimized_display_ids.discard(disp_id)
+        try:
+            from gui import display_registry
+
+            display_registry.unregister_display(disp_id)
+        except Exception:
+            pass
+
+    def _all_display_windows(self) -> list[tuple[int, QWidget]]:
+        items: list[tuple[int, QWidget]] = list(self._displays.items())
+        for p in list(self._popups):
+            did = getattr(p, "_display_id", None)
+            if did is not None:
+                items.append((int(did), p))
+        return items
 
     def _on_focus_display(self, display_id: int) -> None:
-        target = self._displays.get(display_id) if display_id else (list(self._displays.values())[-1] if self._displays else None)
+        target = None
+        if display_id:
+            target = self._displays.get(display_id)
+            if target is None:
+                target = next((w for did, w in self._all_display_windows() if did == display_id), None)
+        else:
+            wins = self._all_display_windows()
+            target = wins[-1][1] if wins else None
         if target is not None:
             target.show()
             target.raise_()
             target.activateWindow()
 
     def _on_maximize_display_win(self, display_id: int) -> None:
-        targets = [self._displays[display_id]] if display_id in self._displays else list(self._displays.values())
+        wins = self._all_display_windows()
+        targets = [w for did, w in wins if did == display_id] if display_id else [w for _, w in wins]
         for w in targets:
-            w.maximize_window()
+            if hasattr(w, "maximize_window"):
+                w.maximize_window()
+            elif hasattr(w, "toggle_maximize"):
+                w.toggle_maximize()
 
     def _on_minimize_display_win(self, display_id: int) -> None:
-        targets = [self._displays[display_id]] if display_id in self._displays else list(self._displays.values())
+        wins = self._all_display_windows()
+        targets = [w for did, w in wins if did == display_id] if display_id else [w for _, w in wins]
         for w in targets:
-            w.minimize_to_dock()
+            if hasattr(w, "minimize_to_dock"):
+                w.minimize_to_dock()
+            else:
+                w.showMinimized()
 
     def _on_close_display_win(self, display_id: int) -> None:
+        from gui import display_registry
+
         if display_id == 0:
-            for w in list(self._displays.values()):
+            for d_id, w in self._all_display_windows():
+                try:
+                    display_registry.unregister_display(d_id)
+                except Exception:
+                    pass
                 try:
                     w.close()
                 except Exception:
                     pass
+                if w in self._popups:
+                    self._popups.remove(w)
             self._displays.clear()
-        elif display_id in self._displays:
-            try:
-                self._displays[display_id].close()
-            except Exception:
-                pass
+        else:
+            for d_id, w in self._all_display_windows():
+                if d_id != display_id:
+                    continue
+                try:
+                    display_registry.unregister_display(d_id)
+                except Exception:
+                    pass
+                try:
+                    w.close()
+                except Exception:
+                    pass
+                if w in self._popups:
+                    self._popups.remove(w)
 
     @staticmethod
     def _extract_indication_text(payload) -> Optional[str]:
@@ -1299,15 +1356,44 @@ class _NotchHost(QObject):
 
         w = build_content_widget(payload, host)
         lay.addWidget(w, 1)
+
+        scr = self._target_display_screen()
+        avail = scr.availableGeometry() if scr else QRect(0, 0, 1280, 720)
+        raw_text = str(getattr(payload, "raw", "") or "")
+        word_cnt = len(raw_text.split())
+        if payload_kind in ("table", "code") or word_cnt >= 220:
+            pop_w = min(avail.width() - 36, max(560, min(960, int(round(avail.width() * 0.62)))))
+            pop_h = min(avail.height() - 48, max(460, min(780, int(round(avail.height() * 0.72)))))
+        elif word_cnt >= 80:
+            pop_w = min(avail.width() - 36, max(520, min(840, int(round(avail.width() * 0.54)))))
+            pop_h = min(avail.height() - 48, max(420, min(680, int(round(avail.height() * 0.62)))))
+        else:
+            pop_w = min(avail.width() - 36, max(460, min(680, int(round(avail.width() * 0.46)))))
+            pop_h = min(avail.height() - 48, max(360, min(540, int(round(avail.height() * 0.54)))))
+
         shell = self._open_overlay_popup(
             host,
-            w=580,
-            h=480,
+            w=pop_w,
+            h=pop_h,
             title=title,
             display_role=role,
             maximizable=maximizable,
             drag_handles=(hdr_bar, lbl),
         )
+        disp_id = self._get_next_display_id(reserve=False)
+        shell._display_id = disp_id
+        try:
+            from gui import display_registry
+
+            display_registry.register_display(
+                disp_id,
+                title=title,
+                kind=payload_kind or "text",
+                qt_window_ref=shell,
+            )
+            shell.destroyed.connect(lambda _=None, did=disp_id: display_registry.unregister_display(did))
+        except Exception:
+            pass
         shell.set_maximize_button(btn_max)
         btn_min.clicked.connect(shell.showMinimized)
         if btn_max is not None:
@@ -1428,6 +1514,12 @@ class _NotchHost(QObject):
                 pass
         self._popups.clear()
         self._displays.clear()
+        try:
+            from gui import display_registry
+
+            display_registry.clear()
+        except Exception:
+            pass
         for dock in (self._reminders_dock, self._tasks_dock, self._memory_actions_dock):
             if dock is not None:
                 try:
@@ -1990,7 +2082,8 @@ class JarvisUI:
             if not self._is_alive():
                 return 0
             disp_id = self._win._get_next_display_id(reserve=True)
-            self._win._open_display_sig.emit(str(content_type), str(source), f"{disp_id}:{title}")
+            payload_src = json.dumps(source, ensure_ascii=False) if isinstance(source, dict) else str(source)
+            self._win._open_display_sig.emit(str(content_type), payload_src, f"{disp_id}:{title}")
             return disp_id
         except (RuntimeError, AttributeError):
             return 0
@@ -2036,13 +2129,17 @@ class JarvisUI:
             if not self._is_alive():
                 return []
             res = []
-            for d_id, w in list(self._win._displays.items()):
+            seen: set[int] = set()
+            for d_id, w in self._win._all_display_windows():
+                if d_id in seen:
+                    continue
+                seen.add(d_id)
                 res.append(
                     {
                         "display_id": d_id,
                         "name": getattr(w, "display_name", f"DISPLAY {d_id}"),
-                        "type": getattr(w, "content_type", "image"),
-                        "title": getattr(w, "title_text", ""),
+                        "type": getattr(w, "content_type", getattr(w, "_display_role", "text")),
+                        "title": getattr(w, "title_text", "") or w.windowTitle(),
                         "minimized": bool(w.isMinimized()) or (d_id in getattr(self._win, "_minimized_display_ids", set())),
                         "maximized": getattr(w, "_is_maximized_disp", False),
                     }

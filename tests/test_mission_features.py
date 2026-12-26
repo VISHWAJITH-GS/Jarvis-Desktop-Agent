@@ -289,7 +289,14 @@ class TestWebSearchAndResearch(unittest.TestCase):
     """Tests for web search, full article reader, and summarization."""
 
     def test_webpage_content_extraction(self):
-        dummy_html = "<html><head><title>Python Docs</title></head><body><nav>Menu</nav><h1>Welcome</h1><p>Python is powerful.</p></body></html>"
+        dummy_html = (
+            "<html><head><title>Python Docs</title></head><body>"
+            "<nav>Menu</nav>"
+            "<h1>Welcome</h1>"
+            "<p>Python is powerful.</p>"
+            "<ul><li>Easy syntax</li><li>Rich stdlib</li></ul>"
+            "</body></html>"
+        )
         mock_resp = MagicMock()
         mock_resp.headers.get.return_value = "text/html; charset=utf-8"
         mock_resp.read.return_value = dummy_html.encode("utf-8")
@@ -299,6 +306,9 @@ class TestWebSearchAndResearch(unittest.TestCase):
             text = web_search._read_webpage("https://docs.python.org/3/")
             self.assertIn("Python Docs", text)
             self.assertIn("Python is powerful", text)
+            self.assertIn("## **Welcome**", text)
+            self.assertIn("- Easy syntax", text)
+            self.assertIn("**Source:** https://docs.python.org/3/", text)
             self.assertNotIn("<p>", text)
             self.assertNotIn("Menu", text)  # nav tag stripped
 

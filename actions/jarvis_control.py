@@ -205,6 +205,17 @@ def jarvis_control(parameters: Optional[Dict[str, Any]] = None, player=None, ses
     # ── 6. Display Window Lifecycle (Strictly Jarvis-created displays) ────────
     if action in ("list_displays", "list_display", "displays"):
         displays = display_registry.list_displays()
+        if not displays and player is not None and hasattr(player, "get_open_displays"):
+            displays = [
+                {
+                    "id": d.get("display_id", d.get("id", 0)),
+                    "title": d.get("title", ""),
+                    "kind": d.get("type", "display"),
+                    "minimized": d.get("minimized", False),
+                    "has_unsaved_content": False,
+                }
+                for d in (player.get_open_displays() or [])
+            ]
         if not displays:
             return "Sir, there are no active Jarvis display windows open right now."
         lines = []
@@ -216,14 +227,29 @@ def jarvis_control(parameters: Optional[Dict[str, Any]] = None, player=None, ses
 
     if action in ("minimize_display", "minimize_disp"):
         target = raw_target or (params.get("display_id") or params.get("id") or "")
+        if not display_registry.list_displays() and player is not None and hasattr(player, "get_open_displays"):
+            for d in player.get_open_displays() or []:
+                did = d.get("display_id", d.get("id"))
+                if did:
+                    display_registry.register_display(int(did), title=str(d.get("title", "")), kind=str(d.get("type", "text")))
         return display_registry.minimize_display(target, player=player)
 
     if action in ("restore_display", "restore_disp", "focus_display"):
         target = raw_target or (params.get("display_id") or params.get("id") or "")
+        if not display_registry.list_displays() and player is not None and hasattr(player, "get_open_displays"):
+            for d in player.get_open_displays() or []:
+                did = d.get("display_id", d.get("id"))
+                if did:
+                    display_registry.register_display(int(did), title=str(d.get("title", "")), kind=str(d.get("type", "text")))
         return display_registry.restore_display(target, player=player)
 
     if action in ("close_display", "close_disp"):
         target = raw_target or (params.get("display_id") or params.get("id") or "")
+        if not display_registry.list_displays() and player is not None and hasattr(player, "get_open_displays"):
+            for d in player.get_open_displays() or []:
+                did = d.get("display_id", d.get("id"))
+                if did:
+                    display_registry.register_display(int(did), title=str(d.get("title", "")), kind=str(d.get("type", "text")))
         force = bool(params.get("force") or params.get("confirmed") or params.get("_execution_authorized"))
         return display_registry.close_display(target, player=player, force=force)
 
@@ -235,6 +261,8 @@ def jarvis_control(parameters: Optional[Dict[str, Any]] = None, player=None, ses
         spk_st = "muted" if (player and getattr(player, "speaker_muted", False)) else "active"
         mic_st = "muted" if (player and getattr(player, "mic_muted", False)) else "listening"
         disp_cnt = len(display_registry.list_displays())
+        if not disp_cnt and player is not None and hasattr(player, "get_open_displays"):
+            disp_cnt = len(player.get_open_displays() or [])
         return f"Jarvis is operational. Speaker is {spk_st}, microphone is {mic_st}. Active displays: {disp_cnt}."
 
     # ── 8. STT Custom Vocabulary / Hotwords ───────────────────────────────────
