@@ -217,6 +217,26 @@ class WorkflowStorage:
                 "SELECT definition_json FROM workflows WHERE id = ? OR lower(name) = lower(?) LIMIT 1",
                 (key, key),
             ).fetchone()
+            if not row:
+                cleaned = key
+                for suffix in (" workflow", " routine", " task", " automation"):
+                    if cleaned.lower().endswith(suffix):
+                        cleaned = cleaned[: -len(suffix)].strip()
+                        break
+                if cleaned and cleaned != key:
+                    row = conn.execute(
+                        "SELECT definition_json FROM workflows WHERE lower(name) = lower(?) LIMIT 1",
+                        (cleaned,),
+                    ).fetchone()
+                if not row and len(cleaned) >= 3:
+                    candidates = conn.execute(
+                        "SELECT definition_json FROM workflows WHERE is_template = 0 ORDER BY updated_at DESC"
+                    ).fetchall()
+                    low_q = cleaned.lower()
+                    for cand in candidates:
+                        wf = WorkflowDefinition.from_dict(json.loads(cand["definition_json"]))
+                        if low_q in wf.name.lower():
+                            return wf
         if not row:
             return None
         return WorkflowDefinition.from_dict(json.loads(row["definition_json"]))

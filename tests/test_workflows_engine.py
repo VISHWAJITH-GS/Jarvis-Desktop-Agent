@@ -660,3 +660,86 @@ def test_designer_process_manager_and_workflows_tool(tmp_path):
         mgr.close_designer()
         engine.stop()
         _wf_mod._DEFAULT_WORKFLOW_ENGINE = prev_engine
+
+
+def test_workflow_partial_lookup_and_waiting_user_resume(tmp_path: Path):
+    from core.workflows import engine as _wf_mod
+
+    storage = WorkflowStorage(db_path=tmp_path / "pause_resume.db")
+    step_calls: list[str] = []
+    gate = {"unlocked": False}
+
+    def exec_fn(tool_name: str, args: dict, ctx: dict):
+        step_calls.append(f"{tool_name}:{args.get('stage', '')}")
+        if args.get("stage") == "challenge" and not gate["unlocked"]:
+            return outcome.ActionResult.blocked(
+                tool_name,
+                "Paused for manual verification prompt in visible browser.",
+            )
+        return outcome.ActionResult.done(tool_name, data={"stage": args.get("stage")})
+
+    engine = WorkflowEngine(storage=storage, executor=exec_fn)
+    prev_engine = _wf_mod._DEFAULT_WORKFLOW_ENGINE
+    _wf_mod._DEFAULT_WORKFLOW_ENGINE = engine
+    try:
+        wf = WorkflowDefinition.from_dict(
+            {
+                "id": "wf_skillrack_daily",
+                "name": "SkillRack Daily Challenge & Test",
+                "trigger": {"type": "manual", "config": {}},
+                "nodes": [
+                    {"id": "open_skillrack", "tool": "browser_control", "args": {"stage": "open"}},
+                    {
+                        "id": "daily_challenge",
+                        "tool": "browser_agent",
+                        "args": {"stage": "challenge", "background": False},
+                        "depends_on": ["open_skillrack"],
+                    },
+                    {
+                        "id": "daily_test",
+                        "tool": "browser_agent",
+                        "args": {"stage": "test", "background": False},
+                        "depends_on": ["daily_challenge"],
+                    },
+                ],
+            }
+        )
+        ok, _ = engine.save_workflow(wf)
+        assert ok
+
+        # Partial & suffixed voice/name lookup
+        assert storage.get_workflow("SkillRack").id == "wf_skillrack_daily"
+        assert storage.get_workflow("SkillRack workflow").id == "wf_skillrack_daily"
+        assert storage.get_workflow("nonexistent workflow") is None
+
+        # First run opens portal, then pauses cleanly on human-verification gate
+        paused_run = engine.run_sync(wf)
+        assert paused_run.status == "waiting"
+        assert paused_run.resume_at is None
+        assert paused_run.node_states["open_skillrack"]["status"] == "done"
+        assert paused_run.node_states["daily_challenge"]["status"] == "waiting_user"
+        assert "daily_test" not in paused_run.node_states
+
+        # Complete manual step, then continue via workflows(action="continue")
+        gate["unlocked"] = True
+        msg = wf_tool.workflows({"action": "continue", "name": "SkillRack"})
+        assert "resumed" in msg.lower()
+
+        deadline = time.monotonic() + 3.0
+        cur = None
+        while time.monotonic() < deadline:
+            cur = storage.get_run(paused_run.run_id)
+            if cur and cur.status == "done":
+                break
+            time.sleep(0.03)
+        assert cur is not None and cur.status == "done"
+        # open_skillrack was already done and should not execute a second time
+        assert step_calls == [
+            "browser_control:open",
+            "browser_agent:challenge",
+            "browser_agent:challenge",
+            "browser_agent:test",
+        ]
+    finally:
+        engine.stop()
+        _wf_mod._DEFAULT_WORKFLOW_ENGINE = prev_engine

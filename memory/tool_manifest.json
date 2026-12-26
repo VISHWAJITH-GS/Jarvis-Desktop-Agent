@@ -3869,8 +3869,8 @@
       ]
     },
     "actions/workflows.py": {
-      "mtime": 1798211341.9378345,
-      "size": 13415,
+      "mtime": 1798215455.3278606,
+      "size": 15313,
       "tools": [
         {
           "behavior": null,
@@ -3894,6 +3894,8 @@
                   "disable",
                   "pause",
                   "resume",
+                  "continue",
+                  "resume_run",
                   "cancel",
                   "delete",
                   "templates",

@@ -89,7 +89,7 @@ def workflows(parameters: Optional[dict[str, Any]] = None, player: Any = None, s
             return f"Saved workflow '{wf.name}' (id: {wf.id}, trigger: {wf.trigger.type}, {len(wf.nodes)} steps).{note}"
 
         if action in ("run", "trigger", "execute", "start"):
-            key = str(p.get("workflow_id") or p.get("id") or p.get("name") or "").strip()
+            key = str(p.get("workflow_id") or p.get("id") or p.get("name") or p.get("goal") or p.get("instruction") or "").strip()
             if not key:
                 return "Specify workflow_id or name to run."
             wf = engine.storage.get_workflow(key)
@@ -99,6 +99,26 @@ def workflows(parameters: Optional[dict[str, Any]] = None, player: Any = None, s
             if player and hasattr(player, "write_log"):
                 player.write_log(f"SYS: Started workflow '{wf.name}' ({run_id})")
             return f"Started workflow '{wf.name}' (run_id: {run_id})."
+
+        if action in ("continue", "resume_run", "continue_run"):
+            run_id = str(p.get("run_id") or "").strip()
+            if not run_id:
+                key = str(p.get("workflow_id") or p.get("id") or p.get("name") or "").strip()
+                wf_id = None
+                if key:
+                    wf = engine.storage.get_workflow(key)
+                    if not wf:
+                        return outcome.failed("workflows", f"Workflow '{key}' was not found.")
+                    wf_id = wf.id
+                waiting = engine.storage.list_runs(workflow_id=wf_id, status="waiting", limit=1)
+                if not waiting:
+                    return "No paused workflow run is waiting to continue."
+                run_id = waiting[0].run_id
+            if not engine.enqueue_resume(run_id, unattended=False):
+                return f"Run '{run_id}' is not currently paused/waiting."
+            if player and hasattr(player, "write_log"):
+                player.write_log(f"SYS: Resumed workflow run ({run_id})")
+            return f"Resumed paused workflow run '{run_id}'."
 
         if action in ("list", "show"):
             try:
@@ -137,12 +157,22 @@ def workflows(parameters: Optional[dict[str, Any]] = None, player: Any = None, s
             return f"Recent workflow runs ({len(runs)}):\n{text}"
 
         if action in ("enable", "resume"):
+            run_id = str(p.get("run_id") or "").strip()
             key = str(p.get("workflow_id") or p.get("id") or p.get("name") or "").strip()
+            if action == "resume" and run_id:
+                if engine.enqueue_resume(run_id, unattended=False):
+                    return f"Resumed workflow run '{run_id}'."
+                return f"Run '{run_id}' is not currently waiting."
             if not key:
                 return "Specify workflow_id or name."
             if not engine.set_enabled(key, True):
                 return f"Workflow '{key}' was not found."
             engine.start()
+            if action == "resume":
+                wf = engine.storage.get_workflow(key)
+                waiting = engine.storage.list_runs(workflow_id=wf.id if wf else None, status="waiting", limit=1)
+                if waiting and engine.enqueue_resume(waiting[0].run_id, unattended=False):
+                    return f"Enabled workflow '{key}' and resumed waiting run '{waiting[0].run_id}'."
             return f"Enabled workflow '{key}'."
 
         if action in ("disable", "pause"):
@@ -267,6 +297,8 @@ TOOL = {
                     "disable",
                     "pause",
                     "resume",
+                    "continue",
+                    "resume_run",
                     "cancel",
                     "delete",
                     "templates",

@@ -64,17 +64,23 @@ def _render_args(value: Any, context: dict[str, Any]) -> Any:
 def _extract_result_parts(raw: Any) -> tuple[bool, str, dict[str, Any], str]:
     """Normalize ActionResult, dict, or string output into (ok, status, data, text)."""
     if isinstance(raw, outcome.ActionResult):
+        if raw.status in (outcome.STATUS_BLOCKED, outcome.STATUS_NEEDS_CONFIRMATION):
+            return False, "waiting_user", dict(raw.data or {}), raw.message or ""
         ok = bool(raw.success and raw.status == outcome.STATUS_DONE)
         return ok, raw.status, dict(raw.data or {}), raw.message or ""
     if isinstance(raw, dict):
         st = str(raw.get("status") or ("done" if raw.get("success") else "failed")).lower()
+        if st in ("blocked", "needs_confirmation", "waiting_user"):
+            return False, "waiting_user", dict(raw.get("data") or raw), str(raw.get("message") or raw.get("reason") or "")
         ok = st in ("done", "success", "ok") or bool(raw.get("success"))
         data = dict(raw.get("data") or raw)
         msg = str(raw.get("message") or raw.get("reason") or "")
         return ok, ("done" if ok else st), data, msg
     txt = str(raw or "")
     low = txt.lower()
-    if "status=failed" in low or "status=blocked" in low or low.startswith(("failed", "error:", "unknown action")):
+    if "status=blocked" in low or "status=needs_confirmation" in low:
+        return False, "waiting_user", {}, txt
+    if "status=failed" in low or low.startswith(("failed", "error:", "unknown action")):
         return False, "failed", {}, txt
     if "status=unverified" in low:
         return False, "unverified", {}, txt
@@ -294,7 +300,7 @@ class WorkflowEngine:
         registry = get_default_registry()
         return registry.execute(tool_name, args, ctx)
 
-    async def resume_waiting_run(self, run_id: str) -> Optional[WorkflowRunRecord]:
+    async def resume_waiting_run(self, run_id: str, *, unattended: bool = True) -> Optional[WorkflowRunRecord]:
         run = self.storage.get_run(run_id)
         if not run or run.status != "waiting":
             return run
@@ -305,7 +311,18 @@ class WorkflowEngine:
             run.finished_at = datetime.now(timezone.utc).isoformat()
             self.storage.save_run(run)
             return run
-        return await self.execute_workflow_async(wf, run=run, unattended=True)
+        return await self.execute_workflow_async(wf, run=run, unattended=unattended)
+
+    def enqueue_resume(self, run_id: str, *, unattended: bool = False) -> bool:
+        run = self.storage.get_run(run_id)
+        if not run or run.status != "waiting":
+            return False
+        loop = self._ensure_loop()
+        asyncio.run_coroutine_threadsafe(
+            self.resume_waiting_run(run_id, unattended=unattended),
+            loop,
+        )
+        return True
 
     async def execute_workflow_async(
         self,
@@ -407,6 +424,19 @@ class WorkflowEngine:
                         if state.get("status") not in ("skipped",):
                             run.context["prev"] = state
 
+                    if any(st.get("status") == "waiting_user" for _, st in outcomes):
+                        wait_msgs = [
+                            f"{n.id}: {st.get('error') or 'awaiting user input'}"
+                            for n, st in outcomes
+                            if st.get("status") == "waiting_user"
+                        ]
+                        run.status = "waiting"
+                        run.resume_at = None
+                        run.error = "; ".join(wait_msgs)
+                        self.storage.save_run(run)
+                        self._log(f"SYS: Workflow '{wf.name}' paused for user input — {run.error}")
+                        return run
+
                     if any(st.get("status") == "failed" for _, st in outcomes):
                         failed_msgs = [
                             f"{n.id}: {st.get('error') or 'failed'}"
@@ -501,6 +531,16 @@ class WorkflowEngine:
                             "success": True,
                             "data": data,
                             "output": msg,
+                            "attempt": attempt,
+                        }
+                    if st == "waiting_user":
+                        return {
+                            "status": "waiting_user",
+                            "success": False,
+                            "paused": True,
+                            "data": data,
+                            "output": msg,
+                            "error": msg or f"Node '{node.id}' requires user action.",
                             "attempt": attempt,
                         }
                     last_err = msg or f"Tool '{node.tool}' returned status={st}"
